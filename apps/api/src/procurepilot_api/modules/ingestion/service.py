@@ -76,6 +76,10 @@ class IngestionConfigService:
         if existing is None:
             forwarding_address = _forwarding_address(self._settings, conn, tenant_id)
             with conn.cursor(row_factory=dict_row) as cur:
+                # Only `ingestion_app` may insert this row (migration 20261201000100): the address
+                # is server-managed, and no client role can become that role. Row-level security
+                # still checks tenant and owner from the member's claims.
+                cur.execute("set local role ingestion_app")
                 cur.execute(
                     """
                     insert into tenant_email_config
@@ -97,7 +101,9 @@ class IngestionConfigService:
                         "created_by": membership_id,
                     },
                 )
-                return dict(cur.fetchone())
+                row = dict(cur.fetchone())
+                cur.execute("set local role authenticated")
+                return row
 
         updates: dict[str, object] = {}
         if payload.enabled is not None:

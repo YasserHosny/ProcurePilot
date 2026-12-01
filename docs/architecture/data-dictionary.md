@@ -1807,7 +1807,7 @@ daily quota, and current daily consumption counter.
 |---|---|---|
 | `id` | uuid | PK, default `gen_random_uuid()` |
 | `tenant_id` | uuid | Required FK -> Tenant (`tenant.id`, `on delete cascade`); RLS key. Unique `(tenant_id)` enforces one config per workspace |
-| `forwarding_address` | text | Required, unique (`tenant_email_config_address_key`). Format validated by regex `check (forwarding_address ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$')` |
+| `forwarding_address` | text | Required. Server-managed: the API mints it as `<tenant.slug>@<ingestion domain>` and no client role can set or change it. Unique (`tenant_email_config_address_key`) and unique whatever its case (`tenant_email_config_address_lower_key` on `lower(forwarding_address)`). Format validated by regex `check (forwarding_address ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$')` |
 | `enabled` | boolean | Required, default `true`. Tenant owner toggle to enable or disable inbound email processing |
 | `domain_allowlist` | text[] | Nullable. Optional array of allowed sender domains; if non-empty, emails from unlisted domains are rejected |
 | `daily_limit` | integer | Required, default `100`, `check (daily_limit between 1 and 10000)`. Max inbound emails allowed per calendar day |
@@ -1821,7 +1821,16 @@ RLS (enabled + forced): all active tenant members may `SELECT` (`tenant_email_co
 `tenant_id = current_tenant_id()`) to view settings and copy the workspace forwarding address. Mutation
 (`INSERT`, `UPDATE`, `DELETE`) is strictly restricted to the `owner` role via `tenant_email_config_owner_insert`,
 `tenant_email_config_owner_update`, and `tenant_email_config_owner_delete` (checking `tenant_id = current_tenant_id() and current_member_role() = 'owner'`).
-A case-insensitive index on `lower(forwarding_address)` backs inbound webhook routing queries. The address format
+Since migration `20261201000100` the grants narrow that further. `authenticated` has no `INSERT`, and its `UPDATE`
+is a column grant: `enabled`, `domain_allowlist`, `daily_limit`, `spf_dkim_required` and `updated_at`. The row is
+inserted by `ingestion_app`, a member of `authenticated` that only the API's own `DATABASE_URL` connection can
+become (`set local role ingestion_app`; never granted to `authenticator`, the same pattern as `feedback_app`). Its
+insert is a column grant (`tenant_id`, `forwarding_address`, `enabled`, `domain_allowlist`, `daily_limit`,
+`spf_dkim_required`, `created_by`), and `tenant_email_config_owner_insert` is `to ingestion_app`: it checks the
+tenant, the owner role from the live membership (`current_membership_role()`), `created_by = current_membership_id()`
+and that the address's local part is the workspace's slug.
+The daily counter is advanced by the inbound webhook on the API's own connection.
+The unique index on `lower(forwarding_address)` backs inbound webhook routing queries. The address format
 check constrains email syntax only rather than hardcoding `@ingest.procurepilot.com` into the database, preserving
 testability across local, CI, and staging environments where the domain is dynamically configured.
 
