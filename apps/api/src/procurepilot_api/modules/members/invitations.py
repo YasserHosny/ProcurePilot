@@ -99,6 +99,10 @@ class MemberInvitationRepository(Protocol):
     def mark_accepted(self, invitation_id: UUID) -> None:
         pass
 
+    def preview_email(self, token: str) -> str:
+        """The address an acceptable invitation was sent to; refused like accept() otherwise."""
+        return self.require_acceptable_invitation(token=token).email
+
     def accept(
         self,
         *,

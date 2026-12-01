@@ -254,6 +254,11 @@ export class ApiService {
     return this.http.delete<void>(`${this.base}/invitations/${invitationId}`);
   }
 
+  /** Whom an invitation was sent to, shown before the invitee enters a password (public). */
+  previewInvitation(token: string): Observable<{ email: string }> {
+    return this.http.post<{ email: string }>(`${this.base}/invitations/preview`, { token });
+  }
+
   acceptInvitation(token: string, password?: string): Observable<Session> {
     return this.http.post<Session>(`${this.base}/invitations/accept`, { token, password });
   }

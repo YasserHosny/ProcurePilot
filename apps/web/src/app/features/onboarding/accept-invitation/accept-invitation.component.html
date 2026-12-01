@@ -28,6 +28,7 @@
         <input
           matInput
           formControlName="token"
+          (blur)="loadInvitedEmail(form.controls.token.value.trim())"
           [placeholder]="'onboarding.acceptInvitation.tokenPlaceholder' | translate"
           autocomplete="off"
         />
@@ -36,6 +37,14 @@
           <mat-error>{{ 'onboarding.acceptInvitation.tokenRequired' | translate }}</mat-error>
         }
       </mat-form-field>
+
+      @if (invitedEmail(); as email) {
+        <p class="invited-email" data-testid="accept-invitation-email">
+          <mat-icon aria-hidden="true">alternate_email</mat-icon>
+          <span>{{ 'onboarding.acceptInvitation.invitedEmailLabel' | translate }}</span>
+          <bdi dir="ltr">{{ email }}</bdi>
+        </p>
+      }
 
       <!-- Account Mode Selection -->
       <div class="account-mode-group">
