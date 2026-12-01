@@ -249,6 +249,10 @@ def accept_invitation(
     except Exception:
         # Advisory provisioning failure must not roll back invitation acceptance
         pass
+    # An existing account keeps its current workspace active (accept_member_invitation), so its
+    # session names that workspace, and record_audit_event refuses an event for the one just
+    # joined. The password check above proved the address, so that event goes server-side.
+    joined_active = session.user.tenant.id == membership.tenant_id
     get_audit_writer().record(
         AuditEventCreate(
             tenant_id=membership.tenant_id,
@@ -258,7 +262,7 @@ def accept_invitation(
             target={"invitation_id": str(invitation.id)},
             outcome="success",
         ),
-        bearer_token=session.access_token,
+        bearer_token=session.access_token if joined_active else None,
     )
     return session
 
