@@ -52,7 +52,10 @@ export class AcceptInvitationComponent implements OnInit {
   readonly hidePassword = signal<boolean>(true);
   readonly errorAlert = signal<ErrorAlert | null>(null);
 
-  /** 'new' = requires password; 'existing' = already has account, no password */
+  /**
+   * 'new' = sets a password (at least 12 characters); 'existing' = signs in with the account's
+   * current password. The API needs a password in both cases to issue the session.
+   */
   readonly accountMode = signal<'new' | 'existing'>('new');
 
   readonly form = this.fb.nonNullable.group({
@@ -73,12 +76,11 @@ export class AcceptInvitationComponent implements OnInit {
     this.accountMode.set(mode);
     const passwordControl = this.form.controls.password;
 
-    if (mode === 'new') {
-      passwordControl.setValidators([Validators.required, Validators.minLength(12)]);
-    } else {
-      passwordControl.clearValidators();
-      passwordControl.setValue('');
-    }
+    passwordControl.setValue('');
+    passwordControl.setValidators(
+      mode === 'new' ? [Validators.required, Validators.minLength(12)] : [Validators.required],
+    );
+    passwordControl.markAsUntouched();
     passwordControl.updateValueAndValidity();
   }
 
@@ -96,9 +98,7 @@ export class AcceptInvitationComponent implements OnInit {
     this.isSubmitting.set(true);
 
     const { token, password } = this.form.getRawValue();
-    const passwordPayload = this.accountMode() === 'new' && password ? password : undefined;
-
-    this.api.acceptInvitation(token.trim(), passwordPayload).subscribe({
+    this.api.acceptInvitation(token.trim(), password).subscribe({
       next: (session) => {
         this.isSubmitting.set(false);
         this.session.adopt(session, true);
