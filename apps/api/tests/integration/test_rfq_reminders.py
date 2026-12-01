@@ -159,26 +159,32 @@ SENDING_DOMAIN = "mail.sender.test"
 
 
 @pytest.mark.parametrize(
-    ("enabled", "address_domain", "from_workspace", "has_reply_to"),
+    ("enabled", "inbound_domain", "local_part", "from_workspace", "has_reply_to"),
     [
-        # Inbound address on the sending domain: the supplier sees the address that captures.
-        (True, SENDING_DOMAIN, True, True),
+        # The workspace's own inbound address on the sending domain: the supplier sees the
+        # address that captures the reply.
+        (True, SENDING_DOMAIN, "{slug}", True, True),
         # Mailgun cannot send from another domain: keep noreply@ and rely on Reply-To.
-        (True, "ingest.other.test", False, True),
+        (True, "ingest.other.test", "{slug}", False, True),
+        # A stored address the API did not mint for this workspace (an owner can write the
+        # column through the Data API) never becomes the sender identity.
+        (True, SENDING_DOMAIN, "other-{slug}", False, True),
         # Ingestion disabled: unchanged, noreply@ and no Reply-To.
-        (False, SENDING_DOMAIN, False, False),
+        (False, SENDING_DOMAIN, "{slug}", False, False),
     ],
 )
 def test_reminder_is_sent_from_the_workspace_inbound_address(
     reminder: tuple,
     monkeypatch: pytest.MonkeyPatch,
     enabled: bool,
-    address_domain: str,
+    inbound_domain: str,
+    local_part: str,
     from_workspace: bool,
     has_reply_to: bool,
 ) -> None:
     client, rfq, recipient, member = reminder
-    forwarding_address = f"capture_{member.tenant_id}@{address_domain}"
+    # _seed_tenant_and_supplier uses the tenant id as the slug.
+    forwarding_address = f"{local_part.format(slug=member.tenant_id)}@{inbound_domain}"
     with psycopg.connect(DB) as conn:
         conn.execute(
             "insert into tenant_email_config "
@@ -187,6 +193,7 @@ def test_reminder_is_sent_from_the_workspace_inbound_address(
         )
     # The fixture clears the settings cache again on teardown.
     monkeypatch.setenv("MAILGUN_SENDING_DOMAIN", SENDING_DOMAIN)
+    monkeypatch.setenv("INGESTION_EMAIL_DOMAIN", inbound_domain)
     get_settings.cache_clear()
 
     result = client.post(path(rfq, recipient), headers={"Idempotency-Key": str(uuid4())})

@@ -1,6 +1,6 @@
 import base64
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import psycopg
 import pytest
@@ -306,32 +306,43 @@ SENDING_DOMAIN = "mail.sender.test"
 
 
 @pytest.fixture
-def sending_domain(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+def mail_domains(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[str], None]]:
+    """Set the sending domain, and let the test choose the inbound domain."""
     monkeypatch.setenv("MAILGUN_SENDING_DOMAIN", SENDING_DOMAIN)
-    get_settings.cache_clear()
-    yield SENDING_DOMAIN
+
+    def set_inbound_domain(domain: str) -> None:
+        monkeypatch.setenv("INGESTION_EMAIL_DOMAIN", domain)
+        get_settings.cache_clear()
+
+    yield set_inbound_domain
     get_settings.cache_clear()
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("enabled", "address_domain", "from_workspace", "has_reply_to"),
+    ("enabled", "inbound_domain", "local_part", "from_workspace", "has_reply_to"),
     [
-        # Inbound address on the sending domain: the supplier sees the address that captures.
-        (True, SENDING_DOMAIN, True, True),
+        # The workspace's own inbound address on the sending domain: the supplier sees the
+        # address that captures the reply.
+        (True, SENDING_DOMAIN, "{slug}", True, True),
         # Mailgun cannot send from another domain: keep noreply@ and rely on Reply-To.
-        (True, "ingest.other.test", False, True),
+        (True, "ingest.other.test", "{slug}", False, True),
+        # A stored address the API did not mint for this workspace (an owner can write the
+        # column through the Data API) never becomes the sender identity.
+        (True, SENDING_DOMAIN, "other-{slug}", False, True),
         # Ingestion disabled: unchanged, noreply@ and no Reply-To.
-        (False, SENDING_DOMAIN, False, False),
+        (False, SENDING_DOMAIN, "{slug}", False, False),
     ],
 )
 async def test_rfq_is_sent_from_the_workspace_inbound_address(
-    sending_domain: str,
+    mail_domains: Callable[[str], None],
     enabled: bool,
-    address_domain: str,
+    inbound_domain: str,
+    local_part: str,
     from_workspace: bool,
     has_reply_to: bool,
 ) -> None:
+    mail_domains(inbound_domain)
     settings = get_settings()
     app = create_app(settings)
     test_db = settings.database_url.get_secret_value()
@@ -340,7 +351,8 @@ async def test_rfq_is_sent_from_the_workspace_inbound_address(
         with conn.cursor() as cur:
             tenant_id, user_id, membership_id, supplier_id = _seed_tenant_and_supplier(cur)
             product_id = _seed_product(cur, tenant_id)
-            forwarding_address = f"capture_{tenant_id}@{address_domain}"
+            # _seed_tenant_and_supplier uses the tenant id as the slug.
+            forwarding_address = f"{local_part.format(slug=tenant_id)}@{inbound_domain}"
             cur.execute(
                 "insert into tenant_email_config "
                 "(tenant_id, forwarding_address, enabled, created_by) values (%s, %s, %s, %s)",
