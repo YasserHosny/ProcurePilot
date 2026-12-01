@@ -40,7 +40,7 @@ def test_domain_comparison_ignores_case_and_surrounding_space() -> None:
     "stored",
     [
         f"rewaq@{DOMAIN}",  # another workspace's address
-        f"SANAD@{DOMAIN}",  # a case variant, which inbound lookup treats as the same mailbox
+        f"SANAD@{DOMAIN}",  # a case variant of its own address
         f"noreply@{DOMAIN}",  # any other identity on the shared domain
         f"sanad@sub.{DOMAIN}",
     ],
