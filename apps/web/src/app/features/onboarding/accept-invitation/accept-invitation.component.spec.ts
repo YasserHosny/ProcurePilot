@@ -71,13 +71,38 @@ describe('AcceptInvitationComponent (T059)', () => {
     expect(privacyLink.nativeElement.textContent.trim()).toBe('Privacy Policy');
   });
 
-  it('should require password in new account mode and omit in existing account mode', () => {
+  it('requires a 12-character password for a new account and the current password for an existing one', () => {
+    const password = component.form.controls.password;
     expect(component.accountMode()).toBe('new');
-    expect(component.form.controls.password.validator).not.toBeNull();
+    password.setValue('short');
+    expect(password.hasError('minlength')).toBeTrue();
 
     component.onAccountModeChange('existing');
     expect(component.accountMode()).toBe('existing');
-    expect(component.form.controls.password.validator).toBeNull();
+    expect(password.value).toBe('');
+    expect(password.hasError('required')).toBeTrue();
+    password.setValue('short');
+    expect(password.valid).toBeTrue();
+  });
+
+  it('shows the current-password field for an existing account', () => {
+    component.onAccountModeChange('existing');
+    fixture.detectChanges();
+    const input = fixture.debugElement.query(By.css('[data-testid="accept-invitation-password"]'));
+    expect(input).toBeTruthy();
+    expect(input.nativeElement.getAttribute('autocomplete')).toBe('current-password');
+  });
+
+  it('sends the current password when an existing account accepts', () => {
+    apiService.acceptInvitation.and.returnValue(throwError(() => new HttpErrorResponse({ status: 401 })));
+    component.onAccountModeChange('existing');
+    component.form.controls.password.setValue('ExistingPassword1!');
+    component.onSubmit();
+
+    expect(apiService.acceptInvitation).toHaveBeenCalledWith(
+      'token_abc12345678901234567890',
+      'ExistingPassword1!',
+    );
   });
 
   it('should call api.acceptInvitation, adopt session and navigate on success', () => {

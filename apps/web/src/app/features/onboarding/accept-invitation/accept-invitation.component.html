@@ -53,36 +53,36 @@
         </mat-radio-group>
       </div>
 
-      <!-- Password Field (only for new users) -->
-      @if (accountMode() === 'new') {
-        <mat-form-field appearance="outline" class="full-width">
-          <mat-label>{{ 'onboarding.acceptInvitation.passwordLabel' | translate }}</mat-label>
-          <input
-            matInput
-            [type]="hidePassword() ? 'password' : 'text'"
-            formControlName="password"
-            [placeholder]="'onboarding.acceptInvitation.passwordPlaceholder' | translate"
-            autocomplete="new-password"
-          />
-          <mat-icon matPrefix aria-hidden="true">lock</mat-icon>
-          <button
-            mat-icon-button
-            matSuffix
-            type="button"
-            (click)="togglePasswordVisibility()"
-            [attr.aria-label]="(hidePassword() ? 'onboarding.acceptInvitation.showPassword' : 'onboarding.acceptInvitation.hidePassword') | translate"
-          >
-            <mat-icon aria-hidden="true">{{ hidePassword() ? 'visibility_off' : 'visibility' }}</mat-icon>
-          </button>
-          <mat-hint>{{ 'onboarding.acceptInvitation.passwordHint' | translate }}</mat-hint>
-          @if (form.controls.password.hasError('required')) {
-            <mat-error>{{ 'onboarding.acceptInvitation.passwordRequired' | translate }}</mat-error>
-          }
-          @if (form.controls.password.hasError('minlength')) {
-            <mat-error>{{ 'onboarding.acceptInvitation.passwordMinLength' | translate }}</mat-error>
-          }
-        </mat-form-field>
-      }
+      <!-- Password: a new password for a new account, the current one for an existing account -->
+      @let isNew = accountMode() === 'new';
+      <mat-form-field appearance="outline" class="full-width">
+        <mat-label>{{ (isNew ? 'onboarding.acceptInvitation.passwordLabel' : 'onboarding.acceptInvitation.existingPasswordLabel') | translate }}</mat-label>
+        <input
+          matInput
+          [type]="hidePassword() ? 'password' : 'text'"
+          formControlName="password"
+          [placeholder]="(isNew ? 'onboarding.acceptInvitation.passwordPlaceholder' : 'onboarding.acceptInvitation.existingPasswordPlaceholder') | translate"
+          [attr.autocomplete]="isNew ? 'new-password' : 'current-password'"
+          data-testid="accept-invitation-password"
+        />
+        <mat-icon matPrefix aria-hidden="true">lock</mat-icon>
+        <button
+          mat-icon-button
+          matSuffix
+          type="button"
+          (click)="togglePasswordVisibility()"
+          [attr.aria-label]="(hidePassword() ? 'onboarding.acceptInvitation.showPassword' : 'onboarding.acceptInvitation.hidePassword') | translate"
+        >
+          <mat-icon aria-hidden="true">{{ hidePassword() ? 'visibility_off' : 'visibility' }}</mat-icon>
+        </button>
+        <mat-hint>{{ (isNew ? 'onboarding.acceptInvitation.passwordHint' : 'onboarding.acceptInvitation.existingPasswordHint') | translate }}</mat-hint>
+        @if (form.controls.password.hasError('required')) {
+          <mat-error>{{ (isNew ? 'onboarding.acceptInvitation.passwordRequired' : 'onboarding.acceptInvitation.existingPasswordRequired') | translate }}</mat-error>
+        }
+        @if (form.controls.password.hasError('minlength')) {
+          <mat-error>{{ 'onboarding.acceptInvitation.passwordMinLength' | translate }}</mat-error>
+        }
+      </mat-form-field>
 
       <button
         mat-flat-button
