@@ -561,6 +561,7 @@ class RfqService:
                 reply_to = None
                 if email_config_row and email_config_row["enabled"]:
                     reply_to = email_config_row["forwarding_address"]
+                from_address = _workspace_sender(reply_to, self.settings.mailgun_sending_domain)
 
                 any_sent = False
 
@@ -610,6 +611,8 @@ class RfqService:
                     }
                     if reply_to:
                         send_kwargs["headers"] = {"Reply-To": reply_to}
+                    if from_address:
+                        send_kwargs["from_address"] = from_address
 
                     try:
                         res = mailer.send(**send_kwargs)
@@ -777,6 +780,9 @@ class RfqService:
                     "from_name": rendered.from_name,
                     "headers": headers,
                 }
+                from_address = _workspace_sender(reply_to, self.settings.mailgun_sending_domain)
+                if from_address:
+                    send_kwargs["from_address"] = from_address
                 try:
                     mailer.send(**send_kwargs)
                 except (httpx.HTTPError, RuntimeError) as exc:
@@ -1796,6 +1802,23 @@ def _reminder_recipient_response(
     recipient.can_remind = reason is None
     recipient.remind_blocked_reason = reason
     return recipient
+
+
+def _workspace_sender(reply_to: str | None, sending_domain: str | None) -> str | None:
+    """The address an RFQ email goes out from, or None to keep the mailer's `noreply@` default.
+
+    `reply_to` is the workspace's inbound address, set only when email ingestion is enabled. A
+    supplier's reply to it is captured, so it is the address they should see as the sender: some
+    mail tools ignore `Reply-To` and answer the sender, and a reply to `noreply@` matches no
+    workspace and is dropped. Mailgun sends only from the sending domain, so the inbound address
+    is the sender only when it is on that domain; on any other the mail keeps `noreply@` and
+    relies on `Reply-To`.
+    """
+    if not reply_to or not sending_domain:
+        return None
+    if reply_to.rpartition("@")[2].strip().lower() != sending_domain.strip().lower():
+        return None
+    return reply_to
 
 
 def _render_reminder(
