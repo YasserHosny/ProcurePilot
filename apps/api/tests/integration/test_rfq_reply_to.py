@@ -1,6 +1,7 @@
 import base64
 import uuid
 from collections.abc import Callable, Iterator
+from datetime import date, timedelta
 
 import psycopg
 import pytest
@@ -378,7 +379,7 @@ async def test_rfq_is_sent_from_the_workspace_inbound_address(
         res = await client.post(
             "/rfq",
             json={
-                "needed_by_date": "2026-12-01",
+                "needed_by_date": str(date.today() + timedelta(days=7)),
                 "lines": [{"workspace_product_id": str(product_id), "quantity": "100"}],
                 "recipient_supplier_ids": [str(supplier_id)],
             },
