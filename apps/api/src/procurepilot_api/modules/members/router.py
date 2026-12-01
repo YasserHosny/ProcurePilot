@@ -22,6 +22,8 @@ from procurepilot_api.modules.members.models import (
     MemberInvitationAccept,
     MemberInvitationCreate,
     MemberInvitationList,
+    MemberInvitationPreview,
+    MemberInvitationPreviewRequest,
     MemberList,
     MemberUpdate,
     MeUpdate,
@@ -185,6 +187,19 @@ def issue_invitation(
         role=payload.role,
         display_name=payload.display_name,
     )
+
+
+@router.post("/invitations/preview", response_model=MemberInvitationPreview)
+def preview_invitation(
+    payload: Annotated[MemberInvitationPreviewRequest, Body()],
+    invitation_service: Annotated[
+        MemberInvitationService,
+        Depends(get_member_invitation_service),
+    ],
+) -> MemberInvitationPreview:
+    # Public like /invitations/accept: whoever holds the token may see whom it was sent to, so an
+    # existing account knows which password to enter. A refused token gets the same 403 as accept.
+    return MemberInvitationPreview(email=invitation_service.preview_email(payload.token))
 
 
 @router.post("/invitations/accept", response_model=SessionResponse)

@@ -171,6 +171,7 @@
       "passwordPlaceholder": "Enter a secure password",
       "passwordHint": "Must be at least 12 characters",
       "passwordRequired": "Password is required for new accounts",
+      "invitedEmailLabel": "Invitation for:",
       "existingPasswordLabel": "Your current password",
       "existingPasswordPlaceholder": "Enter your ProcurePilot password",
       "existingPasswordHint": "The password you already sign in with",

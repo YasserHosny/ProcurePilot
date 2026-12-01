@@ -171,6 +171,7 @@
       "passwordPlaceholder": "أدخل كلمة مرور آمنة",
       "passwordHint": "يجب أن تتكون من 12 حرفاً على الأقل",
       "passwordRequired": "كلمة المرور مطلوبة للحسابات الجديدة",
+      "invitedEmailLabel": "الدعوة مرسلة إلى:",
       "existingPasswordLabel": "كلمة المرور الحالية",
       "existingPasswordPlaceholder": "أدخل كلمة مرور حسابك على ProcurePilot",
       "existingPasswordHint": "كلمة المرور التي تسجّل بها الدخول حالياً",

@@ -51,6 +51,8 @@ export class AcceptInvitationComponent implements OnInit {
   readonly isSubmitting = signal<boolean>(false);
   readonly hidePassword = signal<boolean>(true);
   readonly errorAlert = signal<ErrorAlert | null>(null);
+  /** The address the invitation was sent to, so an existing account knows which password to enter. */
+  readonly invitedEmail = signal<string | null>(null);
 
   /**
    * 'new' = sets a password (at least 12 characters); 'existing' = signs in with the account's
@@ -69,7 +71,26 @@ export class AcceptInvitationComponent implements OnInit {
       this.route.snapshot.queryParamMap.get('invitation_token');
     if (tokenParam) {
       this.form.patchValue({ token: tokenParam.trim() });
+      this.loadInvitedEmail(tokenParam.trim());
     }
+  }
+
+  /** Looks up the invited address; a refused token shows the same alert accepting would. */
+  loadInvitedEmail(token: string): void {
+    this.invitedEmail.set(null);
+    if (!token) return;
+    this.api.previewInvitation(token).subscribe({
+      next: ({ email }) => this.invitedEmail.set(email),
+      error: (err: unknown) => {
+        if (err instanceof HttpErrorResponse && err.status === 403) {
+          this.errorAlert.set({
+            title: this.translate.instant('onboarding.acceptInvitation.invalidOrExpiredTitle'),
+            message: this.translate.instant('onboarding.acceptInvitation.invalidOrExpiredMessage'),
+            traceId: (err.error as ApiError | undefined)?.trace_id,
+          });
+        }
+      },
+    });
   }
 
   onAccountModeChange(mode: 'new' | 'existing'): void {

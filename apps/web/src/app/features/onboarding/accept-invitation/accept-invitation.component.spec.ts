@@ -19,7 +19,8 @@ describe('AcceptInvitationComponent (T059)', () => {
   let router: Router;
 
   beforeEach(async () => {
-    apiService = jasmine.createSpyObj('ApiService', ['acceptInvitation']);
+    apiService = jasmine.createSpyObj('ApiService', ['acceptInvitation', 'previewInvitation']);
+    apiService.previewInvitation.and.returnValue(of({ email: 'colleague@example.com' }));
     sessionService = jasmine.createSpyObj('SessionService', ['adopt']);
 
     await TestBed.configureTestingModule({
@@ -56,6 +57,32 @@ describe('AcceptInvitationComponent (T059)', () => {
 
   it('should initialize token from route query params', () => {
     expect(component.form.controls.token.value).toBe('token_abc12345678901234567890');
+  });
+
+  it('shows the address the invitation was sent to', () => {
+    expect(apiService.previewInvitation).toHaveBeenCalledWith('token_abc12345678901234567890');
+    const line = fixture.debugElement.query(By.css('[data-testid="accept-invitation-email"]'));
+    expect(line).toBeTruthy();
+    expect(line.nativeElement.textContent).toContain('colleague@example.com');
+    expect(line.nativeElement.textContent).toContain('Invitation for:');
+  });
+
+  it('shows the refused alert when the preview is refused', () => {
+    apiService.previewInvitation.and.returnValue(
+      throwError(() => new HttpErrorResponse({ status: 403, error: { trace_id: 'tr_prev' } })),
+    );
+    component.loadInvitedEmail('token_abc12345678901234567890');
+    fixture.detectChanges();
+
+    expect(component.invitedEmail()).toBeNull();
+    expect(component.errorAlert()?.title).toBe('Invitation Refused');
+    expect(component.errorAlert()?.traceId).toBe('tr_prev');
+  });
+
+  it('does not look up an empty token', () => {
+    apiService.previewInvitation.calls.reset();
+    component.loadInvitedEmail('');
+    expect(apiService.previewInvitation).not.toHaveBeenCalled();
   });
 
   it('renders legal signup notice with links to terms and privacy when accountMode is new', () => {
