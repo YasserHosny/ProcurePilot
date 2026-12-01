@@ -56,6 +56,7 @@ from integration.smart_compare_helpers import (
     member_from_workspace,
     settings_for_test_db,
 )
+from integration.value_proof_helpers import export_request, period_around_today
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -517,7 +518,7 @@ def test_savings_reader_pinned_to_tenant_a_excludes_tenant_b(
         with conn.cursor() as cur:
             cur.execute(
                 "select saving_id from reporting_savings_for_period(%s, %s, %s, null, null)",
-                (alpha.workspace.tenant_id, "2026-01-01", "2026-12-31"),
+                (alpha.workspace.tenant_id, *period_around_today()),
             )
             ids = {row[0] for row in cur.fetchall()}
     assert alpha.saving_id in ids
@@ -533,7 +534,7 @@ def test_purchases_reader_pinned_to_tenant_a_excludes_tenant_b(
             cur.execute(
                 "select purchase_record_id from reporting_purchases_for_period"
                 "(%s, %s, %s, null, null)",
-                (alpha.workspace.tenant_id, "2026-01-01", "2026-12-31"),
+                (alpha.workspace.tenant_id, *period_around_today()),
             )
             ids = {row[0] for row in cur.fetchall()}
     assert alpha.purchase_id in ids
@@ -626,7 +627,7 @@ def test_member_can_call_a_reader_for_own_tenant(
             cur.execute(
                 "select purchase_record_id from reporting_purchases_for_period"
                 "(%s, %s, %s, null, null)",
-                (alpha.workspace.tenant_id, "2026-01-01", "2026-12-31"),
+                (alpha.workspace.tenant_id, *period_around_today()),
             )
             ids = {row[0] for row in cur.fetchall()}
     assert alpha.purchase_id in ids
@@ -662,17 +663,12 @@ def test_branch_filter_excludes_other_branch_rows_in_readers(
         with conn.cursor() as cur:
             cur.execute(
                 "select count(*) from reporting_savings_for_period(%s, %s, %s, null, %s)",
-                (alpha.workspace.tenant_id, "2026-01-01", "2026-12-31", alpha.branch_id),
+                (alpha.workspace.tenant_id, *period_around_today(), alpha.branch_id),
             )
             own_branch_count = cur.fetchone()[0]
             cur.execute(
                 "select count(*) from reporting_savings_for_period(%s, %s, %s, null, %s)",
-                (
-                    alpha.workspace.tenant_id,
-                    "2026-01-01",
-                    "2026-12-31",
-                    alpha.other_branch_id,
-                ),
+                (alpha.workspace.tenant_id, *period_around_today(), alpha.other_branch_id),
             )
             other_branch_count = cur.fetchone()[0]
     assert own_branch_count == 1
@@ -690,12 +686,7 @@ def test_digest_content_rests_on_branch_filtered_readers(
         with conn.cursor() as cur:
             cur.execute(
                 "select count(*) from reporting_purchases_for_period(%s, %s, %s, null, %s)",
-                (
-                    alpha.workspace.tenant_id,
-                    "2026-01-01",
-                    "2026-12-31",
-                    alpha.other_branch_id,
-                ),
+                (alpha.workspace.tenant_id, *period_around_today(), alpha.other_branch_id),
             )
             count = cur.fetchone()[0]
     assert count == 0
@@ -734,8 +725,6 @@ def test_export_worker_refuses_a_tenant_job_mismatch_payload(
             monkeypatch.setattr(
                 export_service_module, "get_audit_writer", lambda: FakeAuditWriter()
             )
-            from integration.value_proof_helpers import export_request
-
             job, _created = ExportService(settings).create_job(
                 member=alpha.member, payload=export_request()
             )
