@@ -130,7 +130,13 @@
     block-size: 1.125rem;
   }
 
+  span {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
   bdi {
+    min-inline-size: 0;
     font-weight: 600;
   }
 }
