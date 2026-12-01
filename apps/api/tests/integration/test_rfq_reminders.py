@@ -155,6 +155,57 @@ def test_success_replay_headers_and_detail(reminder: tuple) -> None:
     assert detail["recipients"][0]["remind_blocked_reason"] == "cooldown"
 
 
+SENDING_DOMAIN = "mail.sender.test"
+
+
+@pytest.mark.parametrize(
+    ("enabled", "inbound_domain", "local_part", "from_workspace", "has_reply_to"),
+    [
+        # The workspace's own inbound address on the sending domain: the supplier sees the
+        # address that captures the reply.
+        (True, SENDING_DOMAIN, "{slug}", True, True),
+        # Mailgun cannot send from another domain: keep noreply@ and rely on Reply-To.
+        (True, "ingest.other.test", "{slug}", False, True),
+        # A stored address the API did not mint for this workspace (an owner can write the
+        # column through the Data API) never becomes the sender identity.
+        (True, SENDING_DOMAIN, "other-{slug}", False, True),
+        # Ingestion disabled: unchanged, noreply@ and no Reply-To.
+        (False, SENDING_DOMAIN, "{slug}", False, False),
+    ],
+)
+def test_reminder_is_sent_from_the_workspace_inbound_address(
+    reminder: tuple,
+    monkeypatch: pytest.MonkeyPatch,
+    enabled: bool,
+    inbound_domain: str,
+    local_part: str,
+    from_workspace: bool,
+    has_reply_to: bool,
+) -> None:
+    client, rfq, recipient, member = reminder
+    # _seed_tenant_and_supplier uses the tenant id as the slug.
+    forwarding_address = f"{local_part.format(slug=member.tenant_id)}@{inbound_domain}"
+    with psycopg.connect(DB) as conn:
+        conn.execute(
+            "insert into tenant_email_config "
+            "(tenant_id, forwarding_address, enabled, created_by) values (%s, %s, %s, %s)",
+            (member.tenant_id, forwarding_address, enabled, member.membership_id),
+        )
+    # The fixture clears the settings cache again on teardown.
+    monkeypatch.setenv("MAILGUN_SENDING_DOMAIN", SENDING_DOMAIN)
+    monkeypatch.setenv("INGESTION_EMAIL_DOMAIN", inbound_domain)
+    get_settings.cache_clear()
+
+    result = client.post(path(rfq, recipient), headers={"Idempotency-Key": str(uuid4())})
+    assert result.status_code == 200, result.text
+
+    assert len(FakeMailer.sent_messages) == 1
+    message = FakeMailer.sent_messages[0]
+    assert message.from_address == (forwarding_address if from_workspace else None)
+    assert message.headers.get("Reply-To") == (forwarding_address if has_reply_to else None)
+    assert (forwarding_address in message.body) is has_reply_to
+
+
 def test_cooldown_boundary_and_two_reminders(reminder: tuple) -> None:
     client, rfq, recipient, _ = reminder
     with psycopg.connect(DB) as conn:

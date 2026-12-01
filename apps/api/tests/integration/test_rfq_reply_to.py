@@ -1,5 +1,7 @@
 import base64
 import uuid
+from collections.abc import Callable, Iterator
+from datetime import date, timedelta
 
 import psycopg
 import pytest
@@ -299,3 +301,101 @@ async def test_rfq_send_without_tenant_email_config_sends_successfully() -> None
     msg = FakeMailer.sent_messages[0]
 
     assert msg.headers is None or "Reply-To" not in msg.headers
+
+
+SENDING_DOMAIN = "mail.sender.test"
+
+
+@pytest.fixture
+def mail_domains(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[str], None]]:
+    """Set the sending domain, and let the test choose the inbound domain."""
+    monkeypatch.setenv("MAILGUN_SENDING_DOMAIN", SENDING_DOMAIN)
+
+    def set_inbound_domain(domain: str) -> None:
+        monkeypatch.setenv("INGESTION_EMAIL_DOMAIN", domain)
+        get_settings.cache_clear()
+
+    yield set_inbound_domain
+    get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("enabled", "inbound_domain", "local_part", "from_workspace", "has_reply_to"),
+    [
+        # The workspace's own inbound address on the sending domain: the supplier sees the
+        # address that captures the reply.
+        (True, SENDING_DOMAIN, "{slug}", True, True),
+        # Mailgun cannot send from another domain: keep noreply@ and rely on Reply-To.
+        (True, "ingest.other.test", "{slug}", False, True),
+        # A stored address the API did not mint for this workspace (an owner can write the
+        # column through the Data API) never becomes the sender identity.
+        (True, SENDING_DOMAIN, "other-{slug}", False, True),
+        # Ingestion disabled: unchanged, noreply@ and no Reply-To.
+        (False, SENDING_DOMAIN, "{slug}", False, False),
+    ],
+)
+async def test_rfq_is_sent_from_the_workspace_inbound_address(
+    mail_domains: Callable[[str], None],
+    enabled: bool,
+    inbound_domain: str,
+    local_part: str,
+    from_workspace: bool,
+    has_reply_to: bool,
+) -> None:
+    mail_domains(inbound_domain)
+    settings = get_settings()
+    app = create_app(settings)
+    test_db = settings.database_url.get_secret_value()
+
+    with psycopg.connect(test_db, prepare_threshold=None) as conn:
+        with conn.cursor() as cur:
+            tenant_id, user_id, membership_id, supplier_id = _seed_tenant_and_supplier(cur)
+            product_id = _seed_product(cur, tenant_id)
+            # _seed_tenant_and_supplier uses the tenant id as the slug.
+            forwarding_address = f"{local_part.format(slug=tenant_id)}@{inbound_domain}"
+            cur.execute(
+                "insert into tenant_email_config "
+                "(tenant_id, forwarding_address, enabled, created_by) values (%s, %s, %s, %s)",
+                (tenant_id, forwarding_address, enabled, membership_id),
+            )
+        conn.commit()
+
+    async def override_current_member() -> CurrentMember:
+        return CurrentMember(
+            membership_id=membership_id,
+            tenant_id=tenant_id,
+            user_id=user_id,
+            email="test@example.com",
+            role=MemberRole.owner,
+            features=[],
+        )
+
+    app.dependency_overrides[current_member] = override_current_member
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test/api/v1"
+    ) as client:
+        res = await client.post(
+            "/rfq",
+            json={
+                "needed_by_date": str(date.today() + timedelta(days=7)),
+                "lines": [{"workspace_product_id": str(product_id), "quantity": "100"}],
+                "recipient_supplier_ids": [str(supplier_id)],
+            },
+            headers={"Authorization": "Bearer fake", "Idempotency-Key": str(uuid.uuid4())},
+        )
+        assert res.status_code == 201, res.json()
+        rfq_id = res.json().get("id") or res.json().get("rfq", {}).get("id")
+        send_res = await client.post(
+            f"/rfq/{rfq_id}/send",
+            headers={"Authorization": "Bearer fake", "Idempotency-Key": str(uuid.uuid4())},
+        )
+        assert send_res.status_code == 200, send_res.json()
+
+    assert len(FakeMailer.sent_messages) == 1
+    msg = FakeMailer.sent_messages[0]
+    assert msg.from_address == (forwarding_address if from_workspace else None)
+    reply_to = (msg.headers or {}).get("Reply-To")
+    assert reply_to == (forwarding_address if has_reply_to else None)
+    assert (forwarding_address in msg.body) is has_reply_to

@@ -506,7 +506,7 @@ class RfqService:
                 # Supplier emails use each supplier's preferred language, falling back
                 # to the workspace default, independently of the sender's UI language.
                 cur.execute(
-                    "select t.name, t.default_locale from tenant t where t.id = %s",
+                    "select t.name, t.slug, t.default_locale from tenant t where t.id = %s",
                     (member.tenant_id,),
                 )
                 tenant_row = cur.fetchone()
@@ -561,6 +561,12 @@ class RfqService:
                 reply_to = None
                 if email_config_row and email_config_row["enabled"]:
                     reply_to = email_config_row["forwarding_address"]
+                from_address = _workspace_sender(
+                    reply_to,
+                    tenant_slug=tenant_row["slug"],
+                    ingestion_domain=self.settings.ingestion_email_domain,
+                    sending_domain=self.settings.mailgun_sending_domain,
+                )
 
                 any_sent = False
 
@@ -610,6 +616,8 @@ class RfqService:
                     }
                     if reply_to:
                         send_kwargs["headers"] = {"Reply-To": reply_to}
+                    if from_address:
+                        send_kwargs["from_address"] = from_address
 
                     try:
                         res = mailer.send(**send_kwargs)
@@ -777,6 +785,15 @@ class RfqService:
                     "from_name": rendered.from_name,
                     "headers": headers,
                 }
+                cur.execute("select slug from tenant where id = %s", (member.tenant_id,))
+                from_address = _workspace_sender(
+                    reply_to,
+                    tenant_slug=cur.fetchone()["slug"],
+                    ingestion_domain=self.settings.ingestion_email_domain,
+                    sending_domain=self.settings.mailgun_sending_domain,
+                )
+                if from_address:
+                    send_kwargs["from_address"] = from_address
                 try:
                     mailer.send(**send_kwargs)
                 except (httpx.HTTPError, RuntimeError) as exc:
@@ -1796,6 +1813,37 @@ def _reminder_recipient_response(
     recipient.can_remind = reason is None
     recipient.remind_blocked_reason = reason
     return recipient
+
+
+def _workspace_sender(
+    reply_to: str | None,
+    *,
+    tenant_slug: str,
+    ingestion_domain: str,
+    sending_domain: str | None,
+) -> str | None:
+    """The address an RFQ email goes out from, or None to keep the mailer's `noreply@` default.
+
+    `reply_to` is the workspace's stored inbound address, set only when email ingestion is
+    enabled. A supplier's reply to it is captured, so it is the address they should see as the
+    sender: some mail tools ignore `Reply-To` and answer the sender, and a reply to `noreply@`
+    matches no workspace and is dropped.
+
+    Two conditions, or the mail keeps `noreply@` and relies on `Reply-To`:
+
+    - The stored address is the one the API mints for this workspace, `{slug}@` the inbound
+      domain. A workspace owner can write `tenant_email_config.forwarding_address` through the
+      Data API but not `tenant.slug`, so the stored value alone must not choose a sender identity
+      on the shared domain.
+    - The inbound domain is the sending domain, because Mailgun sends only from that domain.
+    """
+    if not reply_to or not sending_domain:
+        return None
+    if reply_to != f"{tenant_slug}@{ingestion_domain}":
+        return None
+    if ingestion_domain.strip().lower() != sending_domain.strip().lower():
+        return None
+    return reply_to
 
 
 def _render_reminder(
