@@ -4,7 +4,7 @@ import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { ActivatedRoute, Router, provideRouter } from '@angular/router';
 import { TranslateService, provideTranslateService } from '@ngx-translate/core';
-import { type Observable, Subject, of, throwError } from 'rxjs';
+import { type Observable, Subject, map, of, throwError } from 'rxjs';
 import enCatalog from '../../../../../../../packages/i18n/en.json';
 import arCatalog from '../../../../../../../packages/i18n/ar.json';
 
@@ -450,6 +450,87 @@ describe('OutcomeFromOrderComponent', () => {
       'delivered',
       'delivered',
     ]);
+  });
+
+  it('links a line recorded with other figures to the saving the API returned, even if the reload fails', () => {
+    const automatic = { ...prefill.lines[0], recorded_saving_id: 'saving-auto', correction: true };
+    api.getPurchasePrefill.and.returnValue(of({ ...prefill, lines: [automatic, prefill.lines[1]] }));
+    component.load();
+    component.update(0, { include: true, total: '319' });
+    api.recordPurchase.and.returnValue(
+      of({
+        purchase_record: {
+          quantity: '60.000000',
+          total_paid: { amount: '330.0000', currency: 'EGP' },
+          delivery_result: 'delivered',
+        },
+        saving_record: { id: 'saving-manual' },
+      } as PurchaseOutcomeCreated),
+    );
+    api.getPurchasePrefill.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
+
+    component.submit();
+    fixture.detectChanges();
+
+    const links = Array.from(
+      (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLAnchorElement>('[data-testid="outcome-line"] a'),
+    ).map((a) => a.getAttribute('href'));
+    expect(links).toContain('/savings/saving-manual/evidence');
+    expect(links).not.toContain('/savings/saving-auto/evidence');
+  });
+
+  it('keeps a line marked as recorded differently when a later retry fails again', () => {
+    TestBed.inject(TranslateService).setTranslation('en', enCatalog, true);
+    const second = { ...prefill.lines[0], purchase_order_line_id: 'line-3', line_number: 3 };
+    api.getPurchasePrefill.and.returnValue(of({ ...prefill, lines: [prefill.lines[0], second] }));
+    component.load();
+    let calls = 0;
+    api.recordPurchase.and.callFake((body) =>
+      calls++ === 0
+        ? recorded({ ...body, total_paid: { amount: '1.0000', currency: 'EGP' } })
+        : throwError(() => new HttpErrorResponse({ status: 0 })),
+    );
+    component.submit();
+    // The reload shows line 1 as recorded; only line 3 is retried, and fails again.
+    const done = { ...prefill.lines[0], recordable: false, reason: 'already_recorded' as const };
+    api.getPurchasePrefill.and.returnValue(of({ ...prefill, lines: [done, second] }));
+    component.load(true);
+
+    component.submit();
+    fixture.detectChanges();
+
+    expect(
+      (fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="line-recorded-differently"]').length,
+    ).toBe(1);
+  });
+
+  it('does not open the ledger when a save finishes after the form was left', () => {
+    const pending = new Subject<PurchaseOutcomeCreated>();
+    api.recordPurchase.and.returnValue(pending);
+    const navigate = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+    component.submit();
+    const body = api.recordPurchase.calls.mostRecent().args[0];
+
+    fixture.destroy();
+    recorded(body).subscribe((value) => pending.next(value));
+    pending.complete();
+
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('does not confirm an outcome whose order was cancelled before the retry', () => {
+    TestBed.inject(TranslateService).setTranslation('en', enCatalog, true);
+    api.recordPurchase.and.callFake((body) =>
+      recorded(body).pipe(map((created) => ({ ...created, saving_current: false }))),
+    );
+    const navigate = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+
+    component.submit();
+
+    expect(navigate).not.toHaveBeenCalled();
+    expect(component.errorMessage()).toBe(
+      'This order was cancelled meanwhile: an outcome was recorded for a line but no longer counts.',
+    );
   });
 
   it('explains when a saving changed since the page was opened', () => {

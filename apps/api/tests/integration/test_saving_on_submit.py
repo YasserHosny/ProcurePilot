@@ -5,7 +5,7 @@ PPS-250: «Record outcome» corrects such a saving while it is pending."""
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, time, timedelta, timezone
+from datetime import UTC, datetime, time, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -102,12 +102,14 @@ class OrderCase:
             "member_role": self.member.role.value,
         }
         column = {"savings": "saving_id", "purchases": "purchase_record_id"}[reader]
+        today = datetime.now(UTC).date()
         with db.connect(TEST_DATABASE_URL or "") as conn:
             conn.execute("set local role authenticated")
             conn.execute("select set_config('request.jwt.claims', %s, true)", (json.dumps(claims),))
             rows = conn.execute(
                 f"select {column} from reporting_{reader}_for_period(%s, %s, %s, null, %s)",  # noqa: S608
-                (self.member.tenant_id, date.today(), date.today(), branch_id),
+                # The database's day (UTC), not this machine's: they differ after local midnight.
+                (self.member.tenant_id, today, today, branch_id),
             ).fetchall()
         return {row[0] for row in rows}
 
@@ -461,6 +463,9 @@ def test_a_correction_is_replayed_after_its_order_is_cancelled(case: OrderCase) 
 
     assert not created
     assert replay.saving_record.id == first.saving_record.id
+    # Recorded, but the cancellation reversed it: the client must not report it as counting.
+    assert first.saving_current
+    assert not replay.saving_current
 
 
 def test_an_outcome_from_an_order_line_is_dated_by_the_order(case: OrderCase) -> None:

@@ -1162,8 +1162,9 @@ later changes only `status`, `verified_at`, and `verified_by`.
   after the order is cancelled; a key already used for another outcome (another order line or
   corrected saving) returns `409` `idempotency_key_reused`.
 - Returns `201` (or `200` on an idempotent replay) with `purchase_record` (including
-  `recording_source`, `manual` or `order_submitted`), `saving_record`, and `reversed_saving_id`, the
-  automatic saving it corrected, or `null`.
+  `recording_source`, `manual` or `order_submitted`), `saving_record`, `reversed_saving_id`, the
+  automatic saving it corrected, or `null`, and `saving_current`: `false` when a replayed outcome's
+  saving has since been reversed (its order was cancelled), so a client doesn't report it as counting.
 - Returns `403` when the caller's role may not record outcomes.
 - Returns `404` when any referenced product, supplier, quotation line, match decision, landed
   cost, or purchase order line is not in the caller's workspace.

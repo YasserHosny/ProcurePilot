@@ -2346,6 +2346,7 @@
       "alreadyRecorded": "An outcome was already recorded for one of these order lines.",
       "recordedDiffers": "A line was already recorded with other figures, so what you entered for it was not saved. Open «View saving» on that line to see what was recorded.",
       "recordedDifferentlyLine": "Recorded earlier with other figures; what you entered was not saved.",
+      "reversedSince": "This order was cancelled meanwhile: an outcome was recorded for a line but no longer counts.",
       "reloadRequired": "Saving was interrupted and this order could not be reloaded. Some lines may have been saved: reload it to see what was recorded before saving again.",
       "savingChanged": "A saving on this order changed since the page was opened. Check the lines below and save again.",
       "viewSaving": "View saving",

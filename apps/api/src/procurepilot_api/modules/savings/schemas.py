@@ -101,6 +101,9 @@ class PurchaseOutcomeCreated(BaseModel):
     saving_record: SavingRecord
     # The automatic pending saving this outcome corrected and reversed (PPS-250).
     reversed_saving_id: UUID | None = None
+    # False when a replayed outcome's saving has since been reversed (its order was cancelled):
+    # it was recorded, but no longer counts (PPS-267).
+    saving_current: bool = True
 
 
 class SavingList(BaseModel):

@@ -1,5 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, OnInit, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
+import { Component, DestroyRef, OnInit, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
@@ -77,6 +78,7 @@ export class OutcomeFromOrderComponent implements OnInit {
   private readonly translate = inject(TranslateService);
   private readonly format = inject(FormatService);
   private readonly snackBar = inject(MatSnackBar);
+  private readonly destroyRef = inject(DestroyRef);
 
   readonly prefill = signal<PurchaseOutcomePrefill | null>(null);
   readonly lines = signal<readonly EditableOutcomeLine[]>([]);
@@ -90,8 +92,9 @@ export class OutcomeFromOrderComponent implements OnInit {
   readonly reloadRequired = signal(false);
   // That reload failed for a reason a retry may fix: the banner offers Retry.
   readonly reloadFailed = signal(false);
-  // Lines whose save was answered with figures stored earlier (a replayed key), not the ones sent.
-  readonly recordedDifferently = signal<ReadonlySet<string>>(new Set());
+  // Lines whose save was answered with figures stored earlier (a replayed key), not the ones sent,
+  // and the saving that answer named. Kept for the life of the page, across retries.
+  readonly recordedDifferently = signal<ReadonlyMap<string, string | null>>(new Map());
 
   readonly deliveryResults: readonly PurchaseDeliveryResult[] = [
     'ordered',
@@ -187,6 +190,14 @@ export class OutcomeFromOrderComponent implements OnInit {
     );
   }
 
+  /** The saving a line links to: the one its save was answered with, else the prefill's. */
+  savingLink(edit: EditableOutcomeLine): string | null {
+    return (
+      this.recordedDifferently().get(edit.line.purchase_order_line_id) ??
+      edit.line.recorded_saving_id
+    );
+  }
+
   description(line: PurchaseOutcomePrefillLine): string {
     return lineDescription(line);
   }
@@ -218,9 +229,11 @@ export class OutcomeFromOrderComponent implements OnInit {
     const selected = this.lines().filter((l) => l.include);
     // One delivery result for the whole submission, whatever the selector shows meanwhile.
     const deliveryResult = this.deliveryResult();
-    // Noted as each answer arrives, so a later line's failure can't hide them.
+    // This submission's lines answered with other figures, noted as each answer arrives so a later
+    // line's failure can't hide them.
     const differing = new Set<string>();
-    this.recordedDifferently.set(differing);
+    // Lines answered with a saving that no longer counts: the order was cancelled meanwhile.
+    let reversedSince = false;
     from(selected)
       .pipe(
         concatMap((line) =>
@@ -229,18 +242,30 @@ export class OutcomeFromOrderComponent implements OnInit {
             this.keyFor(line.line),
           ).pipe(
             tap((created) => {
+              if (created.saving_current === false) reversedSince = true;
               if (!this.recordedAsSent(line, created, deliveryResult)) {
-                differing.add(line.line.purchase_order_line_id);
-                this.recordedDifferently.set(new Set(differing));
+                const id = line.line.purchase_order_line_id;
+                differing.add(id);
+                this.recordedDifferently.set(
+                  new Map(this.recordedDifferently()).set(id, created.saving_record?.id ?? null),
+                );
               }
             }),
           ),
         ),
         toArray(),
+        // A save that finishes after the buyer left the form doesn't navigate them anywhere.
+        takeUntilDestroyed(this.destroyRef),
       )
       .subscribe({
         next: () => {
           this.isSubmitting.set(false);
+          if (reversedSince) {
+            this.errorMessage.set(this.translate.instant('savings.fromOrder.reversedSince'));
+            this.reloadRequired.set(true);
+            this.load(true);
+            return;
+          }
           if (differing.size > 0) {
             // A retry was answered with what an earlier attempt stored: say so, don't confirm.
             this.errorMessage.set(this.translate.instant('savings.fromOrder.recordedDiffers'));

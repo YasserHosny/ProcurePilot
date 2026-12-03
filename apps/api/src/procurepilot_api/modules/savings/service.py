@@ -516,6 +516,7 @@ def _replay(
         purchase_record=_purchase(purchase),
         saving_record=_saving(saving),
         reversed_saving_id=_corrected_saving_id(conn, purchase),
+        saving_current=_is_current(conn, UUID(str(saving["id"]))),
     )
 
 

@@ -1314,6 +1314,8 @@ export interface PurchaseOutcomeCreated {
   readonly saving_record: SavingRecord;
   /** The automatic pending saving this outcome corrected and reversed (PPS-250). */
   readonly reversed_saving_id?: string | null;
+  /** False when a replayed outcome's saving was reversed since (its order cancelled; PPS-267). */
+  readonly saving_current?: boolean;
 }
 
 export interface SavingList {
