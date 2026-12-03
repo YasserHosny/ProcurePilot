@@ -29,7 +29,8 @@ paths:
         last_po_price (the most recent submitted/confirmed/received/closed purchase-order line for
         the product in the same base unit, excluding the order the outcome is recorded from),
         then last_paid (latest quoted landed cost), then rolling_average_6m, then none_available.
-        With purchase_order_line_id the outcome is linked to that PO line; a line holds one current
+        With purchase_order_line_id the outcome is linked to that PO line and dated by the order
+        (ordered_at is the order date at midnight UTC, whatever is sent); a line holds one current
         saving (409 purchase_order_line_already_recorded) and is recorded only from a non-draft,
         non-cancelled order (409 purchase_order_not_recordable). An outcome naming
         corrects_saving_id replaces that saving while it is still the line's automatic pending

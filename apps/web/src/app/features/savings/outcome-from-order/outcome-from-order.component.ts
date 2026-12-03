@@ -110,20 +110,37 @@ export class OutcomeFromOrderComponent implements OnInit {
     this.load();
   }
 
-  load(): void {
+  /** `keepEdits`: the reload after a failed save, which keeps what was entered (see below). */
+  load(keepEdits = false): void {
     if (!this.orderId) return;
     this.isLoading.set(true);
     this.savingsApi.getPurchasePrefill(this.orderId).subscribe({
       next: (value) => {
         this.prefill.set(value);
         this.deliveryResult.set(value.delivery_result);
+        // A reload after a failed save keeps what was entered on a line that is still recordable
+        // against the same saving; a line saved meanwhile, or whose saving changed, starts afresh.
+        const previous = new Map(
+          keepEdits ? this.lines().map((edit) => [edit.line.purchase_order_line_id, edit]) : [],
+        );
         this.lines.set(
-          value.lines.map((line) => ({
-            line,
-            include: line.recordable && !line.correction,
-            quantity: trimDecimal(line.quantity),
-            total: trimDecimal(line.total_paid.amount),
-          })),
+          value.lines.map((line) => {
+            const kept = previous.get(line.purchase_order_line_id);
+            if (
+              kept &&
+              line.recordable &&
+              kept.line.recordable &&
+              kept.line.recorded_saving_id === line.recorded_saving_id
+            ) {
+              return { ...kept, line };
+            }
+            return {
+              line,
+              include: line.recordable && !line.correction,
+              quantity: trimDecimal(line.quantity),
+              total: trimDecimal(line.total_paid.amount),
+            };
+          }),
         );
         this.isLoading.set(false);
       },
@@ -199,7 +216,7 @@ export class OutcomeFromOrderComponent implements OnInit {
         error: (err: unknown) => {
           this.isSubmitting.set(false);
           this.errorMessage.set(this.messageFor(err, 'savings.fromOrder.saveError'));
-          this.load();
+          this.load(true);
         },
       });
   }

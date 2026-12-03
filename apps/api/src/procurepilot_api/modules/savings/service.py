@@ -77,6 +77,7 @@ class SavingsService:
             supplier_id = payload.supplier_id
             source_order_id: UUID | None = None
             reversed_saving_id: UUID | None = None
+            ordered_at = payload.ordered_at
             if payload.purchase_order_line_id is not None:
                 order_line = _recordable_order_line(conn, payload.purchase_order_line_id)
                 if order_line["workspace_product_id"] != payload.workspace_product_id:
@@ -94,6 +95,9 @@ class SavingsService:
                         details={"purchase_order_line_id": "supplier_mismatch"}
                     )
                 source_order_id = order_line["purchase_order_id"]
+                # Dated by the order, as an automatic record is, whatever time zone the client
+                # sent its date in: bill matching compares calendar dates.
+                ordered_at = order_line["ordered_at"]
                 if payload.corrects_saving_id is not None:
                     reversed_saving_id = _reverse_automatic_saving_for_correction(
                         conn,
@@ -105,7 +109,14 @@ class SavingsService:
                     )
                     if reversed_saving_id is None:
                         replay = _replay(conn, member.tenant_id, idempotency_key)
-                        if replay is not None:
+                        # Only the same correction, retried: a key reused for another outcome
+                        # doesn't answer this one.
+                        if (
+                            replay is not None
+                            and replay.purchase_record.purchase_order_line_id
+                            == payload.purchase_order_line_id
+                            and replay.reversed_saving_id == payload.corrects_saving_id
+                        ):
                             return replay, False
                         raise ConflictError(details={"reason": "saving_changed"})
             baseline = capture_baseline(
@@ -132,7 +143,7 @@ class SavingsService:
                     unit_price=payload.unit_price,
                     total_paid=payload.total_paid,
                     delivery_result=payload.delivery_result,
-                    ordered_at=payload.ordered_at,
+                    ordered_at=ordered_at,
                     delivered_at=payload.delivered_at,
                     notes=payload.notes,
                     idempotency_key=idempotency_key,
@@ -671,7 +682,8 @@ def _recordable_order_line(conn: object, line_id: UUID) -> dict[str, object]:
         cur.execute(
             """
             select pol.id, pol.purchase_order_id, pol.workspace_product_id, pol.base_unit,
-                   po.supplier_id, po.status::text as status
+                   po.supplier_id, po.status::text as status,
+                   (po.order_date::timestamp at time zone 'UTC') as ordered_at
             from purchase_order_line pol
             join purchase_order po
               on po.tenant_id = pol.tenant_id and po.id = pol.purchase_order_id

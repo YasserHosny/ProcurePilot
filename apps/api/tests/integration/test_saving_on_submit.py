@@ -5,7 +5,7 @@ PPS-250: «Record outcome» corrects such a saving while it is pending."""
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import UTC, date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -388,6 +388,54 @@ def test_a_stale_form_does_not_correct_the_saving_of_a_resubmitted_order(case: O
     assert raised.value.details == {"reason": "saving_changed"}
     assert case.ledger() == {fresh.id}
     assert case.reversals(fresh.id) == []
+
+
+def test_a_stale_correction_is_not_answered_with_another_lines_outcome(case: OrderCase) -> None:
+    """A key already used for another outcome is not a replay of this correction."""
+    first, second = case.create(), case.create()
+    case.submit(first)
+    case.submit(second)
+    [first_line] = case.savings.purchase_prefill(member=case.member, purchase_order_id=first).lines
+    [stale] = case.savings.purchase_prefill(member=case.member, purchase_order_id=second).lines
+    key = uuid4()
+    case.savings.record_purchase(
+        member=case.member,
+        payload=_outcome(first_line, quantity="4", total="48.00"),
+        idempotency_key=key,
+    )
+    case.withdraw(second)
+    case.submit(second)
+
+    with pytest.raises(ConflictError) as raised:
+        case.savings.record_purchase(
+            member=case.member,
+            payload=_outcome(stale, quantity="4", total="48.00"),
+            idempotency_key=key,
+        )
+
+    assert raised.value.details == {"reason": "saving_changed"}
+
+
+def test_an_outcome_from_an_order_line_is_dated_by_the_order(case: OrderCase) -> None:
+    """The browser sends local midnight (Cairo is UTC+2, the day before in UTC); the corrected
+    purchase keeps the order date, as the automatic one had, so bill matching dates it the same."""
+    order_id = case.create()
+    case.submit(order_id)
+    [line] = case.savings.purchase_prefill(member=case.member, purchase_order_id=order_id).lines
+    cairo_midnight = datetime.combine(
+        case.payload.order_date, time(), tzinfo=timezone(timedelta(hours=2))
+    )
+
+    outcome, _ = case.savings.record_purchase(
+        member=case.member,
+        payload=_outcome(line, quantity="4", total="48.00").model_copy(
+            update={"ordered_at": cairo_midnight}
+        ),
+    )
+
+    assert outcome.purchase_record.ordered_at == datetime.combine(
+        case.payload.order_date, time(), tzinfo=UTC
+    )
 
 
 def test_a_saving_for_a_product_archived_since_can_be_corrected(case: OrderCase) -> None:

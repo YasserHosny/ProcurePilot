@@ -1145,8 +1145,9 @@ later changes only `status`, `verified_at`, and `verified_by`.
   `match_decision_id`, `landed_cost_id`, `purchase_order_line_id`, `corrects_saving_id`,
   `ordered_at`, `delivered_at`, and `notes`.
 - With `purchase_order_line_id` the outcome is recorded from a purchase order line (submitted or
-  later), the supplier defaults to the order's, and the baseline excludes that purchase order. The
-  product may have been archived since the order was placed; without an order line it must be
+  later), the supplier defaults to the order's, the baseline excludes that purchase order, and
+  `ordered_at` is the order date (midnight UTC, as an automatic record), whatever the request sends.
+  The product may have been archived since the order was placed; without an order line it must be
   active.
 - With `corrects_saving_id` (the prefill's `recorded_saving_id` on a `correction` line; requires
   `purchase_order_line_id`) the outcome replaces that saving while it is still the line's automatic
