@@ -320,7 +320,8 @@ describe('OutcomeFromOrderComponent', () => {
     expect(
       (fixture.nativeElement as HTMLElement).querySelector('[data-testid="reload-after-save-error"]'),
     ).toBeNull();
-    expect(component.errorMessage()).toBeNull();
+    // The reload failure is gone; the save's own error stays until the next save.
+    expect(component.errorMessage()).toBe('Save failed');
   });
 
   it('explains, without a retry, when the order can no longer be recorded after a failed save', () => {
@@ -338,7 +339,7 @@ describe('OutcomeFromOrderComponent', () => {
     component.submit();
     fixture.detectChanges();
 
-    expect(component.errorMessage()).toBe('Order not recordable');
+    expect(component.errorMessage()).toBe('Save failed Order not recordable');
     expect(
       (fixture.nativeElement as HTMLElement).querySelector('[data-testid="reload-after-save-error"]'),
     ).toBeNull();
@@ -609,6 +610,24 @@ describe('OutcomeFromOrderComponent', () => {
     expect(links).toEqual(['/savings/saving-earlier/evidence']);
   });
 
+  it('keeps the save error in the banner when the reload after it fails', () => {
+    TestBed.inject(TranslateService).setTranslation('en', enCatalog, true);
+    api.recordPurchase.and.returnValue(
+      throwError(
+        () =>
+          new HttpErrorResponse({
+            status: 409,
+            error: { code: 'conflict', message: 'x', details: { reason: 'saving_changed' }, trace_id: 't' },
+          }),
+      ),
+    );
+    api.getPurchasePrefill.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
+
+    component.submit();
+
+    expect(component.errorMessage()).toContain('A saving on this order changed since the page was opened.');
+  });
+
   it('explains when a saving changed since the page was opened', () => {
     TestBed.inject(TranslateService).setTranslation('en', enCatalog, true);
     api.recordPurchase.and.returnValue(
@@ -644,7 +663,8 @@ describe('OutcomeFromOrderComponent', () => {
     api.recordPurchase.and.callFake(recorded);
     spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
     component.submit();
-    expect(api.recordPurchase.calls.mostRecent().args[1]).toBe(firstKey);
+    expect(api.recordPurchase).toHaveBeenCalledTimes(2);
+    expect(api.recordPurchase.calls.argsFor(1)[1]).toBe(firstKey);
   });
 
   it('explains when the order cannot be recorded', () => {

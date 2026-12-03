@@ -284,8 +284,10 @@ export class OutcomeFromOrderComponent implements OnInit {
           if (this.left) return;
           this.isSubmitting.set(false);
           const saveError = this.messageFor(err, 'savings.fromOrder.saveError');
-          this.explanation = this.saveExplanation(reversedSince, differing.size > 0);
-          this.errorMessage.set(this.explanation ? `${this.explanation} ${saveError}` : saveError);
+          const warnings = this.saveExplanation(reversedSince, differing.size > 0);
+          // Kept whole, so a failed reload adds to it rather than replacing the reason.
+          this.explanation = warnings ? `${warnings} ${saveError}` : saveError;
+          this.errorMessage.set(this.explanation);
           this.reloadRequired.set(true);
           this.load(true);
         },
