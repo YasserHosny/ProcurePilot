@@ -11,6 +11,11 @@
   @if (errorMessage(); as error) {
     <mat-card class="error-banner" role="alert">
       <mat-icon aria-hidden="true">error_outline</mat-icon><span>{{ error }}</span>
+      @if (reloadRequired() && !isLoading()) {
+        <button mat-stroked-button type="button" (click)="load(true)" data-testid="reload-after-save-error">
+          {{ 'common.retry' | translate }}
+        </button>
+      }
     </mat-card>
   }
 
@@ -28,7 +33,7 @@
 
       <mat-form-field appearance="outline" class="delivery-field">
         <mat-label>{{ 'savings.outcomeCapture.deliveryResultLabel' | translate }}</mat-label>
-        <mat-select [ngModel]="deliveryResult()" (ngModelChange)="deliveryResult.set($event)" data-testid="delivery-result">
+        <mat-select [ngModel]="deliveryResult()" (ngModelChange)="deliveryResult.set($event)" [disabled]="isSubmitting()" data-testid="delivery-result">
           @for (result of deliveryResults; track result) {
             <mat-option [value]="result">{{ 'savings.outcomeCapture.deliveryResults.' + result | translate }}</mat-option>
           }

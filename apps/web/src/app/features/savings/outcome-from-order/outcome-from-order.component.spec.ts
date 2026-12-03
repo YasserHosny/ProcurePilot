@@ -4,7 +4,7 @@ import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { ActivatedRoute, Router, provideRouter } from '@angular/router';
 import { TranslateService, provideTranslateService } from '@ngx-translate/core';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import enCatalog from '../../../../../../../packages/i18n/en.json';
 import arCatalog from '../../../../../../../packages/i18n/ar.json';
 
@@ -281,6 +281,49 @@ describe('OutcomeFromOrderComponent', () => {
     expect([kept.include, kept.quantity, kept.total]).toEqual([true, '58', '319']);
     expect([reset.include, reset.quantity, reset.total]).toEqual([false, '60', '330']);
     expect(component.deliveryResult()).toBe('disputed');
+  });
+
+  // PPS-267: a save whose response was lost may have committed; until a reload shows what was
+  // stored, a retry with the same key would be confirmed with the earlier figures.
+  it('allows saving again only after the form has reloaded from a failed save', () => {
+    api.recordPurchase.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
+    api.getPurchasePrefill.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
+    component.submit();
+    fixture.detectChanges();
+
+    expect(component.canSubmit()).toBeFalse();
+    const retry = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
+      '[data-testid="reload-after-save-error"]',
+    );
+    expect(retry).not.toBeNull();
+
+    api.getPurchasePrefill.and.returnValue(of(prefill));
+    retry?.click();
+    fixture.detectChanges();
+
+    expect(component.canSubmit()).toBeTrue();
+    expect(
+      (fixture.nativeElement as HTMLElement).querySelector('[data-testid="reload-after-save-error"]'),
+    ).toBeNull();
+  });
+
+  it('saves every line with the delivery result chosen when saving started', () => {
+    const second = { ...prefill.lines[0], purchase_order_line_id: 'line-3', line_number: 3 };
+    api.getPurchasePrefill.and.returnValue(of({ ...prefill, lines: [prefill.lines[0], second] }));
+    component.load();
+    const first = new Subject<PurchaseOutcomeCreated>();
+    api.recordPurchase.and.returnValues(first, of({} as PurchaseOutcomeCreated));
+    spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+
+    component.submit();
+    component.deliveryResult.set('disputed');
+    first.next({} as PurchaseOutcomeCreated);
+    first.complete();
+
+    expect(api.recordPurchase.calls.allArgs().map(([body]) => body.delivery_result)).toEqual([
+      'delivered',
+      'delivered',
+    ]);
   });
 
   it('explains when a saving changed since the page was opened', () => {

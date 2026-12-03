@@ -83,6 +83,10 @@ export class OutcomeFromOrderComponent implements OnInit {
   readonly isLoading = signal(true);
   readonly isSubmitting = signal(false);
   readonly errorMessage = signal<string | null>(null);
+  // Set when a save fails: some lines may have been stored anyway (a lost response), and a retry
+  // reuses their keys, so the API would answer with what was stored before, not what is on screen.
+  // Saving waits until a reload shows the order as it is.
+  readonly reloadRequired = signal(false);
 
   readonly deliveryResults: readonly PurchaseDeliveryResult[] = [
     'ordered',
@@ -96,6 +100,7 @@ export class OutcomeFromOrderComponent implements OnInit {
   readonly canSubmit = computed(
     () =>
       !this.isSubmitting() &&
+      !this.reloadRequired() &&
       this.selectedCount() > 0 &&
       this.lines().every((l) => !l.include || this.lineValid(l)),
   );
@@ -142,10 +147,15 @@ export class OutcomeFromOrderComponent implements OnInit {
             };
           }),
         );
+        this.reloadRequired.set(false);
         this.isLoading.set(false);
       },
       error: (err: unknown) => {
-        this.errorMessage.set(this.messageFor(err, 'savings.fromOrder.loadError'));
+        this.errorMessage.set(
+          this.reloadRequired()
+            ? this.translate.instant('savings.fromOrder.reloadRequired')
+            : this.messageFor(err, 'savings.fromOrder.loadError'),
+        );
         this.isLoading.set(false);
       },
     });
@@ -196,10 +206,15 @@ export class OutcomeFromOrderComponent implements OnInit {
     this.isSubmitting.set(true);
     this.errorMessage.set(null);
     const selected = this.lines().filter((l) => l.include);
+    // One delivery result for the whole submission, whatever the selector shows meanwhile.
+    const deliveryResult = this.deliveryResult();
     from(selected)
       .pipe(
         concatMap((line) =>
-          this.savingsApi.recordPurchase(this.payload(order, line), this.keyFor(line.line)),
+          this.savingsApi.recordPurchase(
+            this.payload(order, line, deliveryResult),
+            this.keyFor(line.line),
+          ),
         ),
         toArray(),
       )
@@ -219,12 +234,17 @@ export class OutcomeFromOrderComponent implements OnInit {
         error: (err: unknown) => {
           this.isSubmitting.set(false);
           this.errorMessage.set(this.messageFor(err, 'savings.fromOrder.saveError'));
+          this.reloadRequired.set(true);
           this.load(true);
         },
       });
   }
 
-  private payload(order: PurchaseOutcomePrefill, edit: EditableOutcomeLine): PurchaseOutcomeCreate {
+  private payload(
+    order: PurchaseOutcomePrefill,
+    edit: EditableOutcomeLine,
+    deliveryResult: PurchaseDeliveryResult,
+  ): PurchaseOutcomeCreate {
     const currency = edit.line.total_paid.currency;
     return {
       workspace_product_id: edit.line.workspace_product_id ?? '',
@@ -234,7 +254,7 @@ export class OutcomeFromOrderComponent implements OnInit {
       base_unit: edit.line.base_unit,
       unit_price: { amount: this.unitPrice(edit) ?? '0', currency },
       total_paid: { amount: edit.total.trim(), currency },
-      delivery_result: this.deliveryResult(),
+      delivery_result: deliveryResult,
       ordered_at: toLocalMidnightIsoOrNull(order.order_date),
       notes: null,
       ...(edit.line.correction ? { corrects_saving_id: edit.line.recorded_saving_id } : {}),
