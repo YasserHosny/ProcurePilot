@@ -11,55 +11,70 @@
       "url": "https://github.com/YasserHosny/ProcurePilot.git",
       "provider": "github",
       "link_mode": "web",
-      "revision": "eaccf1890ac58724000c92f2ad3546963c512f77"
+      "revision": "6b176fba16b2b63f90797cac2ace5491f41d6d89"
     }
   },
   "lanes": [
-    { "id": "buyer", "label": "Buyer (web app)" },
+    { "id": "buyer", "label": "Buyer or owner (web app)" },
     { "id": "mail", "label": "Mailgun + supplier" },
     { "id": "api", "label": "Ingestion + matching (apps/api)" },
+    { "id": "link", "label": "Upload + link (spec 026)" },
     { "id": "request", "label": "Purchase request" }
   ],
   "groups": [
-    { "id": "autonomy", "label": "Guarded auto-preparation", "lane": "api", "fromCol": 5, "toCol": 5, "variant": "security" }
+    { "id": "autonomy", "label": "Guarded auto-preparation", "lane": "api", "fromCol": 4, "toCol": 4, "variant": "security" }
   ],
   "mainPath": ["create", "send", "mailgun", "reply", "match", "extract", "compare", "prepare", "draft"],
   "nodes": [
     { "id": "create", "lane": "buyer", "col": 0, "type": "frontend", "label": "Create RFQ", "sublabel": "lines + suppliers · draft", "tag": "PUT edits draft", "sources": [
-      { "path": "apps/api/src/procurepilot_api/modules/rfq/router.py", "line": 148, "end_line": 181, "label": "POST /rfq" },
-      { "path": "apps/api/src/procurepilot_api/modules/rfq/service.py", "line": 89, "end_line": 135, "label": "rfq row in draft" },
-      { "path": "apps/api/src/procurepilot_api/modules/rfq/service.py", "line": 204, "end_line": 240, "label": "update_draft" } ] },
+      { "path": "apps/api/src/procurepilot_api/modules/rfq/router.py", "line": 187, "end_line": 218, "label": "POST /rfq" },
+      { "path": "apps/api/src/procurepilot_api/modules/rfq/service.py", "line": 218, "end_line": 240, "label": "rfq row in draft" },
+      { "path": "apps/api/src/procurepilot_api/modules/rfq/router.py", "line": 156, "end_line": 184, "label": "PUT /rfq/{id} edits draft" } ] },
     { "id": "send", "lane": "buyer", "col": 1, "type": "frontend", "label": "Send RFQ", "sublabel": "draft → sent", "sources": [
-      { "path": "apps/api/src/procurepilot_api/modules/rfq/router.py", "line": 182, "end_line": 206, "label": "POST /rfq/{id}/send" },
-      { "path": "apps/api/src/procurepilot_api/modules/rfq/service.py", "line": 275, "end_line": 345, "label": "send: recipients + Reply-To" },
-      { "path": "apps/api/src/procurepilot_api/modules/rfq/service.py", "line": 415, "end_line": 432, "label": "rfq.status = sent" } ] },
+      { "path": "apps/api/src/procurepilot_api/modules/rfq/router.py", "line": 221, "end_line": 243, "label": "POST /rfq/{id}/send" },
+      { "path": "apps/api/src/procurepilot_api/modules/rfq/service.py", "line": 488, "end_line": 495, "label": "creator or owner, open RFQ" },
+      { "path": "apps/api/src/procurepilot_api/modules/rfq/service.py", "line": 664, "end_line": 668, "label": "rfq.status = sent" } ] },
     { "id": "mailgun", "lane": "mail", "col": 1, "type": "cloud", "label": "Mailgun send", "sublabel": "localised email per supplier", "sources": [
-      { "path": "apps/api/src/procurepilot_api/modules/rfq/service.py", "line": 346, "end_line": 409, "label": "render + send per recipient" },
-      { "path": "apps/api/src/procurepilot_api/modules/rfq/email.py", "line": 1, "end_line": 122, "label": "render_rfq_email" } ] },
+      { "path": "apps/api/src/procurepilot_api/modules/rfq/service.py", "line": 573, "end_line": 655, "label": "render + send per recipient" },
+      { "path": "apps/api/src/procurepilot_api/modules/rfq/email.py", "line": 62, "end_line": 122, "label": "render_rfq_email" } ] },
     { "id": "reply", "lane": "mail", "col": 2, "type": "external", "label": "Supplier replies", "sublabel": "quote to forwarding address", "sources": [
-      { "path": "apps/api/src/procurepilot_api/modules/rfq/service.py", "line": 334, "end_line": 341, "label": "Reply-To forwarding" },
-      { "path": "apps/api/src/procurepilot_api/modules/ingestion/orchestrator.py", "line": 63, "end_line": 74, "label": "process_inbound_email" } ] },
+      { "path": "apps/api/src/procurepilot_api/modules/rfq/service.py", "line": 556, "end_line": 563, "label": "Reply-To forwarding" },
+      { "path": "apps/api/src/procurepilot_api/modules/ingestion/orchestrator.py", "line": 64, "end_line": 75, "label": "process_inbound_email" } ] },
     { "id": "match", "lane": "api", "col": 2, "type": "backend", "label": "Match reply to RFQ", "sublabel": "In-Reply-To / References", "tag": "rfq → responded", "sources": [
-      { "path": "apps/api/src/procurepilot_api/modules/ingestion/orchestrator.py", "line": 114, "end_line": 145, "label": "reply wins attribution" },
+      { "path": "apps/api/src/procurepilot_api/modules/ingestion/orchestrator.py", "line": 115, "end_line": 146, "label": "reply wins attribution" },
       { "path": "apps/api/src/procurepilot_api/modules/rfq/response_matching.py", "line": 20, "end_line": 61, "label": "match_rfq_response" },
-      { "path": "apps/api/src/procurepilot_api/modules/ingestion/orchestrator.py", "line": 162, "end_line": 179, "label": "rfq_response + responded" } ] },
+      { "path": "apps/api/src/procurepilot_api/modules/ingestion/orchestrator.py", "line": 163, "end_line": 181, "label": "rfq_response + responded" } ] },
+    { "id": "offthread", "lane": "link", "col": 1, "type": "external", "label": "Quote off the thread", "sublabel": "WhatsApp photo · forwarded PDF", "sources": [
+      { "path": "docs/architecture/adrs.md", "line": 673, "end_line": 680, "label": "ADR-028 context" },
+      { "path": "supabase/migrations/20261203100000_rfq_response_member_link.sql", "line": 1, "end_line": 15, "label": "second, narrow write path" } ] },
+    { "id": "upload", "lane": "link", "col": 2, "type": "frontend", "label": "Upload + link quote", "sublabel": "PUT /quotations/{id}/rfq-link", "sources": [
+      { "path": "apps/api/src/procurepilot_api/modules/quotations/router.py", "line": 45, "end_line": 59, "label": "POST /quotations (upload)" },
+      { "path": "apps/api/src/procurepilot_api/modules/quotations/router.py", "line": 75, "end_line": 107, "label": "PUT / DELETE rfq-link" },
+      { "path": "apps/api/src/procurepilot_api/modules/rfq/router.py", "line": 115, "end_line": 127, "label": "GET /rfq/linkable picker" } ] },
+    { "id": "linkfn", "lane": "link", "col": 3, "type": "backend", "label": "link_quotation_to_rfq", "sublabel": "definer · manual recipient", "tag": "ADR-028", "sources": [
+      { "path": "apps/api/src/procurepilot_api/modules/rfq/link_service.py", "line": 155, "end_line": 194, "label": "link / unlink via definers" },
+      { "path": "supabase/migrations/20261203100000_rfq_response_member_link.sql", "line": 259, "end_line": 297, "label": "manual recipient, member_link reply" },
+      { "path": "supabase/migrations/20261203100000_rfq_response_member_link.sql", "line": 386, "end_line": 389, "label": "unlink re-queues guardrail_eval" } ] },
     { "id": "extract", "lane": "api", "col": 3, "type": "backend", "label": "Extract + match lines", "sublabel": "quotation → match_decision", "sources": [
-      { "path": "apps/api/src/procurepilot_api/modules/ingestion/orchestrator.py", "line": 247, "end_line": 254, "label": "enqueue extraction" },
-      { "path": "apps/api/src/procurepilot_api/modules/matching/service.py", "line": 677, "end_line": 680, "label": "enqueue guardrail_eval" },
-      { "path": "apps/api/src/procurepilot_api/modules/ingestion/guardrail_jobs.py", "line": 13, "end_line": 41, "label": "only RFQ-linked quotes" } ] },
-    { "id": "guardrail", "lane": "api", "col": 5, "type": "security", "label": "Guardrail evaluation", "sublabel": "all responses matched?", "tag": "ADR-019", "sources": [
-      { "path": "apps/api/src/procurepilot_api/workers/email_ingestion_worker.py", "line": 144, "end_line": 177, "label": "guardrail_eval job" },
-      { "path": "apps/api/src/procurepilot_api/modules/ingestion/orchestrator.py", "line": 373, "end_line": 422, "label": "lock, snapshot, first fire" },
-      { "path": "apps/api/src/procurepilot_api/modules/rfq/guardrail_evaluation.py", "line": 34, "end_line": 122, "label": "enabled guardrails + pending" } ] },
-    { "id": "compare", "lane": "buyer", "col": 3, "type": "frontend", "label": "Compare responses", "sublabel": "quoted lines side by side", "sources": [
-      { "path": "apps/api/src/procurepilot_api/modules/rfq/router.py", "line": 207, "end_line": 223, "label": "GET /rfq/{id}/responses" },
-      { "path": "apps/api/src/procurepilot_api/modules/rfq/service.py", "line": 437, "end_line": 470, "label": "list_responses" } ] },
-    { "id": "prepare", "lane": "buyer", "col": 4, "type": "frontend", "label": "Prepare request", "sublabel": "buyer picks a response", "sources": [
-      { "path": "apps/api/src/procurepilot_api/modules/rfq/router.py", "line": 224, "end_line": 254, "label": "POST /prepare-request" },
-      { "path": "apps/api/src/procurepilot_api/modules/rfq/service.py", "line": 542, "end_line": 560, "label": "one request per RFQ" } ] },
-    { "id": "draft", "lane": "request", "col": 4, "type": "database", "label": "Draft purchase request", "sublabel": "per-pack estimates · RFQ converted", "tag": "human submits", "sources": [
-      { "path": "apps/api/src/procurepilot_api/modules/rfq/service.py", "line": 705, "end_line": 788, "label": "estimates + mark converted" },
-      { "path": "apps/api/src/procurepilot_api/modules/requests/service.py", "line": 160, "end_line": 175, "label": "status draft" } ] }
+      { "path": "apps/api/src/procurepilot_api/modules/ingestion/orchestrator.py", "line": 249, "end_line": 256, "label": "enqueue extraction" },
+      { "path": "apps/api/src/procurepilot_api/modules/matching/service.py", "line": 603, "end_line": 608, "label": "enqueue guardrail_eval" },
+      { "path": "apps/api/src/procurepilot_api/modules/ingestion/guardrail_jobs.py", "line": 13, "end_line": 36, "label": "only quotes with an RFQ reply" } ] },
+    { "id": "guardrail", "lane": "api", "col": 4, "type": "security", "label": "Guardrail evaluation", "sublabel": "every reply settled?", "tag": "ADR-019", "sources": [
+      { "path": "apps/api/src/procurepilot_api/workers/email_ingestion_worker.py", "line": 149, "end_line": 187, "label": "guardrail_eval job (quote or RFQ)" },
+      { "path": "apps/api/src/procurepilot_api/modules/ingestion/orchestrator.py", "line": 389, "end_line": 415, "label": "settled set, exactly one fires" },
+      { "path": "apps/api/src/procurepilot_api/modules/ingestion/orchestrator.py", "line": 472, "end_line": 485, "label": "same prepare_request, one reply" } ] },
+    { "id": "compare", "lane": "buyer", "col": 4, "type": "frontend", "label": "Compare responses", "sublabel": "landed cost · expired flagged", "tag": "PPS-241", "sources": [
+      { "path": "apps/api/src/procurepilot_api/modules/rfq/router.py", "line": 291, "end_line": 305, "label": "GET /rfq/{id}/responses" },
+      { "path": "apps/api/src/procurepilot_api/modules/rfq/service.py", "line": 991, "end_line": 1001, "label": "landed costs + quote_expired" },
+      { "path": "apps/api/src/procurepilot_api/modules/rfq/service.py", "line": 1632, "end_line": 1651, "label": "lapsed landed costs left out" } ] },
+    { "id": "prepare", "lane": "buyer", "col": 5, "type": "frontend", "label": "Prepare request(s)", "sublabel": "one reply · or RFQ split", "tag": "ADR-023", "sources": [
+      { "path": "apps/api/src/procurepilot_api/modules/rfq/router.py", "line": 330, "end_line": 358, "label": "POST /rfq/{id}/prepare-request" },
+      { "path": "apps/api/src/procurepilot_api/modules/rfq/router.py", "line": 308, "end_line": 327, "label": "POST /rfq/{id}/split" },
+      { "path": "apps/api/src/procurepilot_api/modules/offers/router.py", "line": 386, "end_line": 401, "label": "POST /baskets/{id}/prepare-requests" } ] },
+    { "id": "draft", "lane": "request", "col": 5, "type": "database", "label": "Draft request(s)", "sublabel": "one draft · or a request group", "tag": "human submits", "sources": [
+      { "path": "apps/api/src/procurepilot_api/modules/rfq/service.py", "line": 1018, "end_line": 1054, "label": "rfq-prepare lock, one per RFQ" },
+      { "path": "apps/api/src/procurepilot_api/modules/rfq/service.py", "line": 1275, "end_line": 1298, "label": "estimates + mark converted" },
+      { "path": "apps/api/src/procurepilot_api/modules/offers/rfq_split.py", "line": 405, "end_line": 419, "label": "request group + mark converted" } ] }
   ],
   "edges": [
     { "id": "create-send", "from": "create", "to": "send", "variant": "emphasis" },
@@ -67,25 +82,40 @@
     { "id": "mailgun-reply", "from": "mailgun", "to": "reply", "label": "email", "variant": "dashed", "role": "async" },
     { "id": "reply-match", "from": "reply", "to": "match", "label": "inbound", "variant": "emphasis" },
     { "id": "match-extract", "from": "match", "to": "extract", "variant": "emphasis" },
+    { "id": "offthread-upload", "from": "offthread", "to": "upload", "label": "upload" },
+    { "id": "upload-linkfn", "from": "upload", "to": "linkfn", "label": "link" },
+    { "id": "linkfn-extract", "from": "linkfn", "to": "extract", "label": "member_link", "role": "branch" },
     { "id": "extract-compare", "from": "extract", "to": "compare", "label": "responses", "variant": "emphasis" },
     { "id": "compare-prepare", "from": "compare", "to": "prepare", "variant": "emphasis" },
     { "id": "prepare-draft", "from": "prepare", "to": "draft", "label": "manual", "variant": "emphasis" },
-    { "id": "extract-guardrail", "from": "extract", "to": "guardrail", "label": "guardrail_eval job", "variant": "dashed", "role": "async" },
-    { "id": "guardrail-draft", "from": "guardrail", "to": "draft", "label": "fires", "variant": "security", "role": "branch" }
+    { "id": "extract-guardrail", "from": "extract", "to": "guardrail", "label": "guardrail_eval", "variant": "dashed", "role": "async" },
+    { "id": "linkfn-guardrail", "from": "linkfn", "to": "guardrail", "label": "unlink re-queue", "variant": "dashed", "role": "async" },
+    { "id": "guardrail-draft", "from": "guardrail", "to": "draft", "label": "one request", "variant": "security", "role": "branch", "fromSide": "right", "toSide": "left" }
   ],
   "cards": [
-    { "dot": "cyan", "title": "Reply attribution", "items": [
-      "Direct In-Reply-To parent first, then newest same-supplier reference",
-      "Ambiguous across suppliers → no rfq_response, normal cascade/review"
+    { "dot": "cyan", "title": "Two ways a reply joins an RFQ", "items": [
+      "Email thread: direct In-Reply-To parent first, then newest same-supplier reference; ambiguous → no reply, normal review",
+      "Member link: an owner or the RFQ's buyer, on a sent or responded RFQ, while the quote is in review; one RFQ per quotation",
+      "A supplier the RFQ did not email becomes a manual recipient: never emailed, never reminded",
+      "Unlink or move re-queues guardrail_eval for the RFQ the reply left; an emailed reply cannot be unlinked"
     ] },
-    { "dot": "rose", "title": "Guardrail limits", "items": [
-      "Waits until every non-refused response is reviewed and fully matched",
-      "Checks min responses, max order value, price variance, supplier and category allowlists",
-      "Uses the same prepare_request as the buyer, then emails the guardrail owner"
+    { "dot": "violet", "title": "RFQ lifecycle (ADR-026)", "items": [
+      "Expiry is derived: sent past needed-by reads expired; prepare, split and the guardrail refuse it",
+      "Cancel is terminal (cancel_rfq): nothing more is sent, split or prepared",
+      "Reminders are manual, per supplier: open RFQ, delivered, no reply, 24 h gaps, at most two",
+      "An owner can send, remind, cancel and link on a buyer's RFQ"
+    ] },
+    { "dot": "rose", "title": "Guardrail limits (ADR-019)", "items": [
+      "Runs at match-decision time, once every non-refused reply is reviewed and fully matched",
+      "Checks min responses, max order value, price variance and supplier allowlist; a category allowlist never fires",
+      "Prepares one request through the same prepare_request, never a split, then emails the guardrail owner",
+      "Hold back when a split is cheaper (PPS-148): decided, not built"
     ] },
     { "dot": "amber", "title": "Never autonomous purchasing", "items": [
-      "Both paths stop at a draft request; a human submits it into approvals",
-      "One request per RFQ: a second preparation sees converted and replays"
+      "Every path stops at draft requests; a human submits them into approvals",
+      "One preparation per RFQ under the rfq-prepare lock: one request or one request group, then converted",
+      "Split: POST /rfq/{id}/split runs the optimiser, POST /baskets/{id}/prepare-requests makes the group",
+      "Compare leaves a reply whose landed costs have all lapsed out of the landed-cost view and flags it expired"
     ] }
   ]
 }
