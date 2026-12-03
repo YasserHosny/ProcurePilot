@@ -64,12 +64,48 @@ describe('QuotationDocPreviewComponent provenance', () => {
     });
   }
 
-  for (const mime of ['application/pdf', 'image/png', 'image/jpeg', 'text/plain']) {
+  for (const mime of ['application/pdf', 'text/plain']) {
     it(`renders an iframe for ${mime}`, () => {
       fixture.componentRef.setInput('quotation', { document: { mime_type: mime } } as QuotationDetail);
       fixture.componentRef.setInput('safePreviewUrl', TestBed.inject(DomSanitizer).bypassSecurityTrustResourceUrl('about:blank'));
       fixture.detectChanges();
       expect(fixture.nativeElement.querySelector('iframe')).not.toBeNull();
+      expect(fixture.nativeElement.querySelector('img.image-preview')).toBeNull();
+    });
+  }
+
+  // PPS-257: in an iframe, the browser's own image document has an <img> with no alt (axe image-alt).
+  for (const mime of ['image/png', 'image/jpeg']) {
+    it(`renders ${mime} as an image named for the quote, in English and Arabic`, () => {
+      const translate = TestBed.inject(TranslateService);
+      translate.setTranslation('en', enCatalog, true);
+      translate.setTranslation('ar', arCatalog, true);
+      translate.use('en');
+      fixture.componentRef.setInput('quotation', { document: { mime_type: mime } } as QuotationDetail);
+      fixture.componentRef.setInput('documentFileName', 'IMG-20261203-WA0031.jpg');
+      fixture.componentRef.setInput(
+        'safePreviewUrl',
+        TestBed.inject(DomSanitizer).bypassSecurityTrustResourceUrl('https://storage.example.test/quote.jpg'),
+      );
+      fixture.detectChanges();
+
+      const root = fixture.nativeElement as HTMLElement;
+      expect(root.querySelector('iframe')).toBeNull();
+      const img = root.querySelector<HTMLImageElement>('img.image-preview')!;
+      expect(img.getAttribute('src')).toBe('https://storage.example.test/quote.jpg');
+      expect(img.getAttribute('alt')).toBe(
+        enCatalog.quotations.review.preview.imageAlt.replace('{{name}}', 'IMG-20261203-WA0031.jpg'),
+      );
+      expect(img.hasAttribute('data-preview-loaded')).toBeFalse();
+      img.dispatchEvent(new Event('load'));
+      fixture.detectChanges();
+      expect(img.getAttribute('data-preview-loaded')).toBe('true');
+
+      translate.use('ar');
+      fixture.detectChanges();
+      expect(img.getAttribute('alt')).toBe(
+        arCatalog.quotations.review.preview.imageAlt.replace('{{name}}', 'IMG-20261203-WA0031.jpg'),
+      );
     });
   }
 

@@ -66,6 +66,15 @@
               </button>
             </div>
           </section>
+        } @else if (safePreviewUrl && isImage(quotation.document.mime_type)) {
+          <!-- An image in an iframe gets the browser's own image page, whose <img> has no alt (PPS-257). -->
+          <img
+            class="image-preview"
+            [src]="safePreviewUrl"
+            [alt]="'quotations.review.preview.imageAlt' | translate: { name: documentFileName }"
+            [attr.data-preview-loaded]="previewLoaded ? 'true' : null"
+            (load)="previewLoaded = true"
+          />
         } @else if (safePreviewUrl) {
           <iframe
             class="pdf-preview-frame"
