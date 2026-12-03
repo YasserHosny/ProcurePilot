@@ -33,6 +33,7 @@ import type {
   Money,
   NewQuotationLine,
   QuotationDetail,
+  QuotationRfqLink,
   QuotationReviewPatch,
   Supplier,
 } from '../../../core/api/models';
@@ -46,6 +47,7 @@ import { QuotationReviewBannersComponent } from './quotation-review-banners.comp
 import { QuotationDocPreviewComponent, isDocumentPreviewable } from './quotation-doc-preview.component';
 import { QuotationLinesComponent } from './quotation-lines.component';
 import { QuotationAuditTrailComponent } from './quotation-audit-trail.component';
+import { QuotationRfqLinkComponent } from './quotation-rfq-link.component';
 import { sameReviewedValue } from './reviewed-value';
 import { provideAppDateAdapter } from '../../../core/i18n/date-adapter';
 import { CatalogueConfirmDialogComponent } from '../../catalogue/confirm-dialog/confirm-dialog.component';
@@ -125,6 +127,7 @@ type QuotationTimestampFields = QuotationDetail & {
     QuotationDocPreviewComponent,
     QuotationLinesComponent,
     QuotationAuditTrailComponent,
+    QuotationRfqLinkComponent,
   ],
   templateUrl: './quotation-review.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -138,6 +141,8 @@ export class QuotationReviewComponent implements OnInit, OnDestroy, CanComponent
     quotation_not_editable: 'quotation_not_editable', invalid_date_correction: 'invalid_date_correction',
     quotation_not_refusable: 'quotation_not_refusable', quotation_already_archived: 'quotation_already_archived',
     quotation_extraction_already_active: 'quotation_extraction_already_active', extraction_already_running: 'extraction_already_running',
+    // Spec 026: a supplier change on an RFQ-linked quote.
+    supplier_fixed_by_rfq_reply: 'supplier_fixed_by_rfq_reply', link_in_use: 'link_in_use', link_not_yours: 'link_not_yours',
   };
   private conflictKey(reason: unknown, namespace: 'confirmBlocked' | 'conflict' = 'confirmBlocked'): string {
     const key = typeof reason === 'string' && Object.hasOwn(this.conflictReasonKeys, reason) ? reason : 'unknown';
@@ -182,6 +187,11 @@ export class QuotationReviewComponent implements OnInit, OnDestroy, CanComponent
   readonly confirmDialogVisible = signal<boolean>(false);
   readonly quotationId = signal<string>('');
   readonly quotation = signal<QuotationDetail | null>(null);
+
+  /** Spec 026: keep the page's quote in step with a link set, moved or removed in its section. */
+  onRfqLinkChange(link: QuotationRfqLink | null): void {
+    this.quotation.update((q) => (q ? { ...q, rfq_link: link } : q));
+  }
   readonly auditTrail = signal<AuditTrailEntry[]>([]);
   readonly isLoadingAudit = signal<boolean>(false);
   readonly suppliers = signal<Supplier[]>([]);

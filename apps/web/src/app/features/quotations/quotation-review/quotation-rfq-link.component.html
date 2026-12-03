@@ -1,0 +1,46 @@
+<section class="quotation-rfq-link" [attr.aria-label]="'quotations.rfqLink.label' | translate">
+  @if (readOnly()) {
+    @let current = link()!;
+    <div class="rfq-link-readonly" data-testid="rfq-link-readonly">
+      <mat-icon aria-hidden="true">link</mat-icon>
+      <span class="rfq-link-text">
+        {{ 'quotations.rfqLink.linkedTo' | translate: { reference: formatRfqReference(current.reference_number) } }}
+        · {{ sourceLabel(current) }}
+      </span>
+    </div>
+    @if (current.source === 'email_thread') {
+      <p class="rfq-link-note">{{ 'quotations.rfqLink.fixedByEmail' | translate }}</p>
+    }
+  } @else if (canEdit()) {
+    @if (!supplierId()) {
+      <p class="rfq-link-note">{{ 'quotations.rfqLink.saveSupplierFirst' | translate }}</p>
+    } @else {
+      <app-rfq-link-picker [supplierId]="supplierId()" [preselect]="link() === null" [(rfqId)]="choice" />
+      <div class="rfq-link-actions">
+        <button
+          mat-stroked-button
+          type="button"
+          data-testid="rfq-link-save"
+          [disabled]="!canSave()"
+          (click)="save()"
+        >
+          {{ 'quotations.rfqLink.saveLink' | translate }}
+        </button>
+        @if (link()) {
+          <button
+            mat-button
+            type="button"
+            data-testid="rfq-link-remove"
+            [disabled]="busy()"
+            (click)="remove()"
+          >
+            {{ 'quotations.rfqLink.removeLink' | translate }}
+          </button>
+        }
+      </div>
+      @if (error(); as message) {
+        <p class="rfq-link-error" role="alert" data-testid="rfq-link-error">{{ message }}</p>
+      }
+    }
+  }
+</section>
