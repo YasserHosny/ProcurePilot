@@ -4445,6 +4445,7 @@
       "matched": "Matched",
       "unmatched": "Unmatched",
       "purchaseRecordId": "Purchase Record: {{id}}",
+      "matchedOrder": "Order {{number}}",
       "empty": {
         "title": "No synced bills found",
         "description": "No bills match the current filter. Try selecting another filter or trigger a sync."
@@ -4511,6 +4512,7 @@
       "details": {
         "syncedBill": "Synced Bill",
         "purchaseRecord": "Purchase Record",
+        "purchaseOrder": "Purchase Order",
         "vendor": "Vendor",
         "supplier": "Supplier",
         "amount": "Amount",

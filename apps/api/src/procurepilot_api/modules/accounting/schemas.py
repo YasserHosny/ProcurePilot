@@ -85,7 +85,10 @@ class SyncedBill(BaseModel):
     bill_date: date
     provider_status: Literal["open", "paid", "void"]
     matched: bool
+    # A bill matches a whole order (PPS-253), or a purchase recorded without one.
     purchase_record_id: UUID | None = None
+    purchase_order_id: UUID | None = None
+    order_number: str | None = None
     due_date: date | None = None
     remaining_balance: Money | None = None
 

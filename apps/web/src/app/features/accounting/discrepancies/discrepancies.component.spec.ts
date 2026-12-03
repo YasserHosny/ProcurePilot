@@ -286,6 +286,7 @@ describe('DiscrepanciesComponent (T031)', () => {
           details: {
             syncedBill: 'Synced Bill',
             purchaseRecord: 'Purchase Record',
+            purchaseOrder: 'Purchase Order',
             vendor: 'Vendor',
             supplier: 'Supplier',
             amount: 'Amount',
@@ -401,6 +402,51 @@ describe('DiscrepanciesComponent (T031)', () => {
     expect(billAmount.nativeElement.textContent).toContain('1,250');
     expect(purchaseSupplier.nativeElement.textContent).toContain('Acme Supplies Inc');
     expect(purchaseAmount.nativeElement.textContent).toContain('1,200');
+  });
+
+  it('compares a bill matched to a whole order with the order total (PPS-253)', () => {
+    fixture.detectChanges();
+    const order = {
+      order_number: 'PO-000019',
+      status: 'submitted',
+      order_date: '2026-09-11',
+      total_amount: '100.63',
+      total_currency: 'USD',
+    };
+    httpTestingController
+      .expectOne('/api/v1/accounting/discrepancies?limit=25&status=open')
+      .flush({
+        items: [
+          {
+            ...mockOpenDiscrepancies[0],
+            purchase_record_id: null,
+            purchase_record_detail: null,
+            purchase_order_id: 'po-019',
+            purchase_order_detail: order,
+          },
+          {
+            ...mockOpenDiscrepancies[0],
+            id: 'disc-order-unmatched',
+            discrepancy_type: 'unmatched_purchase',
+            synced_bill_id: null,
+            synced_bill_detail: null,
+            purchase_record_id: null,
+            purchase_record_detail: null,
+            purchase_order_id: 'po-019',
+            purchase_order_detail: order,
+          },
+        ],
+        next_cursor: null,
+      });
+    fixture.detectChanges();
+
+    const orderSide = fixture.debugElement.query(By.css('[data-testid="purchase-order-side"]'));
+    expect(orderSide.nativeElement.textContent).toContain('PO-000019');
+    expect(orderSide.query(By.css('[data-testid="purchase-amount"]')).nativeElement.textContent).toContain('100.63');
+
+    const unmatched = fixture.debugElement.query(By.css('[data-testid="unmatched-order-detail"]'));
+    expect(unmatched.nativeElement.textContent).toContain('Purchase Order PO-000019');
+    expect(fixture.debugElement.query(By.css('[data-testid="unmatched-purchase-detail"]'))).toBeNull();
   });
 
   it('should render unmatched_bill detail with vendor, amount, and date', () => {

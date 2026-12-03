@@ -19,6 +19,7 @@ from integration.test_reconciliation_discrepancies import (
 from integration.test_saving_on_submit import OrderCase, case  # noqa: F401
 from procurepilot_api.modules.accounting.matching_service import MatchingService
 from procurepilot_api.modules.accounting.reconciliation_service import ReconciliationService
+from procurepilot_api.modules.accounting.service import ConnectionService
 from procurepilot_api.modules.orders.schemas import PurchaseOrderCreate
 
 pytestmark = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_URL not set")
@@ -162,6 +163,7 @@ def _two_line_taxed_order(case: OrderCase, *, ordered: date | None = None) -> UU
         idempotency_key=uuid4(),
     )
     assert created
+    case.order_numbers[order.id] = payload["order_number"]
     case.submit(order.id)
     return order.id
 
@@ -284,3 +286,17 @@ def test_the_discrepancy_list_shows_the_orders_total(case: OrderCase) -> None:
         Decimal("100.63"),
         "USD",
     )
+
+
+def test_the_bills_list_names_the_matched_order(case: OrderCase) -> None:
+    order = _two_line_taxed_order(case)
+    bill = _bill(case, "100.63")
+    _run_matching(case, bill)
+
+    listing = ConnectionService(case.savings._settings).list_bills(
+        case.member, match_status="matched"
+    )
+
+    [item] = [b for b in listing.items if b.id == bill]
+    assert (item.matched, item.purchase_order_id, item.purchase_record_id) == (True, order, None)
+    assert item.order_number == case.order_numbers[order]

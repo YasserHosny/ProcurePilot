@@ -4445,6 +4445,7 @@
       "matched": "تمت المطابقة",
       "unmatched": "غير مطابقة",
       "purchaseRecordId": "سجل الشراء: {{id}}",
+      "matchedOrder": "أمر الشراء {{number}}",
       "empty": {
         "title": "لم يتم العثور على فواتير متزامنة",
         "description": "لا توجد فواتير تطابق الفلتر المحدد. جرب اختيار فلتر آخر أو ابدأ المزامنة."
@@ -4511,6 +4512,7 @@
       "details": {
         "syncedBill": "الفاتورة المتزامنة",
         "purchaseRecord": "سجل الشراء",
+        "purchaseOrder": "أمر شراء",
         "vendor": "المورد",
         "supplier": "المورد",
         "amount": "المبلغ",
