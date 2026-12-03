@@ -30,6 +30,11 @@
 
 .error-banner {
   color: var(--pp-error);
+
+  button {
+    flex-shrink: 0;
+    margin-inline-start: auto;
+  }
 }
 
 .info-banner {

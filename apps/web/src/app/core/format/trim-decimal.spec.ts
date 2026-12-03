@@ -1,4 +1,4 @@
-import { trimDecimal } from './trim-decimal';
+import { sameDecimal, trimDecimal } from './trim-decimal';
 
 describe('trimDecimal', () => {
   for (const [value, expected] of [
@@ -11,6 +11,20 @@ describe('trimDecimal', () => {
   ]) {
     it(`trims ${value} to ${expected} without losing precision`, () => {
       expect(trimDecimal(value)).toBe(expected);
+    });
+  }
+});
+
+describe('sameDecimal', () => {
+  for (const [a, b, expected] of [
+    ['319', '319.0000', true],
+    ['058', '58.000000', true],
+    ['0', '0.0000', true],
+    ['2000000000000.0001', '2000000000000.0000', false],
+    ['330', '319', false],
+  ] as const) {
+    it(`says ${a} and ${b} are ${expected ? '' : 'not '}the same`, () => {
+      expect(sameDecimal(a, b)).toBe(expected);
     });
   }
 });

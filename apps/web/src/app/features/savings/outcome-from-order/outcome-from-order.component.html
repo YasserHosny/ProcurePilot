@@ -11,6 +11,11 @@
   @if (errorMessage(); as error) {
     <mat-card class="error-banner" role="alert">
       <mat-icon aria-hidden="true">error_outline</mat-icon><span>{{ error }}</span>
+      @if (reloadFailed() && !isLoading()) {
+        <button mat-stroked-button type="button" (click)="load(true)" data-testid="reload-after-save-error">
+          {{ 'common.retry' | translate }}
+        </button>
+      }
     </mat-card>
   }
 
@@ -28,7 +33,7 @@
 
       <mat-form-field appearance="outline" class="delivery-field">
         <mat-label>{{ 'savings.outcomeCapture.deliveryResultLabel' | translate }}</mat-label>
-        <mat-select [ngModel]="deliveryResult()" (ngModelChange)="deliveryResult.set($event)" data-testid="delivery-result">
+        <mat-select [ngModel]="deliveryResult()" (ngModelChange)="deliveryResult.set($event)" [disabled]="isSubmitting()" data-testid="delivery-result">
           @for (result of deliveryResults; track result) {
             <mat-option [value]="result">{{ 'savings.outcomeCapture.deliveryResults.' + result | translate }}</mat-option>
           }
@@ -50,7 +55,15 @@
               @if (edit.line.correction) {
                 <span class="line-reason" data-testid="line-correction">
                   {{ 'savings.fromOrder.correction' | translate }}
-                  @if (edit.line.recorded_saving_id; as savingId) {
+                  @if (!recordedDifferently().has(edit.line.purchase_order_line_id) && edit.line.recorded_saving_id; as savingId) {
+                    <a [routerLink]="['/savings', savingId, 'evidence']">{{ 'savings.fromOrder.viewSaving' | translate }}</a>
+                  }
+                </span>
+              }
+              @if (recordedDifferently().has(edit.line.purchase_order_line_id)) {
+                <span class="line-reason" data-testid="line-recorded-differently">
+                  {{ 'savings.fromOrder.recordedDifferentlyLine' | translate }}
+                  @if (recordedDifferently().get(edit.line.purchase_order_line_id); as savingId) {
                     <a [routerLink]="['/savings', savingId, 'evidence']">{{ 'savings.fromOrder.viewSaving' | translate }}</a>
                   }
                 </span>
@@ -58,7 +71,7 @@
               @if (edit.line.reason; as reason) {
                 <span class="line-reason" data-testid="line-reason">
                   {{ 'savings.fromOrder.reasons.' + reason | translate }}
-                  @if (edit.line.recorded_saving_id; as savingId) {
+                  @if (!recordedDifferently().has(edit.line.purchase_order_line_id) && edit.line.recorded_saving_id; as savingId) {
                     <a [routerLink]="['/savings', savingId, 'evidence']">{{ 'savings.fromOrder.viewSaving' | translate }}</a>
                   }
                 </span>

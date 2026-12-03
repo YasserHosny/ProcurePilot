@@ -373,6 +373,11 @@ components:
           format: uuid
           nullable: true
           description: The automatic pending saving this outcome corrected (PPS-250).
+        saving_current:
+          type: boolean
+          description: >
+            False when a replayed outcome's saving has since been reversed (its order was
+            cancelled): recorded, but it no longer counts (PPS-267).
 
     PurchaseRecord:
       type: object
