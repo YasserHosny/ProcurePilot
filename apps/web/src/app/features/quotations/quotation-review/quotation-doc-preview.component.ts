@@ -26,6 +26,10 @@ export function isDocumentPreviewable(mimeType: string): boolean {
   return ['application/pdf', 'image/png', 'image/jpeg', 'text/plain'].includes(mimeType);
 }
 
+function isImagePreview(mimeType: string): boolean {
+  return mimeType === 'image/png' || mimeType === 'image/jpeg';
+}
+
 @Component({
   selector: 'app-quotation-doc-preview',
   standalone: true,
@@ -45,6 +49,7 @@ export function isDocumentPreviewable(mimeType: string): boolean {
 })
 export class QuotationDocPreviewComponent {
   readonly isPreviewable = isDocumentPreviewable;
+  readonly isImage = isImagePreview;
   @Input() documentPreviewError = false;
   @Output() readonly retry = new EventEmitter<void>();
 

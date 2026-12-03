@@ -329,7 +329,9 @@ describe('QuotationReviewComponent (T051, T057, T062)', () => {
         component.quotation.set({ ...mockQuotationDetail, document: { ...mockQuotationDetail.document, mime_type: mime } });
         component.activeExtraction.set({ ...extraction, source_page: 3 });
         fixture.detectChanges();
-        expect(fixture.nativeElement.querySelector('iframe').getAttribute('src')).toBe(base);
+        // Images preview in an <img> (PPS-257), text in the iframe; neither gets a page fragment.
+        const preview = fixture.nativeElement.querySelector(mime.startsWith('image/') ? 'img.image-preview' : 'iframe');
+        expect(preview.getAttribute('src')).toBe(base);
       }
       expect(apiService.getDocumentDownloadUrl.calls.count()).toBe(calls);
     });

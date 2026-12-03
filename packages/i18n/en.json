@@ -989,6 +989,7 @@
     },
     "review": {
       "preview": {
+        "imageAlt": "Supplier quotation: {{name}}",
         "unavailable": "The preview could not be loaded.",
         "unsupported": "No preview for this file type.",
         "retry": "Retry"

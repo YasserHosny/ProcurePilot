@@ -18,13 +18,17 @@ import { openAsyncSelect } from './support/select';
 
 const WCAG_21_AA = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
 
+/** A real 8×8 JPEG, so review's image preview loads and is scanned (PPS-257). */
+const WHITE_JPEG = Buffer.from(
+  '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P/2wBDARESEhgVGC8aGi9jQjhCY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2P/wAARCAAIAAgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD0CiiigD//2Q==',
+  'base64',
+);
+
 async function scan(page: Page) {
   return (
     new AxeBuilder({ page })
       .withTags(WCAG_21_AA)
       .exclude('.nav-item.disabled')
-      // An image quote's preview iframe has no alt text: an older gap, tracked as PPS-257.
-      .exclude('app-quotation-doc-preview')
       .analyze()
   );
 }
@@ -104,11 +108,8 @@ for (const locale of ['en', 'ar'] as const) {
     await page.setInputFiles('input.file-input', {
       name: `IMG-${stamp}-WA0012.jpg`,
       mimeType: 'image/jpeg',
-      buffer: Buffer.concat([
-        Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
-        Buffer.from(`a11y ${stamp}`),
-        Buffer.from([0xff, 0xd9]),
-      ]),
+      // Unique bytes after the image's end marker: the upload refuses byte-identical re-uploads.
+      buffer: Buffer.concat([WHITE_JPEG, Buffer.from(`a11y ${stamp}`)]),
     });
     const startUpload = page.locator('.start-upload-btn');
     if (await startUpload.isVisible()) {
@@ -120,6 +121,8 @@ for (const locale of ['en', 'ar'] as const) {
     // Editable or read-only depends on how far extraction of the photo got; either way the section
     // names the linked RFQ, and both forms are scanned.
     await expect(page.locator('app-quotation-rfq-link')).toContainText('RFQ-', { timeout: 15000 });
+    // The photo preview is scanned once loaded: in an iframe its image had no alt (PPS-257).
+    await expect(page.locator('img.image-preview[data-preview-loaded="true"]')).toBeVisible({ timeout: 15000 });
     const review = await scan(page);
     expect(review.violations, describeViolations(review)).toEqual([]);
   });

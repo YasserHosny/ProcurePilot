@@ -170,6 +170,7 @@ since the 2026-10-24 move; the old `PP` key is in brackets.
 | P-219 | PPS-246 | P-214 | PPS-240 | P-228 | PPS-255 |
 | P-223 | PPS-250 | P-224 | PPS-251 | P-225 | PPS-252 |
 | P-226 | PPS-253 | P-227 | PPS-254 | P-229 | PPS-256 |
+| P-230 | PPS-257 | | | | |
 | P-231 | PPS-258 | P-232 | PPS-259 | P-233 | PPS-260 |
 | P-234 | PPS-261 | | | | |
 | P-160 | PPS-184 | P-161 | PPS-185 | P-162 | PPS-186 |
@@ -437,6 +438,7 @@ PR → CI → merge → link PR on the PPS task. Refs are in the GTM plan's curr
 | [ ] P-227 | — | Saving Evidence page shows «Pending» and Verify for a reversed saving; show the reversal instead (P-222 review). Low | — | — | To Do (PPS-254) |
 | [ ] P-229 | — | The analyst counts draft and cancelled purchase orders as spend (P-222 review, pre-existing); count sent orders only and submit the order `analyst-a11y.spec.ts` seeds. Low | — | — | To Do (PPS-256) |
 | [x] P-219 | — | An uploaded quotation (WhatsApp photo, forwarded PDF) can't be linked to the RFQ it answers: only email ingestion creates an `rfq_response`, so the quote is left out of RFQ Responses, RFQ-aware matching (023), the guardrail and the split (024). «Link to RFQ» on upload and in review; the `rfq_response` insert is service_role-only today, so the buyer path needs an RLS insert policy or a security-definer function (in-house). Short spec first (owner, 2026-12-03): refuse once converted or cancelled, adding a non-recipient supplier, undoing a wrong link, suggesting the link. Medium | — | — | **done 2026-12-03: spec 026 shipped — #633 spec, #635 Phase 2, #638 US1, #639 US2, #641 US3, #642 US4, #644 polish, #646 live run (RFQ-000028 on «مطاعم رواق»); migrations 20261203100000 and 20261203130000 applied to hosted; PPS-246 Done** |
+| [ ] P-230 | — | Quotation review previews an image quote (a WhatsApp photo) in an iframe, where the browser's own image page has an `<img>` with no alt text (axe image-alt, critical); found by the spec 026 a11y spec, which excluded the preview meanwhile. Low | — | — | In Review (PPS-257): `<img>` with alt «Supplier quotation: <file>» (en + ar) for PNG/JPEG, iframe kept for PDF and text; a11y scan of review with a loaded photo |
 
 ### E — Pilot environment
 
