@@ -799,5 +799,5 @@
   cancel or withdraw, a forged `recording_source`, a purchase without its saving, and the races between
   direct writes and the API. Rejected: definer functions for every write (sound, but about ten functions
   and both services rebuilt around them) and a transaction flag a trigger checks (any caller that can run
-  SQL could set it). `check_privileges.py` (check 10) fails when a client role can write these tables or
+  SQL could set it). `check_privileges.py` (check 11) fails when a client role can write these tables or
   is a member of `ledger_app`.
