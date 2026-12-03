@@ -2,6 +2,8 @@
 
 # ruff: noqa: F811  (`case` is the order fixture imported from test_saving_on_submit)
 
+import json
+from datetime import date
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -15,6 +17,8 @@ from integration.test_reconciliation_discrepancies import (
     _seed_vendor,
 )
 from integration.test_saving_on_submit import OrderCase, case  # noqa: F401
+from procurepilot_api.modules.accounting.matching_service import MatchingService
+from procurepilot_api.modules.orders.schemas import PurchaseOrderCreate
 
 pytestmark = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_URL not set")
 
@@ -125,3 +129,98 @@ def test_reconciliation_can_flag_a_whole_order(case: OrderCase) -> None:
                 "synced_bill_id,purchase_order_id) values (%s,%s,%s,%s,%s)",
                 (uuid4(), case.member.tenant_id, kind, bill_id, order),
             )
+
+
+def _two_line_taxed_order(case: OrderCase) -> UUID:
+    """Rice ×5 at 12.50 (tax 9.38) and ×2 at 12.50 (tax 3.75): gross 100.63, of which tax 13.13.
+
+    Line totals and the order total include tax (orders/schemas.py)."""
+    payload = case.payload.model_dump(mode="json")
+    first = payload["lines"][0]
+    first |= {
+        "tax": {"amount": "9.38", "currency": "USD"},
+        "line_total": {"amount": "71.88", "currency": "USD"},
+    }
+    second = first | {
+        "line_number": 2,
+        "ordered_quantity": "2",
+        "line_total": {"amount": "28.75", "currency": "USD"},
+        "tax": {"amount": "3.75", "currency": "USD"},
+    }
+    payload |= {
+        "order_number": f"PO-{uuid4().hex[:12]}",
+        "order_date": date.today().isoformat(),
+        "lines": [first, second],
+        "total": {"amount": "100.63", "currency": "USD"},
+        "tax": {"amount": "13.13", "currency": "USD"},
+    }
+    order, created = case.orders.create_order(
+        bearer_token="test",
+        member=case.member,
+        payload=PurchaseOrderCreate.model_validate(payload),
+        idempotency_key=uuid4(),
+    )
+    assert created
+    case.submit(order.id)
+    return order.id
+
+
+def _run_matching(case: OrderCase, bill: UUID) -> dict[str, object] | None:
+    """Match one bill as the sync worker does: a tenant session with no member role."""
+    tenant = case.member.tenant_id
+    with psycopg.connect(TEST_DATABASE_URL or "") as conn:
+        conn.execute("set local role authenticated")
+        conn.execute(
+            "select set_config('request.jwt.claims', %s, true)",
+            (json.dumps({"tenant_id": str(tenant), "role": "authenticated"}),),
+        )
+        row = conn.execute(
+            "select id, matched_supplier_id, amount, currency, bill_date from synced_bill "
+            "where id = %s",
+            (bill,),
+        ).fetchone()
+        bill_row = dict(
+            zip(["id", "matched_supplier_id", "amount", "currency", "bill_date"], row, strict=True)
+        )
+        MatchingService().match_bill(conn, tenant_id=tenant, bill_row=bill_row)
+        conn.commit()
+    with psycopg.connect(TEST_DATABASE_URL or "") as conn:
+        match = conn.execute(
+            "select purchase_order_id, purchase_record_id from purchase_bill_match "
+            "where synced_bill_id = %s",
+            (bill,),
+        ).fetchone()
+    if match is None:
+        return None
+    return {"purchase_order_id": match[0], "purchase_record_id": match[1]}
+
+
+def test_a_bill_matches_the_order_with_the_same_gross_total(case: OrderCase) -> None:
+    order = _two_line_taxed_order(case)
+    bill = _bill(case, "100.63")
+
+    assert _run_matching(case, bill) == {"purchase_order_id": order, "purchase_record_id": None}
+
+
+def test_a_bill_equal_to_one_lines_net_does_not_match_that_line(case: OrderCase) -> None:
+    """The bill pays the whole order: matching one line's net would be the wrong purchase."""
+    _two_line_taxed_order(case)
+    bill = _bill(case, "62.50")
+
+    assert _run_matching(case, bill) is None
+
+
+def test_a_cancelled_order_is_not_matched(case: OrderCase) -> None:
+    order = _two_line_taxed_order(case)
+    case.cancel(order)
+    bill = _bill(case, "100.63")
+
+    assert _run_matching(case, bill) is None
+
+
+def test_an_order_with_a_match_is_not_matched_again(case: OrderCase) -> None:
+    order = _two_line_taxed_order(case)
+    first, second = _bill(case, "100.63"), _bill(case, "100.63")
+
+    assert _run_matching(case, first) == {"purchase_order_id": order, "purchase_record_id": None}
+    assert _run_matching(case, second) is None

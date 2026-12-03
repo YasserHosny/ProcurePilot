@@ -39,12 +39,12 @@ alter table purchase_bill_match
   add constraint purchase_bill_match_purchase_order_unique unique (tenant_id, purchase_order_id);
 
 comment on column purchase_bill_match.purchase_order_id is
-  'The purchase order the bill pays, matched on the order''s gross total (total_amount +
-   tax_amount). Set instead of purchase_record_id, which now links only a purchase recorded
-   without an order (20261204100000, PPS-253).';
+  'The purchase order the bill pays, matched on the order''s total_amount, which includes tax
+   (the sum of its lines'' gross totals). Set instead of purchase_record_id, which now links only
+   a purchase recorded without an order (20261204100000, PPS-253).';
 
 comment on table purchase_bill_match is
-  'A link between a synced_bill and either a purchase_order (its gross total) or a purchase_record
+  'A link between a synced_bill and either a purchase_order (its total, tax included) or a purchase_record
    recorded without an order. One match per bill, per order and per purchase record. Superseded by
    insert-then-delete, never updated in place; an order''s cancellation or withdrawal deletes its
    matches and audits accounting.bill_match_ended. See specs/014-accounting-integration and
