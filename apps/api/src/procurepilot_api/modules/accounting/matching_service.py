@@ -155,7 +155,7 @@ class MatchingService:
                        pr.total_paid_amount,
                        pr.total_paid_currency,
                        coalesce(pr.ordered_at, pr.recorded_at) as purchase_date
-                from purchase_record pr
+                from current_purchase_record pr
                 where pr.tenant_id = %(tenant_id)s
                   and pr.supplier_id = %(supplier_id)s
                   and not exists (

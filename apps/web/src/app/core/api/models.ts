@@ -1271,7 +1271,12 @@ export interface PurchaseOutcomePrefillLine {
   readonly total_paid: Money;
   readonly tax: Money;
   readonly recordable: boolean;
-  readonly reason: 'no_product' | 'zero_quantity' | 'already_recorded' | null;
+  readonly reason:
+    | 'no_product'
+    | 'zero_quantity'
+    | 'quantity_out_of_range'
+    | 'already_recorded'
+    | null;
   readonly recorded_saving_id: string | null;
 }
 

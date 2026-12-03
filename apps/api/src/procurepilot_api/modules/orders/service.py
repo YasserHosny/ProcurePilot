@@ -55,6 +55,11 @@ from procurepilot_api.modules.requests.service import (
     approved_step_predicate,
     orderable_request_predicate,
 )
+from procurepilot_api.modules.savings.service import (
+    lock_order_savings,
+    record_submitted_order,
+    savings_reversed_in_transaction,
+)
 from procurepilot_api.shared.audit import AuditEventCreate, get_audit_writer
 
 LOGGER = logging.getLogger(__name__)
@@ -546,11 +551,17 @@ class OrdersService:
             if cur.fetchone() is not None:
                 raise ConflictError(details={"reason": "order_number_or_idempotency_exists"})
 
+            lock_order_savings(cur, tenant_id=member.tenant_id, purchase_order_id=order_id)
             cur.execute(
                 "update purchase_order set status = 'cancelled', cancel_idempotency_key = %s, updated_at = now() "  # noqa: E501
                 "where tenant_id = %s and id = %s",
                 (idempotency_key, member.tenant_id, order_id),
             )
+            # The status change reversed the order's savings (trigger, ADR-029).
+            if savings_reversed_in_transaction(
+                cur, tenant_id=member.tenant_id, purchase_order_id=order_id
+            ):
+                self._audit_cursor(cur, member, "savings.order_savings_reversed", order_id)
 
             if row.get("source_request_id"):
                 self._release_request_without_orders(cur, UUID(str(row["source_request_id"])))
@@ -584,15 +595,23 @@ class OrdersService:
                 return self._load_order_cursor(cur, order_id)
             if row["status"] != "submitted":
                 raise ConflictError(details={"reason": "order_not_submitted"})
+            lock_order_savings(cur, tenant_id=member.tenant_id, purchase_order_id=order_id)
 
             cur.execute(
                 "select exists (select 1 from supplier_confirmation "
                 "where tenant_id = %s and purchase_order_id = %s) or exists "
                 "(select 1 from delivery_receipt where tenant_id = %s and purchase_order_id = %s)"
+                # An automatic pending saving isn't evidence: withdrawing reverses it (ADR-029).
                 " or exists (select 1 from purchase_record pr "
                 "join purchase_order_line pol on pol.tenant_id = pr.tenant_id "
                 "and pol.id = pr.purchase_order_line_id "
-                "where pol.tenant_id = %s and pol.purchase_order_id = %s) as has_evidence",
+                "join current_purchase_record cpr on cpr.id = pr.id "
+                "left join saving_record sr on sr.tenant_id = pr.tenant_id "
+                "and sr.purchase_record_id = pr.id "
+                "where pol.tenant_id = %s and pol.purchase_order_id = %s "
+                "and not (pr.recording_source = 'order_submitted' "
+                "and sr.status is not distinct from 'pending'))"
+                " as has_evidence",
                 (
                     member.tenant_id,
                     order_id,
@@ -618,6 +637,11 @@ class OrdersService:
                 "updated_at = now() where tenant_id = %s and id = %s",
                 (idempotency_key, member.tenant_id, order_id),
             )
+            # The status change reversed the automatic pending savings (trigger, ADR-029).
+            if savings_reversed_in_transaction(
+                cur, tenant_id=member.tenant_id, purchase_order_id=order_id
+            ):
+                self._audit_cursor(cur, member, "savings.order_savings_reversed", order_id)
             order = self._load_order_cursor(cur, order_id)
             self._audit_cursor(cur, member, "orders.purchase_order_withdrawn", order_id)
 
@@ -1010,6 +1034,13 @@ class OrdersService:
             updated = cur.fetchone()
             if updated is None:
                 raise ConflictError(details={"reason": "order_submit_failed"})
+            if record_submitted_order(
+                cur.connection,
+                tenant_id=member.tenant_id,
+                recorded_by=member.membership_id,
+                purchase_order_id=order_id,
+            ):
+                self._audit_cursor(cur, member, "savings.order_savings_recorded", order_id)
             order = self._load_order_cursor(cur, order_id)
             self._audit_cursor(cur, member, "orders.purchase_order_submitted", order_id)
         return order

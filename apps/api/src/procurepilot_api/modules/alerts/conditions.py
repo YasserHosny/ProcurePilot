@@ -698,10 +698,12 @@ def _get_supplier_quality_stats(
                 """
                 select count(*) as sample_count,
                        count(*) filter (where delivery_result = 'disputed') as dispute_count
-                from purchase_record
+                from current_purchase_record
                 where supplier_id = %s
                   and recorded_at >= %s
                   and recorded_at <= %s
+                  -- An open order's delivery isn't known yet (ADR-029).
+                  and delivery_result <> 'ordered'
                 """,
                 (supplier_id, window_start, today),
             )

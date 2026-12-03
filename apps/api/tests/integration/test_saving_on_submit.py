@@ -1,0 +1,393 @@
+"""PPS-247 / ADR-029: a submitted purchase order records its savings without anyone clicking."""
+
+import json
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from datetime import date
+from decimal import Decimal
+from uuid import UUID, uuid4
+
+import pytest
+
+from integration.catalogue_helpers import TEST_DATABASE_URL
+from integration.smart_compare_helpers import (
+    SmartCompareContext,
+    add_costed_offer,
+    committed_smart_context,
+    member_from_workspace,
+    settings_for_test_db,
+)
+from integration.test_order_tracking import _base_order_payload, _setup_approved_request
+from procurepilot_api import db
+from procurepilot_api.deps import CurrentMember
+from procurepilot_api.errors import ConflictError
+from procurepilot_api.modules.analyst.intent import FakeIntentProvider
+from procurepilot_api.modules.analyst.service import AnalystService
+from procurepilot_api.modules.offers.supplier_iq import SupplierIqService
+from procurepilot_api.modules.orders.schemas import PurchaseOrderCreate, PurchaseOrderDraftUpdate
+from procurepilot_api.modules.orders.service import OrdersService
+from procurepilot_api.modules.savings.evidence import EvidenceService
+from procurepilot_api.modules.savings.schemas import Money, PurchaseOutcomeCreate, SavingRecord
+from procurepilot_api.modules.savings.service import SavingsService
+
+pytestmark = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_URL not set")
+
+
+@dataclass
+class OrderCase:
+    member: CurrentMember
+    orders: OrdersService
+    savings: SavingsService
+    payload: PurchaseOrderCreate
+    request_landed_cost_id: UUID
+    context: SmartCompareContext
+    order_numbers: dict[UUID, str] = field(default_factory=dict)
+
+    def create(self) -> UUID:
+        payload = self.payload.model_copy(update={"order_number": f"PO-{uuid4().hex[:12]}"})
+        order, created = self.orders.create_order(
+            bearer_token="test", member=self.member, payload=payload, idempotency_key=uuid4()
+        )
+        assert created
+        self.order_numbers[order.id] = payload.order_number
+        return order.id
+
+    def submit(self, order_id: UUID) -> None:
+        self.orders.submit_order(
+            bearer_token="test", member=self.member, order_id=order_id, idempotency_key=uuid4()
+        )
+
+    def withdraw(self, order_id: UUID) -> None:
+        self.orders.withdraw_order(
+            bearer_token="test", member=self.member, order_id=order_id, idempotency_key=uuid4()
+        )
+
+    def edit(self, order_id: UUID) -> None:
+        """Save the draft again, with the order number it already has."""
+        payload = PurchaseOrderDraftUpdate.model_validate(
+            self.payload.model_dump(mode="json") | {"order_number": self.order_numbers[order_id]}
+        )
+        self.orders.update_draft_order(
+            bearer_token="test",
+            member=self.member,
+            order_id=order_id,
+            payload=payload,
+            idempotency_key=uuid4(),
+        )
+
+    def cancel(self, order_id: UUID) -> None:
+        self.orders.cancel_order(
+            bearer_token="test", member=self.member, order_id=order_id, idempotency_key=uuid4()
+        )
+
+    def verify(self, saving_id: UUID) -> None:
+        self.savings.verify_saving(member=self.member, saving_id=saving_id)
+
+    def ledger(self) -> set[UUID]:
+        return {item.id for item in self.savings.list_savings(member=self.member, limit=100).items}
+
+    def report(self, reader: str, branch_id: UUID | None = None) -> set[UUID]:
+        """Ids from a reporting reader for today, as the export worker calls it."""
+        claims = {
+            "sub": str(self.member.user_id),
+            "tenant_id": str(self.member.tenant_id),
+            "role": "authenticated",
+            "member_role": self.member.role.value,
+        }
+        column = {"savings": "saving_id", "purchases": "purchase_record_id"}[reader]
+        with db.connect(TEST_DATABASE_URL or "") as conn:
+            conn.execute("set local role authenticated")
+            conn.execute("select set_config('request.jwt.claims', %s, true)", (json.dumps(claims),))
+            rows = conn.execute(
+                f"select {column} from reporting_{reader}_for_period(%s, %s, %s, null, %s)",  # noqa: S608
+                (self.member.tenant_id, date.today(), date.today(), branch_id),
+            ).fetchall()
+        return {row[0] for row in rows}
+
+    def audited(self, order_id: UUID) -> list[str]:
+        with db.connect(TEST_DATABASE_URL or "") as conn:
+            rows = conn.execute(
+                "select action from audit_event where tenant_id = %s and target->>'id' = %s "
+                "and action like 'savings.%%' order by occurred_at, id",
+                (self.member.tenant_id, str(order_id)),
+            ).fetchall()
+        return [row[0] for row in rows]
+
+    def recorded_savings(self, order_id: UUID) -> list[SavingRecord]:
+        prefill = self.savings.purchase_prefill(member=self.member, purchase_order_id=order_id)
+        return [
+            self.savings.get_saving(member=self.member, saving_id=line.recorded_saving_id)
+            for line in prefill.lines
+            if line.recorded_saving_id is not None
+        ]
+
+
+@pytest.fixture
+def case(monkeypatch: pytest.MonkeyPatch) -> Iterator[OrderCase]:
+    settings = settings_for_test_db(monkeypatch)
+    with committed_smart_context(f"pps247-{uuid4().hex[:12]}") as context:
+        with db.connect(TEST_DATABASE_URL or "") as conn:
+            request_id, request_line_id = _setup_approved_request(
+                conn, context.workspace, context.product_id
+            )
+            offer = add_costed_offer(
+                context, supplier_id=context.supplier_ids[0], amount=Decimal("12.5000")
+            )
+            conn.execute("update purchase_request set status='approved' where id=%s", (request_id,))
+            conn.execute(
+                "update purchase_request_line set estimated_unit_price_source_landed_cost_id=%s "
+                "where id=%s",
+                (offer.landed_cost_id, request_line_id),
+            )
+            conn.commit()
+        yield OrderCase(
+            member_from_workspace(context.workspace),
+            OrdersService(settings),
+            SavingsService(settings),
+            PurchaseOrderCreate.model_validate(
+                _base_order_payload(
+                    context.supplier_ids[0], request_id, request_line_id, context.product_id
+                )
+            ),
+            offer.landed_cost_id,
+            context,
+        )
+
+
+def test_submitting_an_order_records_a_pending_saving_for_each_line(case: OrderCase) -> None:
+    order_id = case.create()
+
+    case.submit(order_id)
+
+    savings = case.recorded_savings(order_id)
+    assert [(saving.status, saving.actual_value) for saving in savings] == [
+        ("pending", Money(amount=Decimal("62.50"), currency="USD"))
+    ]
+    assert savings[0].recorded_by == case.member.membership_id
+
+
+def test_withdrawing_reverses_the_automatic_savings_and_resubmitting_records_fresh_ones(
+    case: OrderCase,
+) -> None:
+    order_id = case.create()
+    case.submit(order_id)
+    [first] = case.recorded_savings(order_id)
+
+    case.withdraw(order_id)
+
+    assert first.id not in case.ledger()
+
+    case.submit(order_id)
+
+    [second] = case.recorded_savings(order_id)
+    assert second.id != first.id
+    assert second.status == "pending"
+    assert case.ledger() == {second.id}
+
+
+def test_cancelling_reverses_the_order_savings_and_keeps_them_in_history(case: OrderCase) -> None:
+    pending_order, verified_order = case.create(), case.create()
+    case.submit(pending_order)
+    case.submit(verified_order)
+    [pending] = case.recorded_savings(pending_order)
+    [verified] = case.recorded_savings(verified_order)
+    case.verify(verified.id)
+
+    case.cancel(pending_order)
+    case.cancel(verified_order)
+
+    assert case.ledger() == set()
+    assert case.savings.get_saving(member=case.member, saving_id=verified.id).status == "verified"
+    assert case.savings.get_saving(member=case.member, saving_id=pending.id).status == "pending"
+
+
+def test_a_verified_saving_blocks_withdrawing(case: OrderCase) -> None:
+    order_id = case.create()
+    case.submit(order_id)
+    [saving] = case.recorded_savings(order_id)
+    case.verify(saving.id)
+
+    with pytest.raises(ConflictError) as raised:
+        case.withdraw(order_id)
+
+    assert raised.value.details == {"reason": "order_has_evidence"}
+    assert case.ledger() == {saving.id}
+
+
+def test_a_reversed_saving_cannot_be_verified(case: OrderCase) -> None:
+    order_id = case.create()
+    case.submit(order_id)
+    [saving] = case.recorded_savings(order_id)
+    case.cancel(order_id)
+
+    with pytest.raises(ConflictError):
+        case.verify(saving.id)
+
+
+def test_a_line_with_a_current_saving_cannot_be_recorded_again(case: OrderCase) -> None:
+    order_id = case.create()
+    case.submit(order_id)
+    [line] = case.savings.purchase_prefill(member=case.member, purchase_order_id=order_id).lines
+    assert line.reason == "already_recorded"
+
+    with pytest.raises(ConflictError) as raised:
+        case.savings.record_purchase(
+            member=case.member,
+            payload=PurchaseOutcomeCreate(
+                workspace_product_id=line.workspace_product_id,
+                purchase_order_line_id=line.purchase_order_line_id,
+                quantity=line.quantity,
+                base_unit=line.base_unit,
+                unit_price=line.unit_price,
+                total_paid=line.total_paid,
+                delivery_result="ordered",
+            ),
+        )
+
+    assert raised.value.details == {"reason": "purchase_order_line_already_recorded"}
+    assert len(case.ledger()) == 1
+
+
+def test_reports_leave_out_a_cancelled_orders_purchases_and_savings(case: OrderCase) -> None:
+    kept, cancelled = case.create(), case.create()
+    case.submit(kept)
+    case.submit(cancelled)
+    [kept_saving] = case.recorded_savings(kept)
+    [cancelled_saving] = case.recorded_savings(cancelled)
+    case.verify(kept_saving.id)
+    case.verify(cancelled_saving.id)
+
+    case.cancel(cancelled)
+
+    assert case.report("savings") == {kept_saving.id}
+    assert case.report("purchases") == {kept_saving.purchase_record_id}
+
+
+def test_recording_and_reversing_an_orders_savings_are_audited(case: OrderCase) -> None:
+    order_id = case.create()
+
+    case.submit(order_id)
+    case.cancel(order_id)
+
+    assert case.audited(order_id) == [
+        "savings.order_savings_recorded",
+        "savings.order_savings_reversed",
+    ]
+
+
+def test_a_withdrawn_order_can_be_edited_and_submitted_again(case: OrderCase) -> None:
+    order_id = case.create()
+    case.submit(order_id)
+    case.withdraw(order_id)
+
+    case.edit(order_id)
+    case.submit(order_id)
+
+    [saving] = case.recorded_savings(order_id)
+    assert case.ledger() == {saving.id}
+
+
+def test_an_automatic_saving_traces_to_the_compared_offer_and_the_order_date(
+    case: OrderCase,
+) -> None:
+    """Reports attribute a saving to a branch through its landed cost, and bill matching dates a
+    purchase by when it was ordered, not when the order was submitted."""
+    order_id = case.create()
+    case.submit(order_id)
+    [saving] = case.recorded_savings(order_id)
+
+    purchase = (
+        EvidenceService(case.savings._settings)
+        .get_evidence(member=case.member, saving_id=saving.id)
+        .purchase_record
+    )
+
+    assert purchase.landed_cost_id == case.request_landed_cost_id
+    assert purchase.ordered_at is not None
+    assert purchase.ordered_at.date() == case.payload.order_date
+
+
+def test_the_analyst_counts_only_verified_savings_never_the_amount_paid(case: OrderCase) -> None:
+    """A pending saving is a purchase still awaiting verification: the analyst must not report its
+    amount paid (USD 62.50 here) as money saved."""
+    order_id = case.create()
+    case.submit(order_id)
+
+    conversation = AnalystService(
+        settings=case.savings._settings, intent_provider=FakeIntentProvider()
+    ).ask(
+        member=case.member,
+        question_text="How much have we spent this month?",
+        idempotency_key=uuid4(),
+        bearer_token="unused-in-this-path",
+    )
+
+    assert "Total savings: USD 0.00 across 0 record(s)" in conversation.turns[0].answer_text
+
+    # A second order has the first one's price as its baseline, so its saving has a delta.
+    second_order = case.create()
+    case.submit(second_order)
+    [saving] = case.recorded_savings(second_order)
+    case.verify(saving.id)
+    assert saving.delta is not None and saving.delta.amount != saving.actual_value.amount
+    answer = (
+        AnalystService(settings=case.savings._settings, intent_provider=FakeIntentProvider())
+        .ask(
+            member=case.member,
+            question_text="How much have we spent this month?",
+            idempotency_key=uuid4(),
+            bearer_token="unused-in-this-path",
+        )
+        .turns[0]
+        .answer_text
+    )
+    assert f"Total savings: USD {saving.delta.amount:,.2f} across 1 record(s)" in answer
+
+
+def test_a_report_puts_an_orders_saving_in_its_own_requests_branch_only(case: OrderCase) -> None:
+    """A newer request from another branch, priced from the same compared offer, must not pull the
+    saving into that branch's report too."""
+    order_id = case.create()
+    case.submit(order_id)
+    [saving] = case.recorded_savings(order_id)
+    case.verify(saving.id)
+    with db.connect(TEST_DATABASE_URL or "") as conn:
+        own_branch = conn.execute(
+            "select pr.branch_id from purchase_request pr where pr.id = %s",
+            (case.payload.source_request_id,),
+        ).fetchone()[0]
+        other_request, other_line = _setup_approved_request(
+            conn, case.context.workspace, case.context.product_id
+        )
+        conn.execute(
+            "update purchase_request_line set estimated_unit_price_source_landed_cost_id = %s "
+            "where id = %s",
+            (case.request_landed_cost_id, other_line),
+        )
+        conn.execute(
+            "update purchase_request set created_at = now() + interval '1 day' where id = %s",
+            (other_request,),
+        )
+        other_branch = conn.execute(
+            "select branch_id from purchase_request where id = %s", (other_request,)
+        ).fetchone()[0]
+        conn.commit()
+
+    assert case.report("savings", own_branch) == {saving.id}
+    assert case.report("savings", other_branch) == set()
+    assert case.report("purchases", other_branch) == set()
+
+
+def test_supplier_iq_counts_an_orders_saving_only_once_verified(case: OrderCase) -> None:
+    order_id = case.create()
+    case.submit(order_id)
+    [saving] = case.recorded_savings(order_id)
+    iq = SupplierIqService(case.savings._settings)
+
+    def savings_sample() -> int:
+        scorecard = iq.get_scorecard(member=case.member, supplier_id=case.payload.supplier_id)
+        return scorecard.metrics["savings_contribution"].sample_count
+
+    assert savings_sample() == 0
+    case.verify(saving.id)
+    assert savings_sample() == 1
