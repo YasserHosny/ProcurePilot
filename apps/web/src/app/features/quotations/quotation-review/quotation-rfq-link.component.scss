@@ -1,0 +1,30 @@
+.quotation-rfq-link {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rfq-link-readonly {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--pp-text-strong);
+}
+
+.rfq-link-note {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--pp-text-muted);
+}
+
+.rfq-link-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rfq-link-error {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--pp-error);
+}

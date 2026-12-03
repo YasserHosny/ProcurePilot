@@ -213,23 +213,26 @@ matched against the RFQ, with reminders blocked.
 links. Supplier change rules (R6, owner-confirmed).
 **Independent test**: spec US4.
 
-- [ ] T030 [P] [US4] Write failing API tests in `apps/api/tests/integration/test_rfq_link_api.py`:
+- [x] T030 [P] [US4] Write failing API tests in `apps/api/tests/integration/test_rfq_link_api.py`:
   `DELETE /quotations/{id}/rfq-link` removes a member link (204), is a no-op without one, refuses an
   email-thread link and a reviewed quote (409); `PUT` to another RFQ moves the link.
-- [ ] T031 [P] [US4] (Done early in US1: the supplier-change rule is a DB trigger, migration 20261203130000,
+- [x] T031 [P] [US4] (Done early in US1: the supplier-change rule is a DB trigger, migration 20261203130000,
   tested in test_rfq_link.py and test_quotation_review.py; the web side remains) Write failing tests in `apps/api/tests/integration/test_quotation_review.py`: a
   `PATCH /quotations/{id}` supplier change removes a member link in the same request (audit
   `rfq.response_unlinked`); on an email-thread reply it is refused with 409 `supplier_fixed_by_rfq_reply` and
   nothing changes.
-- [ ] T032 [US4] (Route and supplier rule done in US1; keyed retries via rfq_link_request) Add `DELETE /quotations/{quotation_id}/rfq-link` in `modules/quotations/router.py`, and the
+- [x] T032 [US4] (Route and supplier rule done in US1; keyed retries via rfq_link_request) Add `DELETE /quotations/{quotation_id}/rfq-link` in `modules/quotations/router.py`, and the
   supplier-change rule in `apply_review_patch` in `modules/quotations/review_service.py` (through
   `RfqLinkService`, not RFQ tables). T030 and T031 go green.
-- [ ] T033 [P] [US4] Write failing Karma specs in
+- [x] T033 [P] [US4] Write failing Karma specs in
   `apps/web/src/app/features/quotations/quotation-review/quotation-review.component.spec.ts`: the RFQ link field
   shows the current link, opens the shared picker, saves (`PUT`), removes (`DELETE`); read-only after
   authorize and for email-thread links; the supplier select explains the refusal for an email-thread reply;
   then implement in `apps/web/src/app/features/quotations/quotation-review/quotation-review.component.{ts,html}`
   with i18n (en + ar).
+  Done as `quotation-rfq-link.component` (read-only for emailed replies and authorized quotes; picker + «Link to
+  RFQ» / «Remove link» otherwise; the saved supplier is used), wired under the supplier field; the supplier select
+  is locked for an emailed reply; three new 409 reasons mapped. Quotation + RFQ Karma: 696 passed.
 
 ---
 

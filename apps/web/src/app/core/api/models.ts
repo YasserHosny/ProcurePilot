@@ -401,6 +401,17 @@ export interface QuotationReviewPatch {
   readonly vat_rate?: string;
 }
 
+/** Spec 026: the RFQ a quotation answers (the API's RfqLink). */
+export interface QuotationRfqLink {
+  readonly rfq_id: string;
+  readonly reference_number: number;
+  readonly sent_at: string | null;
+  readonly source: 'email_thread' | 'member_link';
+  /** A member link on a quotation not yet authorized. */
+  readonly editable: boolean;
+  readonly recipient_added?: boolean;
+}
+
 export interface QuotationDetail extends Quotation {
   readonly document: Document;
   readonly lines: readonly QuotationLine[];
@@ -411,6 +422,7 @@ export interface QuotationDetail extends Quotation {
   readonly suggested_supplier_name?: string | null;
   readonly prices_include_vat: boolean;
   readonly vat_rate: string | null;
+  readonly rfq_link?: QuotationRfqLink | null;
 }
 
 export interface AuditTrailEntry {
