@@ -91,6 +91,12 @@ def act_as(cur: psycopg.Cursor, workspace: Workspace) -> None:
     cur.execute("select set_config('request.jwt.claims', %s, true)", (workspace.claims(),))
 
 
+def act_as_ledger_app(cur: psycopg.Cursor, workspace: Workspace) -> None:
+    """As `act_as`, in the API's own role: only it writes orders and savings (PPS-252)."""
+    cur.execute("set local role ledger_app")
+    cur.execute("select set_config('request.jwt.claims', %s, true)", (workspace.claims(),))
+
+
 def execute_as_table_owner(cur: psycopg.Cursor, workspace: Workspace, *args: object) -> None:
     """Shape a guarded table's rows in a fixture, then act as `workspace` again.
 

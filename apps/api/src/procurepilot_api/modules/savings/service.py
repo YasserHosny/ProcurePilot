@@ -3,6 +3,8 @@ from __future__ import annotations
 import base64
 import json
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
@@ -56,7 +58,7 @@ class SavingsService:
     ) -> tuple[PurchaseOutcomeCreated, bool]:
         if payload.unit_price.currency != payload.total_paid.currency:
             raise UnprocessableEntityError(details={"currency": "unit_price_total_paid_mismatch"})
-        with _authenticated_db(self._settings, member) as conn:
+        with _authenticated_db(self._settings, member) as conn, _as_ledger_app(conn):
             _visible(
                 conn,
                 "workspace_product",
@@ -255,7 +257,7 @@ class SavingsService:
         return _saving(row)
 
     def verify_saving(self, *, member: CurrentMember, saving_id: UUID) -> SavingRecord:
-        with _authenticated_db(self._settings, member) as conn:
+        with _authenticated_db(self._settings, member) as conn, _as_ledger_app(conn):
             existing = _saving_row(conn, saving_id)
             if existing["status"] == "verified":
                 raise ConflictError(details={"reason": "saving_already_verified"})
@@ -284,6 +286,20 @@ class SavingsService:
 
 def get_savings_service() -> SavingsService:
     return SavingsService()
+
+
+@contextmanager
+def _as_ledger_app(conn: object) -> Iterator[None]:
+    """Act as the API's own role (PPS-252), then return to `authenticated`.
+
+    Writes, and the row locks taken before them (FOR UPDATE / FOR SHARE need the UPDATE
+    privilege), run as `ledger_app`; the role is put back so the connection doesn't stay in it.
+    """
+    conn.execute("set local role ledger_app")
+    yield
+    # Only on success: after a failed statement the transaction is aborted, so the reset would
+    # raise and hide the original error. The rollback that follows clears the local role anyway.
+    conn.execute("set local role authenticated")
 
 
 def record_submitted_order(

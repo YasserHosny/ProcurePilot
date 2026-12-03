@@ -504,7 +504,7 @@ def test_orders_next_number_supplier_prefill_and_duplicate_number_conflict(
                         context.workspace.membership_id,
                     ),
                 )
-                cur.execute("set local role authenticated")
+                cur.execute("set local role ledger_app")
                 cur.execute(
                     "insert into purchase_order (tenant_id,order_number,supplier_id,status,order_date,total_amount,total_currency,tax_amount,tax_currency,source_kind,source_reference,created_by,create_idempotency_key) values (%s,'PO-000009',%s,'draft',current_date,1,'GBP',0,'GBP','manual','fixture',%s,%s)",  # noqa: E501
                     (

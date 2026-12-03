@@ -1669,7 +1669,7 @@ def test_verified_saving_record_is_immutable_to_every_role(
     `bypassrls`, so RLS plays no part in this second check) is used to prove directly."""
     conn, alpha, _beta = workspaces
     with conn.cursor() as cur:
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         cur.execute(
             "update saving_record set status='verified', verified_at=now(), verified_by=%s "
             "where id = %s",
@@ -1691,6 +1691,17 @@ def test_verified_saving_record_is_immutable_to_every_role(
                 (alpha.saving_record_id,),
             )
         conn.rollback()
+
+
+# The API writes the ledger tables (purchase_order, purchase_order_line, purchase_record,
+# saving_record, saving_reversal) as `ledger_app`, a role no client can become (PPS-252, the
+# 20261120000100 pattern). The policies apply to it through its membership of `authenticated`.
+
+
+def act_as_ledger_app(cur: psycopg.Cursor, workspace: Workspace) -> None:
+    """Become a member of `workspace` as the API does to write orders and savings."""
+    cur.execute("set local role ledger_app")
+    cur.execute("select set_config('request.jwt.claims', %s, true)", (workspace.claims(),))
 
 
 def _order_with_saving(
@@ -1779,6 +1790,56 @@ def _reverse(
     )
 
 
+def test_no_client_role_can_become_the_ledger_role(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, _alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        # `authenticator` is PostgREST's login role on Supabase; CI's stand-in has no such role.
+        cur.execute(
+            "select r.rolname from pg_roles r "
+            "where r.rolname in ('anon', 'authenticated', 'service_role', 'authenticator') "
+            "and pg_has_role(r.oid, 'ledger_app', 'MEMBER')"
+        )
+        assert cur.fetchall() == []
+
+
+def test_the_ledger_role_still_obeys_tenant_and_role_policies(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, beta = workspaces
+    with conn.cursor() as cur:
+        beta_order, _ = _order_with_saving(cur, beta, status="submitted")
+        viewer_user_id, _ = _insert_second_member(cur, alpha, role="viewer", label="viewer252")
+
+        act_as_ledger_app(cur, alpha)
+        cur.execute("update purchase_order set status = 'cancelled' where id = %s", (beta_order,))
+        assert cur.rowcount == 0
+
+        cur.execute("set local role ledger_app")
+        cur.execute(
+            "select set_config('request.jwt.claims', %s, true)",
+            (
+                json.dumps(
+                    {
+                        "sub": str(viewer_user_id),
+                        "tenant_id": str(alpha.tenant_id),
+                        "role": "authenticated",
+                        "member_role": "viewer",
+                    }
+                ),
+            ),
+        )
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(
+                "insert into purchase_record (tenant_id,workspace_product_id,recorded_by,"
+                "quantity,base_unit,unit_price_amount,unit_price_currency,total_paid_amount,"
+                "total_paid_currency,delivery_result) values (%s,%s,%s,1,'each',1,'GBP',1,'GBP',"
+                "'delivered')",
+                (alpha.tenant_id, alpha.workspace_product_id, alpha.membership_id),
+            )
+
+
 def test_saving_reversals_are_append_only_to_every_role(
     workspaces: tuple[psycopg.Connection, Workspace, Workspace],
 ) -> None:
@@ -1786,7 +1847,7 @@ def test_saving_reversals_are_append_only_to_every_role(
     conn, alpha, _beta = workspaces
     with conn.cursor() as cur:
         order_id, saving_id = _order_with_saving(cur, alpha, status="cancelled")
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         _reverse(cur, alpha, order_id, saving_id)
         cur.execute("select count(*) from current_saving_record where id = %s", (saving_id,))
         assert cur.fetchone()[0] == 0
@@ -1796,7 +1857,7 @@ def test_saving_reversals_are_append_only_to_every_role(
             "delete from saving_reversal where saving_record_id = %s",
         ):
             with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
-                act_as(cur, alpha)
+                act_as_ledger_app(cur, alpha)
                 cur.execute(statement, (saving_id,))
             with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
                 cur.execute("set local role service_role")
@@ -1844,10 +1905,10 @@ def test_a_saving_is_reversed_only_by_its_orders_cancellation_or_withdrawal(
         )
         for order_id, saving_id, reason in refused:
             with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
-                act_as(cur, alpha)
+                act_as_ledger_app(cur, alpha)
                 _reverse(cur, alpha, order_id, saving_id, reason)
 
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         _reverse(cur, alpha, cancelled, cancelled_saving)
 
 
@@ -1860,7 +1921,7 @@ def test_cancelling_or_withdrawing_an_order_reverses_its_savings_on_any_write_pa
     with conn.cursor() as cur:
         withdrawn, withdrawn_saving = _order_with_saving(cur, alpha, status="submitted")
         cancelled, cancelled_saving = _order_with_saving(cur, alpha, status="submitted")
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         cur.execute("update purchase_order set status = 'draft' where id = %s", (withdrawn,))
         cur.execute("update purchase_order set status = 'cancelled' where id = %s", (cancelled,))
 
@@ -3188,8 +3249,15 @@ def _insert_second_member(
     return user_id, membership_id
 
 
-def _act_as_role(cur: psycopg.Cursor, workspace: Workspace, user_id: UUID, role: str) -> None:
-    cur.execute("set local role authenticated")
+def _act_as_role(
+    cur: psycopg.Cursor,
+    workspace: Workspace,
+    user_id: UUID,
+    role: str,
+    *,
+    db_role: str = "authenticated",
+) -> None:
+    cur.execute(f"set local role {db_role}")
     cur.execute(
         "select set_config('request.jwt.claims', %s, true)",
         (
@@ -3247,7 +3315,7 @@ def test_a_demoted_member_cannot_insert_a_saving_record_on_a_stale_token(
     current_membership_role() (a live lookup, not a claim read) is what makes that true."""
     conn, alpha, _beta = workspaces
     with conn.cursor() as cur:
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         purchase_record_id = _insert_extra_purchase_record(cur, alpha)
 
         # The owner-guard trigger refuses to demote a tenant's last active owner -- mint a second
@@ -3259,7 +3327,7 @@ def test_a_demoted_member_cannot_insert_a_saving_record_on_a_stale_token(
 
         # alpha's own claims() still says "owner" -- a stale, unrefreshed token, exactly as a real
         # demoted member's existing session would present until they next sign in.
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         sql, params = _pending_saving_record_payload(alpha, purchase_record_id)
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             cur.execute(sql, params)
@@ -3273,7 +3341,7 @@ def test_a_verification_update_cannot_also_smuggle_in_evidence_changes(
     single statement that verifies AND rewrites the evidence it is meant to freeze."""
     conn, alpha, _beta = workspaces
     with conn.cursor() as cur:
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         purchase_record_id = _insert_extra_purchase_record(cur, alpha)
         sql, params = _pending_saving_record_payload(alpha, purchase_record_id)
         saving_id = params[0]
@@ -3293,13 +3361,13 @@ def test_a_viewer_cannot_insert_a_saving_record(
 ) -> None:
     conn, alpha, _beta = workspaces
     with conn.cursor() as cur:
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         purchase_record_id = _insert_extra_purchase_record(cur, alpha)
 
         viewer_user_id, _viewer_membership_id = _insert_second_member(
             cur, alpha, role="viewer", label="viewer5"
         )
-        _act_as_role(cur, alpha, viewer_user_id, "viewer")
+        _act_as_role(cur, alpha, viewer_user_id, "viewer", db_role="ledger_app")
         sql, params = _pending_saving_record_payload(alpha, purchase_record_id)
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             cur.execute(sql, params)
@@ -3339,7 +3407,7 @@ def test_an_owner_can_record_and_then_verify_a_saving(
     """The legitimate two-step flow still works after the RLS hardening."""
     conn, alpha, _beta = workspaces
     with conn.cursor() as cur:
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         second_purchase_id = _insert_extra_purchase_record(cur, alpha)
         sql, params = _pending_saving_record_payload(alpha, second_purchase_id)
         saving_id = params[0]
@@ -3358,14 +3426,14 @@ def test_a_viewer_cannot_verify_a_pending_saving_record(
 ) -> None:
     conn, alpha, _beta = workspaces
     with conn.cursor() as cur:
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         purchase_record_id = _insert_extra_purchase_record(cur, alpha)
         sql, params = _pending_saving_record_payload(alpha, purchase_record_id)
         saving_id = params[0]
         cur.execute(sql, params)
 
         viewer_user_id, _ = _insert_second_member(cur, alpha, role="viewer", label="viewer5b")
-        _act_as_role(cur, alpha, viewer_user_id, "viewer")
+        _act_as_role(cur, alpha, viewer_user_id, "viewer", db_role="ledger_app")
         cur.execute(
             "update saving_record set status='verified', verified_at=now(), "
             "verified_by=%s where id=%s and status='pending'",
@@ -3471,7 +3539,7 @@ def test_a_member_cannot_link_purchase_order_to_cross_tenant_request_or_line(
     order_id = uuid4()
     beta_order_id = uuid4()
     with conn.cursor() as cur:
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         cur.execute("savepoint cross_tenant_order_header")
         with pytest.raises(psycopg.errors.ForeignKeyViolation):
             cur.execute(
@@ -3522,7 +3590,7 @@ def test_a_member_cannot_link_purchase_order_to_cross_tenant_request_or_line(
                 ),
             )
         cur.execute("rollback to savepoint cross_tenant_order_line")
-        act_as(cur, beta)
+        act_as_ledger_app(cur, beta)
         cur.execute(
             "insert into purchase_order (id,tenant_id,order_number,supplier_id,order_date,"
             "total_amount,total_currency,tax_amount,tax_currency,source_reference,"
@@ -3604,7 +3672,7 @@ def test_purchase_order_line_direct_delete_requires_draft_parent(
                 ),
             )
 
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         cur.execute("delete from purchase_order_line where id = %s", (submitted_line_id,))
         assert cur.rowcount == 0
         cur.execute("select count(*) from purchase_order_line where id = %s", (submitted_line_id,))
@@ -3880,7 +3948,7 @@ def test_an_order_cannot_take_a_status_the_lifecycle_does_not_allow(
 ) -> None:
     conn, alpha, _beta = workspaces
     with conn.cursor() as cur:
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         order_id = _insert_order(cur, alpha, status=start)
         with pytest.raises(psycopg.errors.RestrictViolation, match="status"):
             cur.execute(
@@ -3909,7 +3977,7 @@ def test_an_order_follows_the_lifecycle_the_api_uses(
 ) -> None:
     conn, alpha, _beta = workspaces
     with conn.cursor() as cur:
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         order_id = _insert_order(cur, alpha, status=start)
         cur.execute(
             "update purchase_order set status = %s::purchase_order_status where id = %s",
@@ -3923,7 +3991,7 @@ def test_a_submitted_order_header_and_lines_are_frozen(
 ) -> None:
     conn, alpha, _beta = workspaces
     with conn.cursor() as cur:
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         order_id = _insert_order(cur, alpha, status="submitted")
         cur.execute("savepoint header_edit")
         with pytest.raises(psycopg.errors.RestrictViolation, match="draft"):
@@ -3950,7 +4018,7 @@ def test_a_draft_order_header_and_lines_stay_editable(
 ) -> None:
     conn, alpha, _beta = workspaces
     with conn.cursor() as cur:
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         order_id = _insert_order(cur, alpha)
         cur.execute("update purchase_order set total_amount = 2 where id = %s", (order_id,))
         assert cur.rowcount == 1
@@ -3966,7 +4034,7 @@ def test_a_line_cannot_be_moved_into_an_order_that_is_no_longer_a_draft(
 ) -> None:
     conn, alpha, _beta = workspaces
     with conn.cursor() as cur:
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         draft_id = _insert_order(cur, alpha)
         submitted_id = _insert_order(cur, alpha, status="submitted")
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
@@ -4004,7 +4072,7 @@ def test_a_submitted_order_with_evidence_cannot_go_back_to_draft(
 ) -> None:
     conn, alpha, _beta = workspaces
     with conn.cursor() as cur:
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         order_id = _insert_order(cur, alpha, status="submitted")
         if evidence == "receipt":
             cur.execute(
