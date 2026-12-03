@@ -12,7 +12,7 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
-import { concatMap, from, toArray } from 'rxjs';
+import { concatMap, from, map, toArray } from 'rxjs';
 
 import type { ApiError } from '../../../core/api/models';
 import { FormatService } from '../../../core/format/format.service';
@@ -24,6 +24,7 @@ import { lineDescription, packLabel } from '../../orders/pack-label';
 import {
   type PurchaseDeliveryResult,
   type PurchaseOutcomeCreate,
+  type PurchaseOutcomeCreated,
   type PurchaseOutcomePrefill,
   type PurchaseOutcomePrefillLine,
   SavingsApiService,
@@ -87,6 +88,8 @@ export class OutcomeFromOrderComponent implements OnInit {
   // reuses their keys, so the API would answer with what was stored before, not what is on screen.
   // Saving waits until a reload shows the order as it is.
   readonly reloadRequired = signal(false);
+  // That reload failed for a reason a retry may fix: the banner offers Retry.
+  readonly reloadFailed = signal(false);
 
   readonly deliveryResults: readonly PurchaseDeliveryResult[] = [
     'ordered',
@@ -147,15 +150,20 @@ export class OutcomeFromOrderComponent implements OnInit {
             };
           }),
         );
+        if (this.reloadFailed()) this.errorMessage.set(null);
+        this.reloadFailed.set(false);
         this.reloadRequired.set(false);
         this.isLoading.set(false);
       },
       error: (err: unknown) => {
-        this.errorMessage.set(
-          this.reloadRequired()
-            ? this.translate.instant('savings.fromOrder.reloadRequired')
-            : this.messageFor(err, 'savings.fromOrder.loadError'),
-        );
+        const reason = this.reasonMessage(err);
+        if (this.reloadRequired()) {
+          // An order that can no longer be recorded won't reload by retrying; saving stays off.
+          this.reloadFailed.set(reason === null);
+          this.errorMessage.set(reason ?? this.translate.instant('savings.fromOrder.reloadRequired'));
+        } else {
+          this.errorMessage.set(reason ?? this.translate.instant('savings.fromOrder.loadError'));
+        }
         this.isLoading.set(false);
       },
     });
@@ -214,13 +222,20 @@ export class OutcomeFromOrderComponent implements OnInit {
           this.savingsApi.recordPurchase(
             this.payload(order, line, deliveryResult),
             this.keyFor(line.line),
-          ),
+          ).pipe(map((created) => this.recordedAsSent(line, created, deliveryResult))),
         ),
         toArray(),
       )
       .subscribe({
-        next: () => {
+        next: (asSent) => {
           this.isSubmitting.set(false);
+          if (asSent.includes(false)) {
+            // A retry was answered with what an earlier attempt stored: show that, don't confirm.
+            this.errorMessage.set(this.translate.instant('savings.fromOrder.recordedDiffers'));
+            this.reloadRequired.set(true);
+            this.load(true);
+            return;
+          }
           this.snackBar.open(
             this.translate.instant(
               selected.length === 1 ? 'savings.fromOrder.successOne' : 'savings.fromOrder.success',
@@ -270,7 +285,25 @@ export class OutcomeFromOrderComponent implements OnInit {
     return key;
   }
 
+  /** Whether the API stored the figures this line was sent with (a replay returns earlier ones). */
+  private recordedAsSent(
+    edit: EditableOutcomeLine,
+    created: PurchaseOutcomeCreated,
+    deliveryResult: PurchaseDeliveryResult,
+  ): boolean {
+    const record = created.purchase_record;
+    return (
+      Number(record.quantity) === Number(edit.quantity.trim()) &&
+      Number(record.total_paid.amount) === Number(edit.total.trim()) &&
+      record.delivery_result === deliveryResult
+    );
+  }
+
   private messageFor(err: unknown, fallbackKey: string): string {
+    return this.reasonMessage(err) ?? this.translate.instant(fallbackKey);
+  }
+
+  private reasonMessage(err: unknown): string | null {
     if (err instanceof HttpErrorResponse) {
       const apiError = err.error as ApiError | undefined;
       const reason = apiError?.details?.['reason'];
@@ -284,6 +317,6 @@ export class OutcomeFromOrderComponent implements OnInit {
         return this.translate.instant('savings.fromOrder.savingChanged');
       }
     }
-    return this.translate.instant(fallbackKey);
+    return null;
   }
 }

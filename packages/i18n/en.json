@@ -2344,6 +2344,7 @@
       "saveError": "Some outcomes could not be saved. Saved lines are marked below; try the rest again.",
       "notRecordable": "Outcomes can only be recorded for a submitted, confirmed or received order.",
       "alreadyRecorded": "An outcome was already recorded for one of these order lines.",
+      "recordedDiffers": "A line was already recorded with other figures, so it was not changed. The form now shows what was recorded.",
       "reloadRequired": "Saving was interrupted and this order could not be reloaded. Some lines may have been saved: reload it to see what was recorded before saving again.",
       "savingChanged": "A saving on this order changed since the page was opened. Check the lines below and save again.",
       "viewSaving": "View saving",

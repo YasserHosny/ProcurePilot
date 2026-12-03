@@ -4,17 +4,29 @@ import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { ActivatedRoute, Router, provideRouter } from '@angular/router';
 import { TranslateService, provideTranslateService } from '@ngx-translate/core';
-import { Subject, of, throwError } from 'rxjs';
+import { type Observable, Subject, of, throwError } from 'rxjs';
 import enCatalog from '../../../../../../../packages/i18n/en.json';
 import arCatalog from '../../../../../../../packages/i18n/ar.json';
 
 import { toLocalMidnightIso } from '../../../core/format/iso-date';
 import {
+  type PurchaseOutcomeCreate,
   type PurchaseOutcomeCreated,
   type PurchaseOutcomePrefill,
   SavingsApiService,
 } from '../savings-api';
 import { OutcomeFromOrderComponent } from './outcome-from-order.component';
+
+/** What the API answers for a recorded outcome: the figures it stored, here the ones sent. */
+function recorded(body: PurchaseOutcomeCreate): Observable<PurchaseOutcomeCreated> {
+  return of({
+    purchase_record: {
+      quantity: body.quantity,
+      total_paid: body.total_paid,
+      delivery_result: body.delivery_result,
+    },
+  } as PurchaseOutcomeCreated);
+}
 
 describe('OutcomeFromOrderComponent', () => {
   let fixture: ComponentFixture<OutcomeFromOrderComponent>;
@@ -70,7 +82,7 @@ describe('OutcomeFromOrderComponent', () => {
       'recordPurchase',
     ]);
     api.getPurchasePrefill.and.returnValue(of(prefill));
-    api.recordPurchase.and.returnValue(of({} as PurchaseOutcomeCreated));
+    api.recordPurchase.and.callFake(recorded);
 
     await TestBed.configureTestingModule({
       imports: [OutcomeFromOrderComponent],
@@ -305,6 +317,72 @@ describe('OutcomeFromOrderComponent', () => {
     expect(
       (fixture.nativeElement as HTMLElement).querySelector('[data-testid="reload-after-save-error"]'),
     ).toBeNull();
+    expect(component.errorMessage()).toBeNull();
+  });
+
+  it('explains, without a retry, when the order can no longer be recorded after a failed save', () => {
+    api.recordPurchase.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
+    api.getPurchasePrefill.and.returnValue(
+      throwError(
+        () =>
+          new HttpErrorResponse({
+            status: 409,
+            error: { code: 'conflict', message: 'x', details: { reason: 'purchase_order_not_recordable' }, trace_id: 't' },
+          }),
+      ),
+    );
+
+    component.submit();
+    fixture.detectChanges();
+
+    expect(component.errorMessage()).toBe('Order not recordable');
+    expect(
+      (fixture.nativeElement as HTMLElement).querySelector('[data-testid="reload-after-save-error"]'),
+    ).toBeNull();
+    expect(component.canSubmit()).toBeFalse();
+  });
+
+  // A retry reuses the line's key: when an earlier attempt was stored after all, the API answers
+  // with those figures, which the form must not confirm as the ones on screen.
+  it('does not confirm a line the API recorded with other figures', () => {
+    TestBed.inject(TranslateService).setTranslation('en', enCatalog, true);
+    api.recordPurchase.and.returnValue(
+      of({
+        purchase_record: {
+          quantity: '60.000000',
+          total_paid: { amount: '330.0000', currency: 'EGP' },
+          delivery_result: 'delivered',
+        },
+      } as PurchaseOutcomeCreated),
+    );
+    const navigate = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+    const loads = api.getPurchasePrefill.calls.count();
+    component.update(0, { total: '319' });
+
+    component.submit();
+
+    expect(navigate).not.toHaveBeenCalled();
+    expect(component.errorMessage()).toBe(
+      'A line was already recorded with other figures, so it was not changed. The form now shows what was recorded.',
+    );
+    expect(api.getPurchasePrefill.calls.count()).toBe(loads + 1);
+  });
+
+  it('confirms a line recorded with the same figures written differently', () => {
+    api.recordPurchase.and.returnValue(
+      of({
+        purchase_record: {
+          quantity: '60.000000',
+          total_paid: { amount: '330.0000', currency: 'EGP' },
+          delivery_result: 'delivered',
+        },
+      } as PurchaseOutcomeCreated),
+    );
+    const navigate = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+
+    component.submit();
+
+    expect(navigate).toHaveBeenCalledWith(['/savings']);
   });
 
   it('saves every line with the delivery result chosen when saving started', () => {
@@ -312,12 +390,13 @@ describe('OutcomeFromOrderComponent', () => {
     api.getPurchasePrefill.and.returnValue(of({ ...prefill, lines: [prefill.lines[0], second] }));
     component.load();
     const first = new Subject<PurchaseOutcomeCreated>();
-    api.recordPurchase.and.returnValues(first, of({} as PurchaseOutcomeCreated));
+    let calls = 0;
+    api.recordPurchase.and.callFake((body) => (calls++ === 0 ? first : recorded(body)));
     spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
 
     component.submit();
     component.deliveryResult.set('disputed');
-    first.next({} as PurchaseOutcomeCreated);
+    recorded(api.recordPurchase.calls.first().args[0]).subscribe((value) => first.next(value));
     first.complete();
 
     expect(api.recordPurchase.calls.allArgs().map(([body]) => body.delivery_result)).toEqual([
@@ -358,7 +437,7 @@ describe('OutcomeFromOrderComponent', () => {
     const firstKey = api.recordPurchase.calls.mostRecent().args[1];
     expect(component.errorMessage()).toBe('Save failed');
 
-    api.recordPurchase.and.returnValue(of({} as PurchaseOutcomeCreated));
+    api.recordPurchase.and.callFake(recorded);
     spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
     component.submit();
     expect(api.recordPurchase.calls.mostRecent().args[1]).toBe(firstKey);

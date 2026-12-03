@@ -11,7 +11,7 @@
   @if (errorMessage(); as error) {
     <mat-card class="error-banner" role="alert">
       <mat-icon aria-hidden="true">error_outline</mat-icon><span>{{ error }}</span>
-      @if (reloadRequired() && !isLoading()) {
+      @if (reloadFailed() && !isLoading()) {
         <button mat-stroked-button type="button" (click)="load(true)" data-testid="reload-after-save-error">
           {{ 'common.retry' | translate }}
         </button>
