@@ -46,6 +46,15 @@ components:
           type: string
           enum: [pending, extracting, extracted, in_review, reviewed, refused]
           description: Current linked quotation status. Refused responses cannot prepare requests.
+        source:
+          type: string
+          enum: [email_thread, member_link]
+          description: >
+            Spec 026: how the reply arrived — captured from the RFQ's email thread, or a quotation a
+            member uploaded and linked to the RFQ (ADR-028).
+        linked_by_name:
+          type: [string, 'null']
+          description: Spec 026, member links only — the linker's display name, else their email's local part.
         lines:
           type: array
           items:

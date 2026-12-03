@@ -7,6 +7,10 @@
       (valueChange)="rfqId.set($event)"
       [disabled]="disabled() || !supplierId() || state() !== 'loaded'"
     >
+      <!-- The items are listed under the field; the closed field shows only the reference and dates. -->
+      @if (selected(); as item) {
+        <mat-select-trigger>{{ optionLabel(item) }}</mat-select-trigger>
+      }
       <mat-option [value]="null">{{ 'quotations.rfqLink.none' | translate }}</mat-option>
       @for (item of items(); track item.rfq_id) {
         <mat-option [value]="item.rfq_id">

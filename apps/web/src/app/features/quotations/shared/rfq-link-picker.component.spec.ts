@@ -117,6 +117,21 @@ describe('RfqLinkPickerComponent (spec 026, PPS-246)', () => {
     );
   });
 
+  it('shows only the reference and dates in the closed field; the items stay below it', async () => {
+    listLinkable.and.returnValue(
+      of({ items: [rfq({ suggested: true, item_summary: { first_items: ['أرز بسمتي'], item_count: 1 } })] }),
+    );
+    choose('dhahabi');
+    // mat-select picks up a value set before its options render on the next microtask.
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const trigger = (fixture.nativeElement as HTMLElement).querySelector('.mat-mdc-select-value');
+    expect(trigger?.textContent?.trim()).toBe(
+      fixture.componentInstance.optionLabel(fixture.componentInstance.items()[0]),
+    );
+    expect(trigger?.textContent).not.toContain('أرز بسمتي');
+  });
+
   it('shows a retry when the RFQs can’t be loaded', () => {
     listLinkable.and.returnValues(
       throwError(() => new HttpErrorResponse({ status: 503 })),
