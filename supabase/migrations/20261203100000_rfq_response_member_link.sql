@@ -23,7 +23,8 @@
 --    status <> 'manual', so a manual row can only be made, kept or removed by the functions.
 --
 -- Definer functions bypass RLS (see 20260915000005), so every table read here is pinned to the
--- caller's tenant explicitly. Forward-only.
+-- caller's tenant explicitly. link_quotation_to_rfq returns changed = false when the quotation
+-- was already linked to that RFQ, so a retried request writes no second audit event. Forward-only.
 
 -- 0. Pre-check: a quotation must not already answer two RFQs -------------------------------------
 
@@ -184,7 +185,8 @@ begin
         'rfq_response_id', v_old.id,
         'rfq_recipient_id', v_old.recipient_id,
         'recipient_added', false,
-        'moved_from_rfq_id', null
+        'moved_from_rfq_id', null,
+        'changed', false
       );
     end if;
     if v_role <> 'owner' and v_old.created_by_membership_id <> v_member then
@@ -257,7 +259,8 @@ begin
     'rfq_response_id', v_response,
     'rfq_recipient_id', v_recipient,
     'recipient_added', v_added,
-    'moved_from_rfq_id', v_old.rfq_id
+    'moved_from_rfq_id', v_old.rfq_id,
+    'changed', true
   );
 end;
 $$;

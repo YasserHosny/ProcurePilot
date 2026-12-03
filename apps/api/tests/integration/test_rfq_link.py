@@ -226,8 +226,10 @@ def test_relinking_to_the_same_rfq_changes_nothing(ws: Ws) -> None:
     first = _link(cur, w.dhahabi_upload_id, w.rfq_id)
     act_as(cur, w)
     second = _link(cur, w.dhahabi_upload_id, w.rfq_id)
+    assert first["changed"] is True
     assert second["rfq_response_id"] == first["rfq_response_id"]
     assert second["recipient_added"] is False
+    assert second["changed"] is False
 
 
 def test_moving_a_link_cleans_up_the_rfq_it_left(ws: Ws) -> None:
