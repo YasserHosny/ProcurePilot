@@ -1269,7 +1269,7 @@ Sends a structured request for quotation to one or more suppliers by email. Repl
 | 4 | **Terms and Conditions field** | Optional free text included with the RFQ (e.g. delivery or payment terms suppliers should quote against). |
 | 5 | **Save Draft button** | The first save creates the RFQ in `draft` status; later saves update the same draft, and a confirmation appears after each save. The button stays enabled until the RFQ is sent. |
 | 6 | **Rejected Suppliers list** | Appears only if the backend still excluded a selected supplier from the RFQ (for example, its contact email was removed between when the page loaded and when you saved). Since the dropdown already limits selection to suppliers with a contact email on file, this list is expected to stay empty in normal use. |
-| 7 | **Send RFQ button** | Appears once the draft is saved. Dispatches the RFQ by email to every recipient still pending, and shows the current RFQ status ("draft" or "sent"). The email — subject, needed-by date and body — is written in the sender's interface language, falling back to the workspace's default language. |
+| 7 | **Send RFQ button** | Appears once the draft is saved. Dispatches the RFQ by email to every recipient still pending, and shows the current RFQ status ("draft" or "sent"). The email — subject, needed-by date and body — is written in the sender's interface language, falling back to the workspace's default language. If email ingestion is off for the workspace (§28), the confirmation warns that supplier replies won't be captured automatically; you can still send, and upload each quote yourself. |
 
 ### RFQ History
 

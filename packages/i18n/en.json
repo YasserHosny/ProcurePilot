@@ -5146,6 +5146,9 @@
       "review": "Nothing has been ordered. Review the draft and submit it for approval if it is right.",
       "open": "Open the draft request",
       "why": "You receive this email because you created the guardrail."
+    },
+    "send": {
+      "replyCaptureOffWarning": "Email ingestion is off for this workspace, so supplier replies to this RFQ won't be captured automatically. Upload each quote yourself, or turn on email ingestion in Email Ingestion Settings before sending."
     }
   },
   "units": {

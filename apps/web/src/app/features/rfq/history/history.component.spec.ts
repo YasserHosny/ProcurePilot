@@ -17,6 +17,7 @@ import { BreakpointObserver, BreakpointState } from '@angular/cdk/layout';
 
 import enCatalog from '../../../../../../../packages/i18n/en.json';
 import arCatalog from '../../../../../../../packages/i18n/ar.json';
+import { RfqReplyCapture } from '../reply-capture';
 
 describe('HistoryComponent', () => {
   let component: HistoryComponent;
@@ -25,6 +26,7 @@ describe('HistoryComponent', () => {
   let router: Router;
   let snackBarSpy: jasmine.SpyObj<MatSnackBar>;
   let dialogSpy: jasmine.SpyObj<MatDialog>;
+  let replyCaptureSpy: jasmine.SpyObj<RfqReplyCapture>;
   let breakpointSpy: jasmine.SpyObj<BreakpointObserver>;
 
   const mockRfqs: RfqSummary[] = [
@@ -102,6 +104,8 @@ describe('HistoryComponent', () => {
     const apiSpy = jasmine.createSpyObj('ApiService', ['members']);
     apiSpy.members.and.returnValue(of({ items: [{ id: 'm1', email: 'user@test.com' }], next_cursor: null }));
     dialogSpy = jasmine.createSpyObj('MatDialog', ['open']);
+    replyCaptureSpy = jasmine.createSpyObj<RfqReplyCapture>('RfqReplyCapture', ['isOff']);
+    replyCaptureSpy.isOff.and.returnValue(of(false));
     breakpointSpy = jasmine.createSpyObj('BreakpointObserver', ['observe', 'isMatched']);
     breakpointSpy.observe.and.returnValue(of({ matches: false, breakpoints: {} }));
     breakpointSpy.isMatched.and.returnValue(false);
@@ -151,6 +155,7 @@ describe('HistoryComponent', () => {
         { provide: ApiService, useValue: apiSpy },
         { provide: MatSnackBar, useValue: snackBarSpy },
         { provide: MatDialog, useValue: dialogSpy },
+        { provide: RfqReplyCapture, useValue: replyCaptureSpy },
         { provide: BreakpointObserver, useValue: breakpointSpy },
         {
           provide: SessionService,
@@ -930,6 +935,51 @@ describe('HistoryComponent', () => {
     );
     const sendDialogData = dialogSpy.open.calls.mostRecent().args[1]?.data as Record<string, unknown>;
     expect(sendDialogData['warningKey']).toBeUndefined();
+    expect(rfqApiSpy.sendRfq).toHaveBeenCalledWith('rfq-draft-1', jasmine.any(String));
+    expect(snackBarSpy.open).toHaveBeenCalled();
+    expect(rfqApiSpy.listRfqs).toHaveBeenCalled();
+  });
+
+  it('warns in the send dialog when email ingestion is off', async () => {
+    replyCaptureSpy.isOff.and.returnValue(of(true));
+    const replyCaptureWarning = 'rfq.send.replyCaptureOffWarning';
+    dialogSpy.open.and.returnValue({
+      afterClosed: () => of(true),
+    } as MatDialogRef<CatalogueConfirmDialogComponent, boolean>);
+    rfqApiSpy.sendRfq.and.returnValue(
+      of({
+        rfq: { id: 'rfq-draft-1', status: 'sent' },
+        recipients: [{ id: 'r1' }, { id: 'r2' }, { id: 'r3' }],
+      } as unknown as RfqSendResponse),
+    );
+
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    spyOn(component, 'onRowClick');
+    rfqApiSpy.listRfqs.calls.reset();
+
+    const sendBtn = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
+      '[data-testid="rfq-send-button"]',
+    );
+    expect(sendBtn).not.toBeNull();
+    sendBtn?.click();
+
+    expect(component.onRowClick).not.toHaveBeenCalled();
+    expect(dialogSpy.open).toHaveBeenCalledWith(
+      CatalogueConfirmDialogComponent,
+      jasmine.objectContaining({
+        data: jasmine.objectContaining({
+          messageParams: jasmine.objectContaining({
+            count: 3,
+            date: jasmine.any(String),
+          }),
+        }),
+      }),
+    );
+    const sendDialogData = dialogSpy.open.calls.mostRecent().args[1]?.data as Record<string, unknown>;
+    expect(sendDialogData['warningKey']).toBe(replyCaptureWarning);
     expect(rfqApiSpy.sendRfq).toHaveBeenCalledWith('rfq-draft-1', jasmine.any(String));
     expect(snackBarSpy.open).toHaveBeenCalled();
     expect(rfqApiSpy.listRfqs).toHaveBeenCalled();

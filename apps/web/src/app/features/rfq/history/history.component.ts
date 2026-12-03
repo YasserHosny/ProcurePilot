@@ -27,6 +27,7 @@ import { FormatDatePipe } from '../../../core/format/date.pipe';
 import { FormatService } from '../../../core/format/format.service';
 import { parseIsoDateLocal } from '../../../core/format/iso-date';
 import { RoleDirective } from '../../../core/auth/role.directive';
+import { REPLY_CAPTURE_OFF_WARNING, RfqReplyCapture } from '../reply-capture';
 import { CatalogueConfirmDialogComponent } from '../../catalogue/confirm-dialog/confirm-dialog.component';
 import { ApiService } from '../../../core/api/api.service';
 import { SessionService } from '../../../core/auth/session.service';
@@ -108,6 +109,7 @@ export class HistoryComponent implements OnInit {
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
   private readonly dialog = inject(MatDialog);
+  private readonly replyCapture = inject(RfqReplyCapture);
   private readonly snackBar = inject(MatSnackBar);
   private readonly translate = inject(TranslateService);
   private readonly api = inject(ApiService);
@@ -514,23 +516,26 @@ export class HistoryComponent implements OnInit {
     }
 
     const formattedDate = this.formatService.formatDate(rfq.needed_by_date);
-    const dialogRef = this.dialog.open(CatalogueConfirmDialogComponent, {
-      width: '440px',
-      data: {
-        titleKey: 'rfq.history.confirmSendTitle',
-        messageKey: 'rfq.history.confirmSendMessage',
-        messageParams: { count: rfq.recipient_count, date: formattedDate },
-        date: formattedDate,
-        confirmKey: 'rfq.history.confirmSendButton',
-        cancelKey: 'rfq.history.cancelSendButton',
-        isDestructive: false,
-      },
-    });
+    this.replyCapture.isOff().subscribe((replyCaptureOff) => {
+      const dialogRef = this.dialog.open(CatalogueConfirmDialogComponent, {
+        width: '440px',
+        data: {
+          titleKey: 'rfq.history.confirmSendTitle',
+          messageKey: 'rfq.history.confirmSendMessage',
+          messageParams: { count: rfq.recipient_count, date: formattedDate },
+          date: formattedDate,
+          confirmKey: 'rfq.history.confirmSendButton',
+          cancelKey: 'rfq.history.cancelSendButton',
+          isDestructive: false,
+          warningKey: replyCaptureOff ? REPLY_CAPTURE_OFF_WARNING : undefined,
+        },
+      });
 
-    dialogRef.afterClosed().subscribe((confirmed: boolean | undefined) => {
-      if (confirmed) {
-        this.sendRfq(rfq);
-      }
+      dialogRef.afterClosed().subscribe((confirmed: boolean | undefined) => {
+        if (confirmed) {
+          this.sendRfq(rfq);
+        }
+      });
     });
   }
 

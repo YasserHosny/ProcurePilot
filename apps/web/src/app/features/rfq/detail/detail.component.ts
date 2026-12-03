@@ -18,6 +18,7 @@ import { formatRfqReference, RfqActionKeys, RfqApi, RfqDetail, RfqRecipient, Rfq
 import { FormatService } from '../../../core/format/format.service';
 import { ApiService } from '../../../core/api/api.service';
 import { SessionService } from '../../../core/auth/session.service';
+import { REPLY_CAPTURE_OFF_WARNING, RfqReplyCapture } from '../reply-capture';
 import { CatalogueConfirmDialogComponent, ConfirmDialogData } from '../../catalogue/confirm-dialog/confirm-dialog.component';
 import { CompareComponent } from '../compare/compare.component';
 import { isDateInPast } from '../history/history.component';
@@ -76,6 +77,7 @@ export class DetailComponent implements OnInit {
   private readonly api = inject(ApiService);
   private readonly session = inject(SessionService);
   private readonly dialog = inject(MatDialog);
+  private readonly replyCapture = inject(RfqReplyCapture);
   private readonly snackBar = inject(MatSnackBar);
   private readonly translate = inject(TranslateService);
   private readonly formatService = inject(FormatService);
@@ -742,61 +744,64 @@ export class DetailComponent implements OnInit {
     const unsent = this.unsentRecipients();
     if (unsent.length === 0) return;
 
-    const dialogRef = this.dialog.open(CatalogueConfirmDialogComponent, {
-      width: '440px',
-      data: {
-        titleKey: 'rfq.detail.confirmRetryTitle',
-        messageKey: 'rfq.detail.confirmRetryMessage',
-        messageParams: { count: unsent.length },
-        count: unsent.length,
-        confirmKey: 'rfq.detail.confirmRetryButton',
-        cancelKey: 'rfq.detail.cancelRetryButton',
-        isDestructive: false,
-      },
-    });
+    this.replyCapture.isOff().subscribe((replyCaptureOff) => {
+      const dialogRef = this.dialog.open(CatalogueConfirmDialogComponent, {
+        width: '440px',
+        data: {
+          titleKey: 'rfq.detail.confirmRetryTitle',
+          messageKey: 'rfq.detail.confirmRetryMessage',
+          messageParams: { count: unsent.length },
+          count: unsent.length,
+          confirmKey: 'rfq.detail.confirmRetryButton',
+          cancelKey: 'rfq.detail.cancelRetryButton',
+          isDestructive: false,
+          warningKey: replyCaptureOff ? REPLY_CAPTURE_OFF_WARNING : undefined,
+        },
+      });
 
-    dialogRef.afterClosed().subscribe((confirmed: boolean | undefined) => {
-      if (confirmed) {
-        if (this.retrying()) return;
-        this.retrying.set(true);
-        this.rfqApi.sendRfq(id, this.actionKeys.get(`send:${id}`)).subscribe({
-          next: (res) => {
-            this.actionKeys.clear(`send:${id}`);
-            this.retrying.set(false);
-            const total = res.recipients.length;
-            const sent = res.recipients.filter((recipient) => recipient.status === 'sent').length;
-            const key = sent === total && total > 0 ? 'rfq.history.sentSuccess' : sent > 0 ? 'rfq.create.sentPartial' : 'rfq.create.sentNone';
-            const params = sent === total && total > 0 ? { count: sent } : { sent, total, failed: total - sent };
-            this.snackBar.open(this.translate.instant(key, params), this.translate.instant('rfq.history.dismiss'), { duration: 5000 });
-            this.loadRfq(id);
-          },
-          error: (err: unknown) => {
-            this.actionKeys.onError(`send:${id}`, err);
-            this.retrying.set(false);
-            let key = 'rfq.history.sendError';
-            if (err instanceof HttpErrorResponse) {
-              if (err.status === 403) {
-                key = 'rfq.creatorOnly';
-              } else if (err.status === 422) {
-                const envelope = err.error as { details?: { reason?: string }; reason?: string } | null;
-                const reason = envelope?.details?.reason ?? envelope?.reason;
-                if (reason === 'needed_by_in_past') {
-                  key = 'rfq.create.neededByPastError';
-                } else if (reason === 'rfq_expired') {
-                  key = 'rfq.detail.rfqExpiredError';
-                } else if (reason === 'not_sendable') {
-                  key = 'rfq.detail.notSendableError';
+      dialogRef.afterClosed().subscribe((confirmed: boolean | undefined) => {
+        if (confirmed) {
+          if (this.retrying()) return;
+          this.retrying.set(true);
+          this.rfqApi.sendRfq(id, this.actionKeys.get(`send:${id}`)).subscribe({
+            next: (res) => {
+              this.actionKeys.clear(`send:${id}`);
+              this.retrying.set(false);
+              const total = res.recipients.length;
+              const sent = res.recipients.filter((recipient) => recipient.status === 'sent').length;
+              const key = sent === total && total > 0 ? 'rfq.history.sentSuccess' : sent > 0 ? 'rfq.create.sentPartial' : 'rfq.create.sentNone';
+              const params = sent === total && total > 0 ? { count: sent } : { sent, total, failed: total - sent };
+              this.snackBar.open(this.translate.instant(key, params), this.translate.instant('rfq.history.dismiss'), { duration: 5000 });
+              this.loadRfq(id);
+            },
+            error: (err: unknown) => {
+              this.actionKeys.onError(`send:${id}`, err);
+              this.retrying.set(false);
+              let key = 'rfq.history.sendError';
+              if (err instanceof HttpErrorResponse) {
+                if (err.status === 403) {
+                  key = 'rfq.creatorOnly';
+                } else if (err.status === 422) {
+                  const envelope = err.error as { details?: { reason?: string }; reason?: string } | null;
+                  const reason = envelope?.details?.reason ?? envelope?.reason;
+                  if (reason === 'needed_by_in_past') {
+                    key = 'rfq.create.neededByPastError';
+                  } else if (reason === 'rfq_expired') {
+                    key = 'rfq.detail.rfqExpiredError';
+                  } else if (reason === 'not_sendable') {
+                    key = 'rfq.detail.notSendableError';
+                  }
                 }
               }
-            }
-            this.snackBar.open(
-              this.translate.instant(key),
-              this.translate.instant('rfq.history.dismiss'),
-              { duration: 5000 },
-            );
-          },
-        });
-      }
+              this.snackBar.open(
+                this.translate.instant(key),
+                this.translate.instant('rfq.history.dismiss'),
+                { duration: 5000 },
+              );
+            },
+          });
+        }
+      });
     });
   }
 
@@ -815,61 +820,64 @@ export class DetailComponent implements OnInit {
     const recipientCount = detail?.recipients.length ?? 0;
     const formattedDate = this.formatService.formatDate(detail?.rfq.needed_by_date);
 
-    const dialogRef = this.dialog.open(CatalogueConfirmDialogComponent, {
-      width: '440px',
-      data: {
-        titleKey: 'rfq.history.confirmSendTitle',
-        messageKey: 'rfq.history.confirmSendMessage',
-        messageParams: { count: recipientCount, date: formattedDate },
-        date: formattedDate,
-        confirmKey: 'rfq.history.confirmSendButton',
-        cancelKey: 'rfq.history.cancelSendButton',
-        isDestructive: false,
-      },
-    });
+    this.replyCapture.isOff().subscribe((replyCaptureOff) => {
+      const dialogRef = this.dialog.open(CatalogueConfirmDialogComponent, {
+        width: '440px',
+        data: {
+          titleKey: 'rfq.history.confirmSendTitle',
+          messageKey: 'rfq.history.confirmSendMessage',
+          messageParams: { count: recipientCount, date: formattedDate },
+          date: formattedDate,
+          confirmKey: 'rfq.history.confirmSendButton',
+          cancelKey: 'rfq.history.cancelSendButton',
+          isDestructive: false,
+          warningKey: replyCaptureOff ? REPLY_CAPTURE_OFF_WARNING : undefined,
+        },
+      });
 
-    dialogRef.afterClosed().subscribe((confirmed: boolean | undefined) => {
-      if (confirmed) {
-        if (this.retrying()) return;
-        this.retrying.set(true);
-        this.rfqApi.sendRfq(id, this.actionKeys.get(`send:${id}`)).subscribe({
-          next: (res) => {
-            this.actionKeys.clear(`send:${id}`);
-            this.retrying.set(false);
-            const total = res.recipients.length;
-            const sent = res.recipients.filter((recipient) => recipient.status === 'sent').length;
-            const key = sent === total && total > 0 ? 'rfq.history.sentSuccess' : sent > 0 ? 'rfq.create.sentPartial' : 'rfq.create.sentNone';
-            const params = sent === total && total > 0 ? { count: sent } : { sent, total, failed: total - sent };
-            this.snackBar.open(this.translate.instant(key, params), this.translate.instant('rfq.history.dismiss'), { duration: 5000 });
-            this.loadRfq(id);
-          },
-          error: (err: unknown) => {
-            this.actionKeys.onError(`send:${id}`, err);
-            this.retrying.set(false);
-            let key = 'rfq.history.sendError';
-            if (err instanceof HttpErrorResponse) {
-              if (err.status === 403) {
-                key = 'rfq.creatorOnly';
-              } else if (err.status === 422) {
-                const envelope = err.error as { details?: { reason?: string }; reason?: string } | null;
-                const reason = envelope?.details?.reason ?? envelope?.reason;
-                if (reason === 'needed_by_in_past') {
-                  key = 'rfq.create.neededByPastError';
-                } else if (reason === 'rfq_expired') {
-                  key = 'rfq.detail.rfqExpiredError';
-                } else if (reason === 'not_sendable') {
-                  key = 'rfq.detail.notSendableError';
+      dialogRef.afterClosed().subscribe((confirmed: boolean | undefined) => {
+        if (confirmed) {
+          if (this.retrying()) return;
+          this.retrying.set(true);
+          this.rfqApi.sendRfq(id, this.actionKeys.get(`send:${id}`)).subscribe({
+            next: (res) => {
+              this.actionKeys.clear(`send:${id}`);
+              this.retrying.set(false);
+              const total = res.recipients.length;
+              const sent = res.recipients.filter((recipient) => recipient.status === 'sent').length;
+              const key = sent === total && total > 0 ? 'rfq.history.sentSuccess' : sent > 0 ? 'rfq.create.sentPartial' : 'rfq.create.sentNone';
+              const params = sent === total && total > 0 ? { count: sent } : { sent, total, failed: total - sent };
+              this.snackBar.open(this.translate.instant(key, params), this.translate.instant('rfq.history.dismiss'), { duration: 5000 });
+              this.loadRfq(id);
+            },
+            error: (err: unknown) => {
+              this.actionKeys.onError(`send:${id}`, err);
+              this.retrying.set(false);
+              let key = 'rfq.history.sendError';
+              if (err instanceof HttpErrorResponse) {
+                if (err.status === 403) {
+                  key = 'rfq.creatorOnly';
+                } else if (err.status === 422) {
+                  const envelope = err.error as { details?: { reason?: string }; reason?: string } | null;
+                  const reason = envelope?.details?.reason ?? envelope?.reason;
+                  if (reason === 'needed_by_in_past') {
+                    key = 'rfq.create.neededByPastError';
+                  } else if (reason === 'rfq_expired') {
+                    key = 'rfq.detail.rfqExpiredError';
+                  } else if (reason === 'not_sendable') {
+                    key = 'rfq.detail.notSendableError';
+                  }
                 }
               }
-            }
-            this.snackBar.open(
-              this.translate.instant(key),
-              this.translate.instant('rfq.history.dismiss'),
-              { duration: 5000 },
-            );
-          },
-        });
-      }
+              this.snackBar.open(
+                this.translate.instant(key),
+                this.translate.instant('rfq.history.dismiss'),
+                { duration: 5000 },
+              );
+            },
+          });
+        }
+      });
     });
   }
 }

@@ -14,6 +14,7 @@ import { TranslateService, provideTranslateService } from '@ngx-translate/core';
 import { Product, Supplier } from '../../../core/api/models';
 import enCatalog from '../../../../../../../packages/i18n/en.json';
 import arCatalog from '../../../../../../../packages/i18n/ar.json';
+import { RfqReplyCapture } from '../reply-capture';
 
 describe('RfqCreateComponent', () => {
   let component: RfqCreateComponent;
@@ -22,6 +23,7 @@ describe('RfqCreateComponent', () => {
   let apiSpy: jasmine.SpyObj<ApiService>;
   let snackBarSpy: jasmine.SpyObj<MatSnackBar>;
   let dialogSpy: jasmine.SpyObj<MatDialog>;
+  let replyCaptureSpy: jasmine.SpyObj<RfqReplyCapture>;
   let router: Router;
   let translate: TranslateService;
   let routeId: string | null;
@@ -38,6 +40,8 @@ describe('RfqCreateComponent', () => {
     apiSpy = jasmine.createSpyObj('ApiService', ['products', 'suppliers', 'getBasketSplitJob']);
     snackBarSpy = jasmine.createSpyObj('MatSnackBar', ['open']);
     dialogSpy = jasmine.createSpyObj('MatDialog', ['open']);
+    replyCaptureSpy = jasmine.createSpyObj<RfqReplyCapture>('RfqReplyCapture', ['isOff']);
+    replyCaptureSpy.isOff.and.returnValue(of(false));
     dialogSpy.open.and.returnValue({
       afterClosed: () => of(true),
     } as MatDialogRef<CatalogueConfirmDialogComponent, boolean>);
@@ -78,6 +82,7 @@ describe('RfqCreateComponent', () => {
         { provide: ApiService, useValue: apiSpy },
         { provide: MatSnackBar, useValue: snackBarSpy },
         { provide: MatDialog, useValue: dialogSpy },
+        { provide: RfqReplyCapture, useValue: replyCaptureSpy },
         {
           provide: ActivatedRoute,
           useValue: {
@@ -1031,6 +1036,29 @@ describe('RfqCreateComponent', () => {
       );
       const dialogData = dialogSpy.open.calls.mostRecent().args[1]?.data as Record<string, unknown>;
       expect(dialogData['warningKey']).toBeUndefined();
+    });
+
+    it('warns in the send dialog when email ingestion is off', () => {
+      replyCaptureSpy.isOff.and.returnValue(of(true));
+      dialogSpy.open.and.returnValue({
+        afterClosed: () => of(false),
+      } as MatDialogRef<CatalogueConfirmDialogComponent, boolean>);
+      component.rfqId.set('rfq-edit-1');
+      component.products.set([{ id: 'prod-1', tenant_name: 'Product 1' } as Product]);
+      component.suppliers.set([{ id: 'sup-1', name: 'Al-Ahram Supplies', contact_email: 'sup@test.com' } as Supplier]);
+      const futureDate = new Date();
+      futureDate.setDate(futureDate.getDate() + 10);
+      component.form.patchValue({
+        lines: [{ workspace_product_id: 'prod-1', quantity: '10' }],
+        supplierIds: ['sup-1'],
+        neededByDate: futureDate,
+      });
+
+      component.onSend();
+
+      const dialogData = dialogSpy.open.calls.mostRecent().args[1]?.data as Record<string, unknown>;
+      expect(dialogData['warningKey']).toBe('rfq.send.replyCaptureOffWarning');
+      expect(dialogData['confirmKey']).toBe('rfq.history.confirmSendButton');
     });
 
     it('formats plural confirm message for 1 item', () => {

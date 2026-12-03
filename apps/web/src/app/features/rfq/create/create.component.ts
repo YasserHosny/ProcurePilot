@@ -26,6 +26,7 @@ import { AppDateAdapter, provideAppDateAdapter } from '../../../core/i18n/date-a
 import { FormatService } from '../../../core/format/format.service';
 import { trimDecimal } from '../../../core/format/trim-decimal';
 import { normaliseSearchText } from '../../../core/format/search-normalise';
+import { REPLY_CAPTURE_OFF_WARNING, RfqReplyCapture } from '../reply-capture';
 import { CatalogueConfirmDialogComponent } from '../../catalogue/confirm-dialog/confirm-dialog.component';
 
 @Component({
@@ -59,6 +60,7 @@ export class RfqCreateComponent implements OnInit {
   private readonly translate = inject(TranslateService);
   private readonly snackBar = inject(MatSnackBar);
   private readonly dialog = inject(MatDialog);
+  private readonly replyCapture = inject(RfqReplyCapture);
   private readonly formatService = inject(FormatService);
   private readonly elementRef = inject(ElementRef);
   private readonly dateAdapter = inject<DateAdapter<Date>>(DateAdapter, { optional: true });
@@ -650,34 +652,37 @@ export class RfqCreateComponent implements OnInit {
     const formattedDate = this.formatService.formatDate(val.neededByDate);
     const itemCount = this.linesFormArray.length;
 
-    const dialogRef = this.dialog.open(CatalogueConfirmDialogComponent, {
-      width: '440px',
-      data: {
-        titleKey: 'rfq.history.confirmSendTitle',
-        messageKey: this.getConfirmSendMessageKey(itemCount),
-        messageParams: {
+    this.replyCapture.isOff().subscribe((replyCaptureOff) => {
+      const dialogRef = this.dialog.open(CatalogueConfirmDialogComponent, {
+        width: '440px',
+        data: {
+          titleKey: 'rfq.history.confirmSendTitle',
+          messageKey: this.getConfirmSendMessageKey(itemCount),
+          messageParams: {
+            suppliers: supplierNames,
+            itemCount,
+            count: itemCount,
+            date: formattedDate,
+          },
           suppliers: supplierNames,
-          itemCount,
-          count: itemCount,
           date: formattedDate,
+          itemCount,
+          confirmKey: 'rfq.history.confirmSendButton',
+          cancelKey: 'rfq.history.cancelSendButton',
+          isDestructive: false,
+          warningKey: replyCaptureOff ? REPLY_CAPTURE_OFF_WARNING : undefined,
         },
-        suppliers: supplierNames,
-        date: formattedDate,
-        itemCount,
-        confirmKey: 'rfq.history.confirmSendButton',
-        cancelKey: 'rfq.history.cancelSendButton',
-        isDestructive: false,
-      },
-    });
+      });
 
-    dialogRef.afterClosed().subscribe((confirmed) => {
-      if (!confirmed || this.isSaving() || this.isSending()) return;
+      dialogRef.afterClosed().subscribe((confirmed) => {
+        if (!confirmed || this.isSaving() || this.isSending()) return;
 
-      if (this.form.dirty) {
-        this.saveDraftAndSend(id);
-      } else {
-        this.executeSend(id);
-      }
+        if (this.form.dirty) {
+          this.saveDraftAndSend(id);
+        } else {
+          this.executeSend(id);
+        }
+      });
     });
   }
 
