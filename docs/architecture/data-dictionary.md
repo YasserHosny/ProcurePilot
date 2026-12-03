@@ -2112,6 +2112,7 @@ rather than bare `id` references:
 - `synced_bill.matched_supplier_id` references `supplier(tenant_id, id)`.
 - `purchase_bill_match.synced_bill_id` references `synced_bill(tenant_id, id)`.
 - `purchase_bill_match.purchase_record_id` references `purchase_record(tenant_id, id)`.
+- `purchase_bill_match.purchase_order_id` references `purchase_order(tenant_id, id)` (`20261204100000`).
 - `purchase_bill_match.matched_by` references `membership(tenant_id, id)`.
 - `reconciliation_discrepancy.synced_bill_id` references `synced_bill(tenant_id, id)`.
 - `reconciliation_discrepancy.purchase_record_id` references `purchase_record(tenant_id, id)`.
@@ -2238,15 +2239,17 @@ for efficient paginated list queries.
 
 ### `PurchaseBillMatch`
 
-Links a `synced_bill` to a `purchase_record` (table `purchase_bill_match`). Enforces a strict 1:1 relationship in both directions:
-one bill matches at most one purchase record, and one purchase record matches at most one bill.
+Links a `synced_bill` to either a `purchase_order` (the whole order, on its gross total) or a `purchase_record` recorded without
+an order (table `purchase_bill_match`; ADR-029 as amended by PPS-253). Enforces a strict 1:1 relationship in every direction: one bill
+matches at most one order or purchase record, and each order and each purchase record matches at most one bill.
 
 | Field | Type | Notes |
 |---|---|---|
 | `id` | uuid | PK, default `gen_random_uuid()` |
 | `tenant_id` | uuid | Required FK -> Tenant (`tenant.id`, `on delete cascade`); RLS key. Unique `(tenant_id, id)` |
 | `synced_bill_id` | uuid | Required composite FK -> SyncedBill `(tenant_id, id)`. Unique `(tenant_id, synced_bill_id)` enforces 1:1 |
-| `purchase_record_id` | uuid | Required composite FK -> PurchaseRecord `(tenant_id, id)`. Unique `(tenant_id, purchase_record_id)` enforces 1:1 |
+| `purchase_record_id` | uuid | Nullable composite FK -> PurchaseRecord `(tenant_id, id)`. Unique `(tenant_id, purchase_record_id)` enforces 1:1. Since `20261204100000` only for a purchase recorded without an order; earlier line-level matches keep it |
+| `purchase_order_id` | uuid | Nullable composite FK -> PurchaseOrder `(tenant_id, id)` (`purchase_bill_match_purchase_order_fkey`, `20261204100000`). Unique `(tenant_id, purchase_order_id)`. Compared on the order's `total_amount`, tax included. Check `purchase_bill_match_one_target`: exactly one of `purchase_record_id` and `purchase_order_id` is set |
 | `match_method` | enum `match_method` | Required. Values: `'automatic'` (matching service algorithm) or `'manual'` (buyer/owner discrepancy resolution) |
 | `matched_by` | uuid | Nullable composite FK -> Membership `(tenant_id, id)`. Check `((match_method = 'manual') = (matched_by is not null))` |
 | `matched_at` | timestamptz | Required, default `now()` |
@@ -2257,6 +2260,11 @@ matches are superseded by inserting a new record and deleting the previous one. 
 `purchase_bill_match_owner_buyer_insert` (for manual match resolution: `match_method = 'manual' and current_member_role() in ('owner', 'buyer')`).
 `DELETE` follows the same symmetry: workers can only delete automatic matches (`purchase_bill_match_automatic_delete`), while manual
 matches can only be deleted by an owner or buyer (`purchase_bill_match_owner_buyer_delete`).
+
+Trigger `purchase_order_ends_bill_matches` (after an order's status changes, `20261204100000`): cancelling an order, or withdrawing it
+from submitted to draft, deletes the matches on the order and on its lines' purchase records and audits each as
+`accounting.bill_match_ended` (bill, order, record, method, matched_at, reason `order_cancelled` or `order_withdrawn`). It runs as the
+caller, so the delete policies above apply.
 
 ### `ReconciliationDiscrepancy`
 
@@ -2285,8 +2293,8 @@ resolved discrepancies reopen if underlying records are modified, while open dis
 Check constraints:
 - `reconciliation_discrepancy_shape` (widened `20260919000007`): enforces the shape per discrepancy type:
   - `unmatched_bill`: `synced_bill_id is not null and purchase_record_id is null`
-  - `unmatched_purchase`: `purchase_record_id is not null and synced_bill_id is null`
-  - `amount_mismatch`: `synced_bill_id is not null and purchase_record_id is not null`
+  - `unmatched_purchase`: `synced_bill_id is null` and exactly one of `purchase_record_id`, `purchase_order_id` (`20261204100000`)
+  - `amount_mismatch`: `synced_bill_id is not null` and exactly one of `purchase_record_id`, `purchase_order_id` (`20261204100000`)
   - the nine three-way types (`missing_confirmation`, `missing_receipt`, `quantity_variance`, `price_variance`,
     `currency_mismatch`, `invoice_without_order`, `ambiguous_order`, `over_billed_quantity`, `over_billed_price`):
     `three_way_match_id is not null`

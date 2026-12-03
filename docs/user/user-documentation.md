@@ -1079,7 +1079,7 @@ Connects your accounting software so supplier bills can be synced and reconciled
 | 1 | **Page title — "Synced Bills & Invoices"** | Supplier bills imported from your accounting software and their purchase-record matches. |
 | 2 | **Sync now button** | Owner/Buyer only. Triggers an on-demand sync from the provider; disabled while a sync is already running or no connection exists. |
 | 3 | **Match Status filter** | All, Matched, or Unmatched. |
-| 4 | **Bills table** | One row per synced bill: vendor/supplier name, amount (with currency), bill date, provider status (Open/Paid/Void), and reconciliation status (Matched/Unmatched). |
+| 4 | **Bills table** | One row per synced bill: vendor/supplier name, amount (with currency), bill date, provider status (Open/Paid/Void), and reconciliation status (Matched/Unmatched). A bill is matched to the **whole purchase order** it pays when the order's total (tax included) equals the bill's amount, within 0.01, and the order date is within 14 days of the bill date; a matched bill shows **Order PO-…**, which opens the order. A purchase recorded without an order is matched on its own amount. Cancelling an order, or withdrawing it to draft, ends its bill's match, and the bill can match again on the next sync. |
 | 5 | **Load more** | Cursor-paginated. |
 | 6 | **Empty state** | "No synced bills found" — shown until a sync has run and produced at least one bill. |
 
@@ -1093,7 +1093,7 @@ Connects your accounting software so supplier bills can be synced and reconciled
 | 2 | **Status filter** | Open or Resolved. |
 | 3 | **Discrepancy types** | Amount Mismatch, Unmatched Bill, Unmatched Purchase Record, Missing Supplier Confirmation, Missing Delivery Receipt, Quantity Variance, Price Variance, Currency Mismatch, Invoice Without Order, Ambiguous Order, Over-billed Quantity, and Over-billed Price. |
 | 4 | **Three-way comparison detail** | For discrepancies tied to a purchase order: the order number and status, then ordered/confirmed/received/invoiced quantities side by side (each confirmed/received cell showing its own evidence state — Pending/Available/Unavailable), the unit price before and after invoicing, the tolerance ruleset version applied, and when it was evaluated (and reopened, if applicable). |
-| 5 | **Amount-mismatch / unmatched detail** | For accounting-only discrepancies: the synced bill's vendor and amount side by side with the matching (or missing) purchase record. |
+| 5 | **Amount-mismatch / unmatched detail** | For accounting-only discrepancies: the synced bill's vendor and amount side by side with the matched purchase order (its number, total with tax, and order date) or, for a purchase recorded without an order, the purchase record. An order with no bill 30 days after its order date is one Unmatched Purchase, not one per line. |
 | 6 | **Resolve action** | Owner/Buyer only, on open discrepancies: an inline form with an optional resolution note, then **Resolve**. |
 | 7 | **Resolution info** | On resolved discrepancies: who resolved it (or a "System resolved" badge if it cleared automatically once the underlying data reconciled), when, and the note if one was left. |
 | 8 | **Load more** | Cursor-paginated. |
