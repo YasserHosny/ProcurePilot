@@ -161,22 +161,28 @@ matched against the RFQ, with reminders blocked.
 **Goal**: an RFQ with one emailed and one linked reply behaves as if both were emailed.
 **Independent test**: spec US2; quickstart step 6.
 
-- [ ] T022 [P] [US2] Write failing tests in `apps/api/tests/integration/test_rfq_guardrail_linked_reply.py`: a
+- [x] T022 [P] [US2] Write failing tests in `apps/api/tests/integration/test_rfq_guardrail_linked_reply.py`: a
   linked reply still in review holds the guardrail back (pending); once reviewed and matched, the guardrail
   evaluates both replies exactly as for two emailed replies (same decision and winner).
-- [ ] T023 [P] [US2] Write failing tests in `apps/api/tests/integration/test_rfq_split_linked_reply.py`: the RFQ
+  Done as `test_rfq_guardrail_linked_reply.py`: a linked upload in review makes `responses_pending` true (3
+  replies counted); once settled, false.
+- [x] T023 [P] [US2] Write failing tests in `apps/api/tests/integration/test_rfq_split_linked_reply.py`: the RFQ
   split prices from both replies and `prepare-requests` creates a request per supplier; a single
   `prepare-request` from the linked reply carries the RFQ and quotation as its source.
-- [ ] T024 [P] [US2] Write failing tests in `apps/api/tests/integration/test_rfq_responses_landed_cost.py`: each
+  Done in `test_rfq_split.py`: with الذهبي's reply as a member link, the split snapshot lists it and the solver
+  still gives SAR 4,063. Request preparation reads `rfq_response` by id with no source filter, so no change.
+- [x] T024 [P] [US2] Write failing tests in `apps/api/tests/integration/test_rfq_responses_landed_cost.py`: each
   `RfqResponseComparison` has `source` and, for `member_link`, `linked_by_name` (member name, else the email's
   local part).
-- [ ] T025 [US2] Add `source` and `linked_by_name` to `RfqResponseComparison` in `modules/rfq/schemas.py` and the
+- [x] T025 [US2] Add `source` and `linked_by_name` to `RfqResponseComparison` in `modules/rfq/schemas.py` and the
   `list_responses` SQL in `modules/rfq/service.py`. T024 green; T022 and T023 green with no further code (if not,
   fix the reader).
-- [ ] T026 [P] [US2] Write a failing Karma spec in `apps/web/src/app/features/rfq/compare/compare.component.spec.ts`
+  `linked_by_name` = display name, else the email's local part (never the address).
+- [x] T026 [P] [US2] Write a failing Karma spec in `apps/web/src/app/features/rfq/compare/compare.component.spec.ts`
   for the source line on each response card («By email» / «Uploaded by …»), then implement it in
   `apps/web/src/app/features/rfq/compare/compare.component.{ts,html}` with i18n keys `rfq.compare.source*`
   (en + ar).
+  i18n `rfq.compare.sourceEmail` / `sourceUploaded` / `sourceUploadedUnnamed` (en + ar); compare specs 105 passed.
 
 ---
 

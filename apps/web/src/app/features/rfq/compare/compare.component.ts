@@ -387,6 +387,16 @@ export class CompareComponent implements OnInit, OnChanges {
     }) : null;
   }
 
+  /** Spec 026: how the reply arrived — by email, or uploaded and linked by a member. */
+  responseSource(response: RfqResponseComparison): string {
+    if (response.source !== 'member_link') {
+      return this.translate.instant('rfq.compare.sourceEmail');
+    }
+    return response.linked_by_name
+      ? this.translate.instant('rfq.compare.sourceUploaded', { name: response.linked_by_name })
+      : this.translate.instant('rfq.compare.sourceUploadedUnnamed');
+  }
+
   /** Why an expired reply has no landed-cost marks: its quote lapsed, so its costs are left out (PPS-241). */
   quoteExpiredNote(response: RfqResponseComparison): string | null {
     if (!response.quote_expired || response.quotation_status === 'refused') {

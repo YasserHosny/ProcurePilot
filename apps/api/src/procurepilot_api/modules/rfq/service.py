@@ -864,6 +864,9 @@ class RfqService:
                         rec.supplier_id,
                         s.name as supplier_name,
                         r.created_at as submitted_at,
+                        r.source,
+                        coalesce(nullif(linker.display_name, ''), split_part(linker.email, '@', 1))
+                          as linked_by_name,
                         q.id as quotation_id,
                         q.status as quotation_status,
                         q.expiry_date as quote_expiry_date,
@@ -880,6 +883,8 @@ class RfqService:
                     left join supplier s
                       on s.id = rec.supplier_id and s.tenant_id = rec.tenant_id
                     join quotation q on r.quotation_id = q.id
+                    left join membership linker
+                      on linker.tenant_id = r.tenant_id and linker.id = r.linked_by_membership_id
                     left join quotation_line ql on r.quotation_id = ql.quotation_id
                     left join current_match_decision md on ql.id = md.quotation_line_id
                     left join workspace_product wp
@@ -960,6 +965,8 @@ class RfqService:
                             "supplier_name": row["supplier_name"],
                             "quotation_id": row["quotation_id"],
                             "submitted_at": row["submitted_at"],
+                            "source": row["source"],
+                            "linked_by_name": row["linked_by_name"],
                             "quotation_status": row["quotation_status"],
                             "quote_expiry_date": row["quote_expiry_date"],
                             "lines": [],
