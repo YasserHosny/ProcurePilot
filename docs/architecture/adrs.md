@@ -801,10 +801,11 @@
   `ledger_app`; the savings service switches to it for «Record outcome» and verify (their row locks need
   UPDATE) and back. It ships in two steps so no running API loses its writes: migration
   `20261203170000` only adds the role and its grants, and the API switches to it in the same release;
-  a later migration then revokes INSERT, UPDATE and DELETE on those tables from `authenticated`, the
+  `20261203180000` then revokes INSERT, UPDATE and DELETE on those tables from `authenticated`, the
   role a member's own token gets against PostgREST, once every running API writes as `ledger_app`.
   That second step closes the direct-write gaps above: a direct submit, cancel or withdraw, a forged
   `recording_source`, a purchase without its saving, and the races between direct writes and the API.
   Rejected: definer functions for every write (sound, but about ten functions and both services rebuilt
   around them) and a transaction flag a trigger checks (any caller that can run SQL could set it).
-  `check_privileges.py` (check 11) fails when a client role is a member of `ledger_app`.
+  `check_privileges.py` (check 11) fails when a client role can write these tables or is a member of
+  `ledger_app`.
