@@ -211,11 +211,15 @@ def patch_quotation_review(
     token: Annotated[str, Depends(bearer_token)],
     member: Annotated[CurrentMember, Depends(require_role(*WRITE_ROLES))],
     service: Annotated[QuotationReviewService, Depends(get_quotation_review_service)],
+    links: Annotated[RfqLinkService, Depends(get_rfq_link_service)],
     _idempotency_key: Annotated[UUID | None, Header(alias="Idempotency-Key")] = None,
 ) -> QuotationDetail:
-    return service.apply_review_patch(
+    detail = service.apply_review_patch(
         bearer_token=token, member=member, quotation_id=quotation_id, patch=payload
     )
+    # Spec 026: the same answer as GET, so a save doesn't drop the link from the screen.
+    detail.rfq_link = links.quotation_link(member=member, quotation_id=quotation_id)
+    return detail
 
 
 @router.post("/quotations/{quotation_id}/confirm", response_model=Quotation)

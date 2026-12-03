@@ -10,8 +10,12 @@
 --    forced, its policy pins the tenant, and no client role has a grant on it.
 -- 2. A supplier correction on a linked quotation (FR-013, R6). Changing quotation.supplier_id now
 --    removes a member link in the same statement (with its manual recipient and the RFQ's reply
---    state, an audit event and a guardrail re-evaluation), and is refused for a reply that came in
---    the RFQ's email thread (the thread fixes the supplier) or a link a request was prepared from.
+--    state, an audit event and a guardrail re-evaluation). It is refused for a reply that came in the
+--    RFQ's email thread (the thread fixes the supplier), a link a request was prepared from, an
+--    authorized quotation, and a member who may not act on the RFQ (owner or its creator).
+--
+-- A key replays only for the same action, quotation and RFQ; another use is refused
+-- (idempotency_key_reused), and the caller's role is checked before any replay.
 --
 -- Forward-only.
 
@@ -55,7 +59,9 @@ declare
   v_prior public.rfq_link_request%rowtype;
   v_result jsonb;
 begin
-  if v_tenant is null then
+  -- The caller's role is checked before a replay, as on a first call.
+  if v_tenant is null or public.current_membership_id() is null
+     or coalesce(public.current_membership_role(), '') not in ('owner', 'buyer') then
     raise exception 'not_authorized' using errcode = '42501';
   end if;
   if p_idempotency_key is not null then
@@ -66,6 +72,10 @@ begin
     from public.rfq_link_request k
     where k.tenant_id = v_tenant and k.idempotency_key = p_idempotency_key;
     if found then
+      if v_prior.action <> 'link' or v_prior.quotation_id <> p_quotation_id
+         or v_prior.result->>'rfq_id' is distinct from p_rfq_id::text then
+        raise exception 'idempotency_key_reused' using errcode = 'P0001';
+      end if;
       return v_prior.result;
     end if;
   end if;
@@ -92,7 +102,8 @@ declare
   v_prior public.rfq_link_request%rowtype;
   v_result jsonb;
 begin
-  if v_tenant is null then
+  if v_tenant is null or public.current_membership_id() is null
+     or coalesce(public.current_membership_role(), '') not in ('owner', 'buyer') then
     raise exception 'not_authorized' using errcode = '42501';
   end if;
   if p_idempotency_key is not null then
@@ -103,6 +114,9 @@ begin
     from public.rfq_link_request k
     where k.tenant_id = v_tenant and k.idempotency_key = p_idempotency_key;
     if found then
+      if v_prior.action <> 'unlink' or v_prior.quotation_id <> p_quotation_id then
+        raise exception 'idempotency_key_reused' using errcode = 'P0001';
+      end if;
       return v_prior.result;
     end if;
   end if;
@@ -133,6 +147,7 @@ as $$
 declare
   v_old record;
   v_member uuid := public.current_membership_id();
+  v_role text := public.current_membership_role();
   v_email text;
   v_removed boolean;
 begin
@@ -140,11 +155,12 @@ begin
     return new;
   end if;
 
-  select resp.id, resp.source, rec.id as recipient_id, rec.rfq_id
+  select resp.id, resp.source, rec.id as recipient_id, rec.rfq_id, r.created_by_membership_id
     into v_old
   from public.rfq_response resp
   join public.rfq_recipient rec
     on rec.tenant_id = resp.tenant_id and rec.id = resp.rfq_recipient_id
+  join public.rfq r on r.tenant_id = rec.tenant_id and r.id = rec.rfq_id
   where resp.tenant_id = old.tenant_id and resp.quotation_id = old.id;
   if not found then
     return new;
@@ -152,6 +168,16 @@ begin
 
   if v_old.source = 'email_thread' then
     raise exception 'supplier_fixed_by_rfq_reply' using errcode = 'P0001';
+  end if;
+  -- The same rules as unlink_quotation_from_rfq: the link is fixed once the quotation is
+  -- authorized, and a member may only remove a link on an RFQ they may act on (ADR-026).
+  if old.status::text not in ('pending', 'extracting', 'extracted', 'in_review') then
+    raise exception 'quotation_not_editable' using errcode = 'P0001';
+  end if;
+  if public.current_tenant_id() is not null
+     and (coalesce(v_role, '') not in ('owner', 'buyer')
+          or (v_role <> 'owner' and v_old.created_by_membership_id is distinct from v_member)) then
+    raise exception 'link_not_yours' using errcode = 'P0001';
   end if;
   if exists (
     select 1 from public.purchase_request pr

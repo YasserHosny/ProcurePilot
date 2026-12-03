@@ -25,6 +25,7 @@ from integration.fixtures.rfq_link import (
 from procurepilot_api.deps import CurrentMember, current_member
 from procurepilot_api.main import app
 from procurepilot_api.modules.auth.jwt import MemberRole
+from procurepilot_api.modules.quotations.review_service import get_quotation_review_service
 from procurepilot_api.modules.quotations.schemas import QuotationDetail
 from procurepilot_api.modules.quotations.service import get_quotation_service
 
@@ -251,3 +252,47 @@ async def test_a_replayed_put_returns_its_first_link(
             (w.dhahabi_upload_id,),
         ).fetchone()[0]
     assert current == w.other_rfq_id
+
+
+async def test_a_review_save_keeps_the_rfq_link_in_its_answer(
+    committed: tuple[LinkWorkspace, LinkWorkspace], client: AsyncClient
+) -> None:
+    w, _ = committed
+    _act_as(w)
+    await client.put(
+        f"/api/v1/quotations/{w.dhahabi_upload_id}/rfq-link",
+        json={"rfq_id": str(w.rfq_id)},
+        headers=AUTH,
+    )
+
+    class _Review:
+        """The PostgREST write is out of scope; the router adds the link to what it returns."""
+
+        def apply_review_patch(self, **_: object) -> QuotationDetail:
+            return QuotationDetail.model_validate(
+                {
+                    "id": w.dhahabi_upload_id,
+                    "document_id": uuid4(),
+                    "status": "in_review",
+                    "created_at": datetime.now(UTC),
+                    "document": {
+                        "id": uuid4(),
+                        "storage_bucket": "quotation-documents",
+                        "storage_path": "x.jpg",
+                        "mime_type": "image/jpeg",
+                        "source_channel": "upload",
+                        "status": "uploaded",
+                        "created_at": datetime.now(UTC),
+                        "created_by": w.owner_membership_id,
+                    },
+                    "lines": [],
+                    "field_extractions": [],
+                }
+            )
+
+    app.dependency_overrides[get_quotation_review_service] = _Review
+    saved = await client.patch(
+        f"/api/v1/quotations/{w.dhahabi_upload_id}", json={"reviewer_notes": "ok"}, headers=AUTH
+    )
+    assert saved.status_code == 200, saved.json()
+    assert saved.json()["rfq_link"]["rfq_id"] == str(w.rfq_id)

@@ -640,3 +640,73 @@ def test_members_cannot_read_or_write_link_keys(ws: Ws) -> None:
     act_as(cur, w)
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
         cur.execute("select count(*) from rfq_link_request")
+
+
+# --- second review (Antigravity): key reuse, supplier-change authority ---------------------------
+
+
+@pytest.mark.parametrize("reuse", ["unlink_then_link", "other_quotation", "other_rfq"])
+def test_a_key_reused_for_another_call_is_refused(ws: Ws, reuse: str) -> None:
+    cur, w = ws
+    key = uuid4()
+    act_as(cur, w)
+    if reuse == "unlink_then_link":
+        cur.execute("select unlink_quotation_from_rfq(%s, %s)", (w.dhahabi_upload_id, key))
+        call = (w.dhahabi_upload_id, w.rfq_id, key)
+    else:
+        cur.execute(
+            "select link_quotation_to_rfq(%s, %s, %s)", (w.dhahabi_upload_id, w.rfq_id, key)
+        )
+        call = (
+            (w.qassim_upload_id, w.rfq_id, key)
+            if reuse == "other_quotation"
+            else (w.dhahabi_upload_id, w.other_rfq_id, key)
+        )
+    act_as(cur, w)
+    _refused(cur, "select link_quotation_to_rfq(%s, %s, %s)", call, "idempotency_key_reused")
+
+
+def test_a_replay_still_checks_the_callers_role(ws: Ws) -> None:
+    cur, w = ws
+    key = uuid4()
+    act_as(cur, w)
+    cur.execute("select link_quotation_to_rfq(%s, %s, %s)", (w.dhahabi_upload_id, w.rfq_id, key))
+    viewer, _ = add_member(cur, w, "viewer")
+    act_as(cur, w, viewer, "viewer")
+    _refused(
+        cur,
+        "select link_quotation_to_rfq(%s, %s, %s)",
+        (w.dhahabi_upload_id, w.rfq_id, key),
+        "not_authorized",
+        "42501",
+    )
+
+
+def test_only_the_rfqs_creator_or_an_owner_unlinks_by_changing_the_supplier(ws: Ws) -> None:
+    cur, w = ws
+    act_as(cur, w)
+    _link(cur, w.qassim_upload_id, w.rfq_id)  # the owner created the RFQ
+    buyer, _ = add_member(cur, w, "buyer")
+    act_as(cur, w, buyer, "buyer")
+    _refused(
+        cur,
+        "update quotation set supplier_id = %s where id = %s",
+        (w.dhahabi_id, w.qassim_upload_id),
+        "link_not_yours",
+    )
+    assert _response(cur, w.qassim_upload_id) is not None
+
+
+def test_an_authorized_quotes_link_survives_a_supplier_update(ws: Ws) -> None:
+    cur, w = ws
+    act_as(cur, w)
+    _link(cur, w.qassim_upload_id, w.rfq_id)
+    as_table_owner(cur)
+    cur.execute("update quotation set status = 'reviewed' where id = %s", (w.qassim_upload_id,))
+    act_as(cur, w)
+    _refused(
+        cur,
+        "update quotation set supplier_id = %s where id = %s",
+        (w.dhahabi_id, w.qassim_upload_id),
+        "quotation_not_editable",
+    )

@@ -687,7 +687,9 @@ def _validate_line_correction(client: object, name: str, value: object) -> None:
         reject()
 
 
-_RFQ_LINK_REFUSALS = frozenset({"supplier_fixed_by_rfq_reply", "link_in_use"})
+_RFQ_LINK_REFUSALS = frozenset(
+    {"supplier_fixed_by_rfq_reply", "link_in_use", "link_not_yours", "quotation_not_editable"}
+)
 
 
 def _rfq_link_refusal(exc: Exception) -> str | None:

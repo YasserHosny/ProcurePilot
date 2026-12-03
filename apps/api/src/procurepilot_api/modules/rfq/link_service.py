@@ -26,7 +26,13 @@ from procurepilot_api.modules.rfq.service import _EFFECTIVE_STATUS_SQL, _authent
 
 _EDITABLE_QUOTATION_STATUSES = ("pending", "extracting", "extracted", "in_review")
 
-_CONFLICTS = {"rfq_not_linkable", "quotation_not_editable", "link_from_email_thread", "link_in_use"}
+_CONFLICTS = {
+    "rfq_not_linkable",
+    "quotation_not_editable",
+    "link_from_email_thread",
+    "link_in_use",
+    "idempotency_key_reused",
+}
 
 _LINK_SQL = """
 select rec.rfq_id, r.reference_number, resp.source, q.status::text as quotation_status,
