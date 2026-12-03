@@ -1471,25 +1471,33 @@ describe('CompareComponent (RFQ)', () => {
         translate.setTranslation(lang, catalog, true);
         translate.use(lang);
         fixture.detectChanges();
-        const expected = (catalog.rfq.compare as Record<string, string>)['quoteExpired']
-          .replace('{{date}}', formatService.formatDate('2026-11-10'));
+        const compare = catalog.rfq.compare as Record<string, string>;
+        // With one reply unpriced no line can be marked, so the note says that too.
+        const expected = `${compare['quoteExpired'].replace('{{date}}', formatService.formatDate('2026-11-10'))} ${compare['quoteExpiredNoMarks']}`;
         expect(noteIn(0)?.textContent?.trim()).toBe(expected);
         expect(noteIn(1)).toBeNull();
       }
       expect((fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="lowest-line-price"]').length).toBe(0);
     });
 
-    it('notes an expired quote without a printed expiry date', () => {
+    it('notes an expired quote without a printed expiry date, and says no reply is marked only when none is', () => {
       const translate = TestBed.inject(TranslateService);
       translate.setTranslation('en', enCatalog, true);
       translate.use('en');
       const { respDahabi, respWafra, rfqLines } = createD8f7fb0cFixtures();
       applyD8f7fb0cDetail(rfqLines);
+      const noteText = () => (fixture.nativeElement as HTMLElement)
+        .querySelector('[data-testid="quote-expired-note"] span')?.textContent?.trim();
+
+      component.responses.set([{ ...respDahabi, quote_expired: true, quote_expiry_date: null, rfq_landed_costs: [] }, respWafra]);
+      fixture.detectChanges();
+      expect(noteText()).toBe(`${enCatalog.rfq.compare.quoteExpiredUndated} ${enCatalog.rfq.compare.quoteExpiredNoMarks}`);
+
+      // Marks still shown (the lapsed product was re-priced elsewhere): the note does not claim otherwise.
       component.responses.set([{ ...respDahabi, quote_expired: true, quote_expiry_date: null }, respWafra]);
       fixture.detectChanges();
-
-      const note = (fixture.nativeElement as HTMLElement).querySelector('[data-testid="quote-expired-note"] span');
-      expect(note?.textContent?.trim()).toBe(enCatalog.rfq.compare.quoteExpiredUndated);
+      expect((fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="lowest-line-price"]').length).toBeGreaterThan(0);
+      expect(noteText()).toBe(enCatalog.rfq.compare.quoteExpiredUndated);
     });
 
     it('per-line minima: quoted quantity differences do not block marks; a pending line still does', () => {

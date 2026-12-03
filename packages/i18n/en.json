@@ -4756,6 +4756,7 @@
       "coverage": "Covers {{covered}} of {{total}} products",
       "quoteExpired": "Quote expired on {{date}}: not compared on landed cost",
       "quoteExpiredUndated": "Quote expired: not compared on landed cost",
+      "quoteExpiredNoMarks": "No reply is marked Lowest landed cost.",
       "neededByLabel": "Needed by (from the RFQ)",
       "neededByPast": "The RFQ's needed-by date has passed, so a request cannot be prepared from it. Create a new RFQ to order from these suppliers."
     },

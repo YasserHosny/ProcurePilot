@@ -392,11 +392,15 @@ export class CompareComponent implements OnInit, OnChanges {
     if (!response.quote_expired || response.quotation_status === 'refused') {
       return null;
     }
-    return response.quote_expiry_date
+    const note = response.quote_expiry_date
       ? this.translate.instant('rfq.compare.quoteExpired', {
         date: this.formatService.formatDate(response.quote_expiry_date),
       })
       : this.translate.instant('rfq.compare.quoteExpiredUndated');
+    // One unpriced reply hides the Lowest landed cost marks on every card; say so where it happens.
+    return this.lowestLinePriceKeys().size === 0
+      ? `${note} ${this.translate.instant('rfq.compare.quoteExpiredNoMarks')}`
+      : note;
   }
 
   /** Which replies are cheapest, and on which figure: landed totals, or the printed ones as a fallback. */
