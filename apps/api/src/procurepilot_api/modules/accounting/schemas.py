@@ -151,6 +151,9 @@ class PurchaseOrderDetail(BaseModel):
     order_number: str
     status: str
     order_date: date
+    # The order's total, tax included: what a bill matched to the order is compared with.
+    total_amount: Decimal | None = None
+    total_currency: str | None = None
 
 
 class ThreeWayMatchSummary(BaseModel):

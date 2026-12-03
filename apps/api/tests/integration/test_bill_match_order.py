@@ -3,7 +3,7 @@
 # ruff: noqa: F811  (`case` is the order fixture imported from test_saving_on_submit)
 
 import json
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -18,6 +18,7 @@ from integration.test_reconciliation_discrepancies import (
 )
 from integration.test_saving_on_submit import OrderCase, case  # noqa: F401
 from procurepilot_api.modules.accounting.matching_service import MatchingService
+from procurepilot_api.modules.accounting.reconciliation_service import ReconciliationService
 from procurepilot_api.modules.orders.schemas import PurchaseOrderCreate
 
 pytestmark = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_URL not set")
@@ -131,7 +132,7 @@ def test_reconciliation_can_flag_a_whole_order(case: OrderCase) -> None:
             )
 
 
-def _two_line_taxed_order(case: OrderCase) -> UUID:
+def _two_line_taxed_order(case: OrderCase, *, ordered: date | None = None) -> UUID:
     """Rice ×5 at 12.50 (tax 9.38) and ×2 at 12.50 (tax 3.75): gross 100.63, of which tax 13.13.
 
     Line totals and the order total include tax (orders/schemas.py)."""
@@ -149,7 +150,7 @@ def _two_line_taxed_order(case: OrderCase) -> UUID:
     }
     payload |= {
         "order_number": f"PO-{uuid4().hex[:12]}",
-        "order_date": date.today().isoformat(),
+        "order_date": (ordered or date.today()).isoformat(),
         "lines": [first, second],
         "total": {"amount": "100.63", "currency": "USD"},
         "tax": {"amount": "13.13", "currency": "USD"},
@@ -224,3 +225,62 @@ def test_an_order_with_a_match_is_not_matched_again(case: OrderCase) -> None:
 
     assert _run_matching(case, first) == {"purchase_order_id": order, "purchase_record_id": None}
     assert _run_matching(case, second) is None
+
+
+def _reconcile(case: OrderCase) -> list[tuple[str, object, object, object]]:
+    """Recompute as the sync worker does; returns open (type, bill, record, order) rows."""
+    tenant = case.member.tenant_id
+    connection, _vendor = _VENDORS[tenant]
+    with psycopg.connect(TEST_DATABASE_URL or "") as conn:
+        conn.execute("set local role authenticated")
+        conn.execute(
+            "select set_config('request.jwt.claims', %s, true)",
+            (json.dumps({"tenant_id": str(tenant), "role": "authenticated"}),),
+        )
+        ReconciliationService().recompute_discrepancies(
+            conn, tenant_id=tenant, connection_id=connection
+        )
+        conn.commit()
+    with psycopg.connect(TEST_DATABASE_URL or "") as conn:
+        rows = conn.execute(
+            "select discrepancy_type::text, synced_bill_id, purchase_record_id, purchase_order_id "
+            "from reconciliation_discrepancy where tenant_id = %s and status = 'open' "
+            "and discrepancy_type in ('unmatched_purchase', 'amount_mismatch') order by 1",
+            (tenant,),
+        ).fetchall()
+    return [tuple(row) for row in rows]
+
+
+def test_an_old_unmatched_order_is_flagged_once_not_once_per_line(case: OrderCase) -> None:
+    order = _two_line_taxed_order(case, ordered=date.today() - timedelta(days=40))
+    _bill(case, "999.00")  # links the supplier to the accounting connection
+
+    assert _reconcile(case) == [("unmatched_purchase", None, None, order)]
+
+
+def test_a_bill_matched_to_an_order_is_checked_against_the_orders_total(case: OrderCase) -> None:
+    order = _two_line_taxed_order(case, ordered=date.today() - timedelta(days=40))
+    bill = _bill(case, "100.00")
+    _match(case, bill, order=order, record=None)
+
+    assert _reconcile(case) == [("amount_mismatch", bill, None, order)]
+
+
+def test_the_discrepancy_list_shows_the_orders_total(case: OrderCase) -> None:
+    order = _two_line_taxed_order(case, ordered=date.today() - timedelta(days=40))
+    bill = _bill(case, "100.00")
+    _match(case, bill, order=order, record=None)
+    _reconcile(case)
+
+    listing = ReconciliationService(case.savings._settings).list_discrepancies(case.member)
+
+    [mismatch] = [d for d in listing.items if d.discrepancy_type == "amount_mismatch"]
+    assert mismatch.purchase_order_id == order
+    assert mismatch.purchase_order_detail is not None
+    assert (
+        mismatch.purchase_order_detail.total_amount,
+        mismatch.purchase_order_detail.total_currency,
+    ) == (
+        Decimal("100.63"),
+        "USD",
+    )
