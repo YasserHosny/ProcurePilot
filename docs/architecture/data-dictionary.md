@@ -906,8 +906,8 @@ of the purchase evidence row.
 
 Since migration `20261203170000` (PPS-252) the API writes `PurchaseOrder`, `PurchaseOrderLine`,
 `PurchaseRecord`, `SavingRecord` and `SavingReversal` as `ledger_app`, a role no token can reach; the
-policies described here apply to it unchanged. A later migration takes the writes on these tables from
-`authenticated`, so client roles will only read them.
+policies described here apply to it unchanged. Since `20261203180000` client roles only read these
+tables.
 
 Submitting a purchase order records one `PurchaseRecord` and pending `SavingRecord` per line that has
 a product and a quantity (ADR-029). The view `current_purchase_record` (`security_invoker`) serves the
