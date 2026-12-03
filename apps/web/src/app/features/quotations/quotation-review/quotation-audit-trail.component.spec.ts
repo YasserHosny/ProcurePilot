@@ -3,6 +3,8 @@ import { Pipe, PipeTransform } from '@angular/core';
 import { TranslateService, provideTranslateService } from '@ngx-translate/core';
 
 import { FormatDatePipe } from '../../../core/format/date.pipe';
+import arCatalog from '../../../../../../../packages/i18n/ar.json';
+import enCatalog from '../../../../../../../packages/i18n/en.json';
 import { QuotationAuditTrailComponent } from './quotation-audit-trail.component';
 
 @Pipe({ name: 'formatDate', standalone: true })
@@ -120,5 +122,27 @@ describe('QuotationAuditTrailComponent', () => {
     const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
     expect(text).toContain('Line 2: Ballpoint Pen Blue (50-pack)');
     expect(text).toContain('Reason: No Candidate');
+  });
+});
+
+describe('QuotationAuditTrailComponent — RFQ link events (spec 026, PPS-246)', () => {
+  it('names linking, unlinking and adding a supplier to the RFQ, in English and Arabic', async () => {
+    await TestBed.configureTestingModule({
+      providers: [provideTranslateService()],
+      imports: [QuotationAuditTrailComponent],
+    }).compileComponents();
+    const translate = TestBed.inject(TranslateService);
+    translate.setTranslation('en', enCatalog);
+    translate.setTranslation('ar', arCatalog);
+    const component = TestBed.createComponent(QuotationAuditTrailComponent).componentInstance;
+
+    for (const [lang, catalog] of [['en', enCatalog], ['ar', arCatalog]] as const) {
+      translate.use(lang);
+      const actions = catalog.quotations.audit.actions;
+      expect(component.auditActionLabel('rfq.response_linked')).toBe(actions.rfqLinked);
+      expect(component.auditActionLabel('rfq.response_unlinked')).toBe(actions.rfqUnlinked);
+      expect(component.auditActionLabel('rfq.recipient_added_manually')).toBe(actions.rfqRecipientAdded);
+      expect(component.auditActionLabel('rfq.response_linked')).not.toBe(actions.unknown);
+    }
   });
 });
