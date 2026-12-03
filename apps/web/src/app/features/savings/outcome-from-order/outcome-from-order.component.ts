@@ -1,6 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, DestroyRef, OnInit, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
@@ -78,7 +77,9 @@ export class OutcomeFromOrderComponent implements OnInit {
   private readonly translate = inject(TranslateService);
   private readonly format = inject(FormatService);
   private readonly snackBar = inject(MatSnackBar);
-  private readonly destroyRef = inject(DestroyRef);
+  // Set when the buyer leaves the form: a save still running finishes every line, but doesn't
+  // navigate or toast afterwards.
+  private left = false;
 
   readonly prefill = signal<PurchaseOutcomePrefill | null>(null);
   readonly lines = signal<readonly EditableOutcomeLine[]>([]);
@@ -120,6 +121,10 @@ export class OutcomeFromOrderComponent implements OnInit {
   // One Idempotency-Key per PO line for the life of the page, so a retry after a partial failure
   // replays the lines that were already saved instead of creating duplicates.
   private readonly keys = new Map<string, string>();
+
+  constructor() {
+    inject(DestroyRef).onDestroy(() => (this.left = true));
+  }
 
   ngOnInit(): void {
     this.orderId = this.route.snapshot.paramMap.get('id') ?? '';
@@ -251,22 +256,15 @@ export class OutcomeFromOrderComponent implements OnInit {
           ),
         ),
         toArray(),
-        // A save that finishes after the buyer left the form doesn't navigate them anywhere.
-        takeUntilDestroyed(this.destroyRef),
       )
       .subscribe({
         next: () => {
+          if (this.left) return;
           this.isSubmitting.set(false);
-          if (reversedSince) {
-            this.explanation = this.translate.instant('savings.fromOrder.reversedSince');
-            this.errorMessage.set(this.explanation);
-            this.reloadRequired.set(true);
-            this.load(true);
-            return;
-          }
-          if (differing.size > 0) {
-            // A retry was answered with what an earlier attempt stored: say so, don't confirm.
-            this.explanation = this.translate.instant('savings.fromOrder.recordedDiffers');
+          // A line answered with a saving that no longer counts, or with figures stored earlier
+          // than these: say so, don't confirm.
+          this.explanation = this.saveExplanation(reversedSince, differing.size > 0);
+          if (this.explanation) {
             this.errorMessage.set(this.explanation);
             this.reloadRequired.set(true);
             this.load(true);
@@ -283,10 +281,10 @@ export class OutcomeFromOrderComponent implements OnInit {
           void this.router.navigate(['/savings']);
         },
         error: (err: unknown) => {
+          if (this.left) return;
           this.isSubmitting.set(false);
           const saveError = this.messageFor(err, 'savings.fromOrder.saveError');
-          this.explanation =
-            differing.size > 0 ? this.translate.instant('savings.fromOrder.recordedDiffers') : null;
+          this.explanation = this.saveExplanation(reversedSince, differing.size > 0);
           this.errorMessage.set(this.explanation ? `${this.explanation} ${saveError}` : saveError);
           this.reloadRequired.set(true);
           this.load(true);
@@ -336,6 +334,14 @@ export class OutcomeFromOrderComponent implements OnInit {
       sameDecimal(record.total_paid.amount, edit.total) &&
       record.delivery_result === deliveryResult
     );
+  }
+
+  private saveExplanation(reversedSince: boolean, differs: boolean): string | null {
+    const parts = [
+      reversedSince ? this.translate.instant('savings.fromOrder.reversedSince') : null,
+      differs ? this.translate.instant('savings.fromOrder.recordedDiffers') : null,
+    ].filter((part): part is string => part !== null);
+    return parts.length > 0 ? parts.join(' ') : null;
   }
 
   private messageFor(err: unknown, fallbackKey: string): string {

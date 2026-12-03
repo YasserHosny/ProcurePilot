@@ -504,9 +504,13 @@ describe('OutcomeFromOrderComponent', () => {
     ).toBe(1);
   });
 
-  it('does not open the ledger when a save finishes after the form was left', () => {
+  it('finishes saving every selected line after the form was left, without opening the ledger', () => {
+    const second = { ...prefill.lines[0], purchase_order_line_id: 'line-3', line_number: 3 };
+    api.getPurchasePrefill.and.returnValue(of({ ...prefill, lines: [prefill.lines[0], second] }));
+    component.load();
     const pending = new Subject<PurchaseOutcomeCreated>();
-    api.recordPurchase.and.returnValue(pending);
+    let calls = 0;
+    api.recordPurchase.and.callFake((body) => (calls++ === 0 ? pending : recorded(body)));
     const navigate = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
     component.submit();
     const body = api.recordPurchase.calls.mostRecent().args[0];
@@ -515,7 +519,32 @@ describe('OutcomeFromOrderComponent', () => {
     recorded(body).subscribe((value) => pending.next(value));
     pending.complete();
 
+    expect(api.recordPurchase).toHaveBeenCalledTimes(2);
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('keeps the cancelled-order warning when a later line then fails to save', () => {
+    TestBed.inject(TranslateService).setTranslation('en', enCatalog, true);
+    const second = { ...prefill.lines[0], purchase_order_line_id: 'line-3', line_number: 3 };
+    api.getPurchasePrefill.and.returnValue(of({ ...prefill, lines: [prefill.lines[0], second] }));
+    component.load();
+    const refused = new HttpErrorResponse({
+      status: 409,
+      error: { code: 'conflict', message: 'x', details: { reason: 'purchase_order_not_recordable' }, trace_id: 't' },
+    });
+    let calls = 0;
+    api.recordPurchase.and.callFake((body) =>
+      calls++ === 0
+        ? recorded(body).pipe(map((created) => ({ ...created, saving_current: false })))
+        : throwError(() => refused),
+    );
+    api.getPurchasePrefill.and.returnValue(throwError(() => refused));
+
+    component.submit();
+
+    expect(component.errorMessage()).toContain(
+      'This order was cancelled meanwhile: an outcome was recorded for a line but no longer counts.',
+    );
   });
 
   it('does not confirm an outcome whose order was cancelled before the retry', () => {
