@@ -4273,3 +4273,26 @@ def test_accepting_an_owner_issued_invitation_still_works(
         cur.execute("insert into auth.users (id,email) values (%s,%s)", (invitee, email))
         cur.execute("select accept_member_invitation(%s, %s, %s)", (token_hash, invitee, email))
         assert cur.fetchone()[0] is not None
+
+
+@pytest.mark.parametrize("change", ["role = 'buyer'", "status = 'removed'"])
+def test_an_owner_who_stops_being_an_owner_has_their_pending_invitations_revoked(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+    change: str,
+) -> None:
+    """Acceptance refuses an invitation whose issuer is no longer an active owner, so it must not
+    stay pending: a co-owner would re-send a link that cannot work."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _user, issuer_id, _claims = _member(cur, alpha, role="owner")
+        theirs = _pending_invitation(cur, alpha, invited_by=issuer_id)
+        others = _pending_invitation(cur, alpha, invited_by=alpha.membership_id)
+        act_as(cur, alpha)  # the remaining owner makes the change, as the API does
+        cur.execute(f"update membership set {change} where id = %s", (issuer_id,))
+        cur.execute("reset role")
+        cur.execute(
+            "select id, status from member_invitation where id = any(%s)", ([theirs, others],)
+        )
+        statuses = dict(cur.fetchall())
+        assert statuses[theirs] == "revoked"
+        assert statuses[others] == "pending"

@@ -17,6 +17,8 @@
 --   3. accept_member_invitation turns an invitation into a membership only while its issuer is
 --      still an active owner of the workspace; otherwise it returns NULL, as for a revoked or
 --      expired invitation.
+--   4. When an owner is demoted or removed, their pending invitations are revoked in the same
+--      transaction, so no one re-sends a link that acceptance would refuse.
 --
 -- Not changed: service_role grants (the API marks invitations accepted or expired with it),
 -- member_invitation_for_token, and rows already stored.
@@ -138,3 +140,34 @@ begin
   return new_id;
 end;
 $$;
+
+-- ---------------------------------------------------------------------------
+-- 4. A former owner's pending invitations are revoked
+-- ---------------------------------------------------------------------------
+-- SECURITY DEFINER so the revocation does not depend on the caller's own invitation rights.
+create or replace function revoke_former_owner_invitations()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  update member_invitation
+     set status = 'revoked'
+   where tenant_id = new.tenant_id
+     and invited_by = new.id
+     and status = 'pending';
+  return null;
+end;
+$$;
+
+revoke execute on function revoke_former_owner_invitations() from public, anon, authenticated;
+
+create trigger membership_revoke_former_owner_invitations
+  after update of role, status on membership
+  for each row
+  when (
+    old.role = 'owner' and old.status = 'active'
+    and (new.role <> 'owner' or new.status <> 'active')
+  )
+  execute function revoke_former_owner_invitations();

@@ -105,6 +105,8 @@ Constraints and access:
 - Acceptance and token lookup use security-definer functions because an invitee may not yet hold
   a tenant claim for the target workspace. `accept_member_invitation` creates the membership only
   while the invitation's issuer is still an active owner of the workspace.
+- When an owner is demoted or removed, the `membership_revoke_former_owner_invitations` trigger
+  revokes their pending invitations in the same transaction.
 
 ## `AuditEvent`
 
