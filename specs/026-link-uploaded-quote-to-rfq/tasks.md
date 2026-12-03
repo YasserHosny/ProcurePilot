@@ -16,25 +16,28 @@ are under `apps/api/src/procurepilot_api/`.
 
 ## Phase 1: Setup
 
-- [ ] T001 Extend the round-1 fixture builder in `apps/api/tests/integration/fixtures/round1_rfq.py` with
+- [x] T001 Extend the round-1 fixture builder in `apps/api/tests/integration/fixtures/round1_rfq.py` with
   `uploaded_quotation(tenant, supplier, status='in_review', lines=…)`: a quotation with a document and no
   `rfq_response`, and a third supplier خضار القصيم who is not a recipient. Every later test reuses it.
+  Done as a separate uncommitted builder, `apps/api/tests/integration/fixtures/rfq_link.py` (one tenant, two RFQs,
+  الذهبي / الوفرة recipients, خضار القصيم not, uploads in review, an emailed reply), rather than extending
+  `round1_rfq.py`: most tests roll back instead of committing.
 
 ---
 
 ## Phase 2: Foundational — the write path `[in-house]` (blocks every story)
 
-- [ ] T002 [in-house] Write failing schema tests in `apps/api/tests/integration/test_rfq_link_schema.py`:
+- [x] T002 [in-house] Write failing schema tests in `apps/api/tests/integration/test_rfq_link_schema.py`:
   `rfq_response.source` defaults to `email_thread` and rejects other values; the
   `rfq_response_member_link_actor` check (actor set exactly for `member_link`); a second response for the same
   quotation raises a unique violation; `rfq_recipient.status = 'manual'` is accepted only with no
   `outbound_message_id`, `sent_at` or reminders; `linked_by_membership_id` to another tenant's membership fails
   the composite FK.
-- [ ] T003 [in-house] Create `supabase/migrations/<ts>_rfq_response_member_link.sql` per data-model.md: the
+- [x] T003 [in-house] Create `supabase/migrations/<ts>_rfq_response_member_link.sql` per data-model.md: the
   duplicate pre-check (raise with the offending count), the two `rfq_response` columns and checks, the unique
   `(tenant_id, quotation_id)`, the `rfq_recipient_status_check` and `rfq_recipient_manual_unsent` changes. T002
   goes green.
-- [ ] T004 [in-house] Write failing function tests in `apps/api/tests/integration/test_rfq_link.py` for
+- [x] T004 [in-house] Write failing function tests in `apps/api/tests/integration/test_rfq_link.py` for
   `link_quotation_to_rfq` and `unlink_quotation_from_rfq`, called as `authenticated` with member claims:
   1. link to a `sent` RFQ: response `member_link` with the actor, RFQ → `responded`; to a past-needed-by `sent`
      RFQ: linked, status stays `sent`;
@@ -49,34 +52,47 @@ are under `apps/api/src/procurepilot_api/`.
   5. a buyer on an RFQ they didn't create, a viewer, an approver: `rfq_not_found` / `42501`;
   6. concurrency: a link waiting on the `rfq-prepare:` advisory lock held by a prepare that converts the RFQ is
      refused with `rfq_not_linkable`.
-- [ ] T005 [in-house] Add both functions to the T003 migration (SECURITY DEFINER,
+  The lock case is `test_rfq_link_concurrency.py`; it fails when the function skips the advisory lock.
+- [x] T005 [in-house] Add both functions to the T003 migration (SECURITY DEFINER,
   `search_path = pg_catalog, public, pg_temp`, `revoke all from public, anon`, `grant execute to authenticated`),
   as data-model.md specifies. T004 goes green.
-- [ ] T006 [in-house] Write failing policy tests in `apps/api/tests/integration/test_rfq_isolation.py`:
+  The function also returns `changed` (false for a repeated link), so the service writes no second audit event.
+  Sabotage checks: dropping the RFQ tenant filter or the creator rule each fails one test.
+- [x] T006 [in-house] Write failing policy tests in `apps/api/tests/integration/test_rfq_isolation.py`:
   `authenticated` still can't insert/update/delete `rfq_response`; a direct `rfq_recipient` insert or update
   can't set `status = 'manual'`, and a direct update or delete can't touch a `manual` row; another tenant's RFQ
   or quotation passed to either function answers not found; responses and `manual` recipients stay invisible
   across tenants.
-- [ ] T007 [in-house] In the T003 migration, recreate the `rfq_recipient` insert, update and delete policies with
+- [x] T007 [in-house] In the T003 migration, recreate the `rfq_recipient` insert, update and delete policies with
   `status <> 'manual'` added (insert/update `WITH CHECK`, update/delete `USING`), keeping their current role and
   creator rules (`20261018000009`, `20261104000200`). T006 goes green; the existing `test_rfq_isolation.py` and
   `test_rfq_cancel.py` stay green. Run `pnpm test:isolation`.
-- [ ] T008 [in-house] Write failing unit and integration tests for the guardrail job by RFQ:
+  Shown red without section 5 of the migration (3 failures), green with it; `test_rfq_isolation.py` 75 passed,
+  `pnpm test:isolation` (test_tenant_isolation.py) 154 passed on the throwaway DB.
+- [x] T008 [in-house] Write failing unit and integration tests for the guardrail job by RFQ:
   `apps/api/tests/unit/test_guardrail_jobs.py` (`enqueue_guardrail_evaluation_for_rfq` inserts a
   `guardrail_eval` job with `{rfq_id}`), and in `apps/api/tests/integration/test_rfq_guardrail_jobs.py` the
   worker evaluates a job carrying `rfq_id` and refuses one whose RFQ is in another tenant.
-- [ ] T009 [in-house] Add `enqueue_guardrail_evaluation_for_rfq(settings, *, tenant_id, rfq_id)` in
+- [x] T009 [in-house] Add `enqueue_guardrail_evaluation_for_rfq(settings, *, tenant_id, rfq_id)` in
   `modules/ingestion/guardrail_jobs.py`, and accept `rfq_id` (tenant-checked, same untrusted-payload rule) in the
   `guardrail_eval` branch of `workers/email_ingestion_worker.py:147-181`. T008 goes green.
-- [ ] T010 [in-house] Write failing service tests in `apps/api/tests/integration/test_rfq_link_service.py` for
+- [x] T010 [in-house] Write failing service tests in `apps/api/tests/integration/test_rfq_link_service.py` for
   `RfqLinkService` in `modules/rfq/link_service.py`: `link`, `unlink` and `linkable` map each function message
   to the API error codes in the contract (404 / 409 with `details.reason` / 422); each write records
   `rfq.response_linked`, `rfq.response_unlinked` and, when a recipient is added, `rfq.recipient_added_manually`
   in the same transaction (a forced audit failure rolls the link back); unlink and move enqueue the guardrail
   for the RFQ that was left; `Idempotency-Key` replays return the first result.
-- [ ] T011 [in-house] Implement `modules/rfq/link_service.py` (connection via `procurepilot_api.db.connect` with
+  Covered so far: a repeated link to the same RFQ is a no-op that writes nothing. Keyed replay of the
+  first response (including `recipient_added = true` after a recipient was created) is not covered and
+  moves to T015, where the endpoint takes the key.
+- [x] T011 [in-house] Implement `modules/rfq/link_service.py` (connection via `procurepilot_api.db.connect` with
   the member's claims; no service_role) and the schemas `RfqLink`, `LinkableRfq` in `modules/rfq/schemas.py`.
   T010 goes green.
+  After the local debate review (9 findings): the functions write the audit events and the guardrail job
+  themselves and lock the quotation, then the RFQ (advisory + row); client guards keep a recipient's
+  RFQ/supplier fixed and forbid deleting a recipient or RFQ with a reply. Race tests for a duplicate link,
+  confirmation and a direct cancel_rfq; each protection sabotage-checked. 16 service tests; unit +
+  contract 1811 passed.
 
 **Checkpoint**: merge Phase 2 on its own PR (migration applied to hosted after merge with `pnpm db:migrate`,
 duplicate pre-check run on hosted first). Everything after it reads or calls this path.
@@ -160,7 +176,7 @@ matched against the RFQ, with reminders blocked.
 - [ ] T027 [P] [US3] Write failing tests in `apps/api/tests/integration/test_rfq_link_api.py`: after linking a
   non-recipient, `GET /rfq/{id}` lists the recipient with status `manual` and its reply; `POST /rfq/{id}/send`
   doesn't email it; reminder preview returns a blocked reason for it.
-- [ ] T028 [US3] Add `manual` to `RfqRecipientStatus` in `modules/rfq/schemas.py` and wherever recipient status
+- [ ] T028 [US3] (Literal already widened in Phase 2 so a manual row never fails validation) Add `manual` to `RfqRecipientStatus` in `modules/rfq/schemas.py` and wherever recipient status
   is mapped in `modules/rfq/service.py`. T027 goes green.
 - [ ] T029 [P] [US3] Write failing Karma specs in `apps/web/src/app/features/rfq/detail/detail.component.spec.ts`:
   a `manual` recipient shows «Added manually», its reply state, no reminder action, and isn't counted as
@@ -198,7 +214,7 @@ links. Supplier change rules (R6, owner-confirmed).
 
 ## Phase 7: Polish
 
-- [ ] T034 [P] Add ADR-028 «A member can link a quotation to an RFQ through definer functions» to
+- [ ] T034 [P] (ADR-028 and the data dictionary landed with Phase 2; recheck after US1–US4) Add ADR-028 «A member can link a quotation to an RFQ through definer functions» to
   `docs/architecture/adrs.md` (R1, R5, R6, R7), and update `RfqResponse` and `RfqRecipient` in
   `docs/architecture/data-dictionary.md`.
 - [ ] T035 [P] Add the new paths to `specs/021-rfq-sourcing-autonomy/contracts/rfq-responses.openapi.yaml`'s

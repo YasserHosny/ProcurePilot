@@ -2400,7 +2400,7 @@ and every preparation is appended to `audit_event`.
 | `tenant_id` | uuid | Required FK -> Tenant; RLS key |
 | `rfq_id` | uuid | Required FK -> Rfq, `on delete cascade` |
 | `supplier_id` | uuid | Required FK -> Supplier |
-| `status` | text | Required; `draft`, `sent`, or `failed` |
+| `status` | text | Required; `draft`, `sent`, `failed`, or `manual`. `manual`: added by linking a supplier's quote to the RFQ (spec 026); never emailed (`outbound_message_id`, `sent_at` null, check `rfq_recipient_manual_unsent`), never reminded, and made or removed only by `link_quotation_to_rfq` / `unlink_quotation_from_rfq` (client write policies refuse it) |
 | `outbound_message_id` | text | Nullable — the outbound email's Message-ID once sent, matched against an inbound reply's `In-Reply-To`/`References` to capture a response |
 | `sent_at` | timestamptz | Nullable |
 | `created_at` | timestamptz | Audit field; default `now()` |
@@ -2414,10 +2414,12 @@ and every preparation is appended to `audit_event`.
 | `id` | uuid | PK, default `gen_random_uuid()` |
 | `tenant_id` | uuid | Required FK -> Tenant; RLS key |
 | `rfq_recipient_id` | uuid | Required FK -> RfqRecipient, `on delete cascade` |
-| `quotation_id` | uuid | Required FK -> Quotation |
+| `quotation_id` | uuid | Required FK -> Quotation; unique per tenant (`rfq_response_quotation_key`): a quotation answers at most one RFQ |
+| `source` | text | Required, default `email_thread`; `email_thread` (captured from the RFQ's email thread) or `member_link` (a member linked the quotation, spec 026) |
+| `linked_by_membership_id` | uuid | Composite FK -> Membership; set exactly when `source = 'member_link'` (check `rfq_response_member_link_actor`) |
 | `created_at` | timestamptz | Audit field; default `now()` |
 
-`RfqResponse` (table `rfq_response`) links a captured inbound reply to the `RfqRecipient` it answers and the ordinary `Quotation` it was extracted into — it does not duplicate quotation data, only the linkage. Captured automatically by matching an inbound email's thread headers against `rfq_recipient.outbound_message_id`; a reply matching no open RFQ falls through to the general quotation-ingestion path unchanged (FR-006).
+`RfqResponse` (table `rfq_response`) links a reply to the `RfqRecipient` it answers and the ordinary `Quotation` it was extracted into — it does not duplicate quotation data, only the linkage. It is created in one of two ways: automatically, by matching an inbound email's thread headers against `rfq_recipient.outbound_message_id` (a reply matching no open RFQ falls through to the general quotation-ingestion path unchanged, FR-006); or by a member linking an uploaded quotation through `link_quotation_to_rfq` (ADR-028), which adds the supplier as a `manual` recipient when the RFQ wasn't sent to them. Members have no direct write on the table. Only member links can be moved or removed, and only until the quotation is authorized.
 
 ### `AutoPreparationGuardrail`
 
