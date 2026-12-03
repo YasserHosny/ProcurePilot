@@ -2148,6 +2148,233 @@ def test_a_member_cannot_write_tenant_email_config_into_another_workspace(
             )
 
 
+# tenant_email_config.forwarding_address is server-managed (migration 20261203120000): the API
+# mints it from the workspace slug and inserts the row as `ingestion_app`, a role no client can
+# become. `authenticated` (what a token used directly against PostgREST gets) can neither insert
+# the row nor change the address afterwards.
+
+
+def act_as_ingestion_app(cur: psycopg.Cursor, workspace: Workspace) -> None:
+    """Become a member of `workspace` as the API does to insert into tenant_email_config."""
+    cur.execute("set local role ingestion_app")
+    cur.execute("select set_config('request.jwt.claims', %s, true)", (workspace.claims(),))
+
+
+_API_EMAIL_CONFIG_INSERT = (
+    # The exact statement the API runs (modules/ingestion/service.py, _upsert).
+    "insert into tenant_email_config "
+    "(tenant_id,forwarding_address,enabled,domain_allowlist,daily_limit,"
+    "spf_dkim_required,created_by) "
+    "values (%s,%s,true,null,100,false,%s) returning forwarding_address"
+)
+
+
+def _without_email_config(cur: psycopg.Cursor, workspace: Workspace) -> str:
+    """Remove the workspace's config row (as the database owner) and return its minted address."""
+    cur.execute("delete from tenant_email_config where tenant_id = %s", (workspace.tenant_id,))
+    cur.execute("select slug from tenant where id = %s", (workspace.tenant_id,))
+    return f"{cur.fetchone()[0]}@ingest.procurepilot.test"
+
+
+def _add_colleague(cur: psycopg.Cursor, workspace: Workspace, *, role: str) -> UUID:
+    """Add a second active member to the workspace (as the database owner)."""
+    user_id, membership_id = uuid4(), uuid4()
+    email = f"colleague-{user_id.hex[:8]}@example.test"
+    cur.execute("insert into auth.users (id,email) values (%s,%s)", (user_id, email))
+    cur.execute(
+        "insert into membership (id,tenant_id,user_id,email,role) values (%s,%s,%s,%s,%s)",
+        (membership_id, workspace.tenant_id, user_id, email, role),
+    )
+    return membership_id
+
+
+@pytest.mark.parametrize(
+    "assignment",
+    [
+        "forwarding_address = 'changed-' || forwarding_address",
+        "forwarding_address = upper(forwarding_address)",
+        "tenant_id = tenant_id",
+        "created_by = created_by",
+        "daily_count = 0",
+        "daily_count_date = current_date - 1",
+        "created_at = now()",
+    ],
+)
+@pytest.mark.parametrize("role", ["authenticated", "ingestion_app"])
+def test_an_owner_cannot_update_server_managed_email_config_columns(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+    role: str,
+    assignment: str,
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        if role == "authenticated":
+            act_as(cur, alpha)
+        else:
+            act_as_ingestion_app(cur, alpha)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(
+                f"update tenant_email_config set {assignment} where id = %s",
+                (alpha.tenant_email_config_id,),
+            )
+
+
+def test_an_owner_can_still_update_their_email_config_settings(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        act_as(cur, alpha)
+        cur.execute(
+            "update tenant_email_config set enabled = false, "
+            "domain_allowlist = array['supplier.example'], daily_limit = 250, "
+            "spf_dkim_required = true, updated_at = now() where id = %s "
+            "returning forwarding_address",
+            (alpha.tenant_email_config_id,),
+        )
+        assert cur.rowcount == 1
+
+
+def test_a_client_role_cannot_insert_email_config_even_with_its_own_address(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        minted = _without_email_config(cur, alpha)
+        act_as(cur, alpha)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(_API_EMAIL_CONFIG_INSERT, (alpha.tenant_id, minted, alpha.membership_id))
+
+
+def test_no_client_role_can_become_the_email_config_insert_role(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, _alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        # `authenticator` is PostgREST's login role on Supabase; CI's stand-in has no such role.
+        cur.execute(
+            "select r.rolname from pg_roles r "
+            "where r.rolname in ('anon', 'authenticated', 'service_role', 'authenticator') "
+            "and pg_has_role(r.oid, 'ingestion_app', 'MEMBER')"
+        )
+        assert cur.fetchall() == []
+
+
+def test_the_api_role_can_insert_the_workspaces_own_forwarding_address(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        minted = _without_email_config(cur, alpha)
+        act_as_ingestion_app(cur, alpha)
+        cur.execute(_API_EMAIL_CONFIG_INSERT, (alpha.tenant_id, minted, alpha.membership_id))
+        assert cur.fetchone() == (minted,)
+
+
+@pytest.mark.parametrize("address", ["another", "another_workspaces", "own_upper_case"])
+def test_the_api_role_cannot_insert_a_forwarding_address_that_is_not_the_workspaces(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+    address: str,
+) -> None:
+    conn, alpha, beta = workspaces
+    with conn.cursor() as cur:
+        minted = _without_email_config(cur, alpha)
+        cur.execute(
+            "select forwarding_address from tenant_email_config where tenant_id = %s",
+            (beta.tenant_id,),
+        )
+        betas_address = str(cur.fetchone()[0])
+        forwarding_address = {
+            "another": f"other-{uuid4().hex[:8]}@ingest.procurepilot.test",
+            "another_workspaces": betas_address.upper(),
+            "own_upper_case": minted.upper(),
+        }[address]
+        act_as_ingestion_app(cur, alpha)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(
+                _API_EMAIL_CONFIG_INSERT,
+                (alpha.tenant_id, forwarding_address, alpha.membership_id),
+            )
+
+
+def test_the_api_role_cannot_insert_email_config_into_another_workspace(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, beta = workspaces
+    with conn.cursor() as cur:
+        betas_minted = _without_email_config(cur, beta)
+        act_as_ingestion_app(cur, alpha)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(
+                _API_EMAIL_CONFIG_INSERT, (beta.tenant_id, betas_minted, beta.membership_id)
+            )
+
+
+def test_the_api_role_cannot_insert_email_config_for_a_member_who_is_no_longer_owner(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        minted = _without_email_config(cur, alpha)
+        # The token still says owner; the live membership no longer does. (A workspace must
+        # keep one owner, so a colleague takes over first.)
+        _add_colleague(cur, alpha, role="owner")
+        cur.execute("update membership set role = 'buyer' where id = %s", (alpha.membership_id,))
+        act_as_ingestion_app(cur, alpha)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(_API_EMAIL_CONFIG_INSERT, (alpha.tenant_id, minted, alpha.membership_id))
+
+
+def test_the_api_role_cannot_insert_email_config_created_by_another_member(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        minted = _without_email_config(cur, alpha)
+        colleague_membership_id = _add_colleague(cur, alpha, role="buyer")
+        act_as_ingestion_app(cur, alpha)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(
+                _API_EMAIL_CONFIG_INSERT, (alpha.tenant_id, minted, colleague_membership_id)
+            )
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [("daily_count", "0"), ("daily_count_date", "current_date"), ("created_at", "now()")],
+)
+def test_the_api_role_cannot_insert_server_managed_email_config_columns(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+    column: str,
+    value: str,
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        minted = _without_email_config(cur, alpha)
+        act_as_ingestion_app(cur, alpha)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(
+                "insert into tenant_email_config "
+                f"(tenant_id,forwarding_address,created_by,{column}) values (%s,%s,%s,{value})",
+                (alpha.tenant_id, minted, alpha.membership_id),
+            )
+
+
+def test_forwarding_addresses_are_unique_whatever_their_case(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, beta = workspaces
+    with conn.cursor() as cur:
+        # As the database owner: this is the table's own rule, not a client-role restriction.
+        with pytest.raises(psycopg.errors.UniqueViolation):
+            cur.execute(
+                "update tenant_email_config set forwarding_address = "
+                "(select upper(forwarding_address) from tenant_email_config where tenant_id = %s) "
+                "where tenant_id = %s",
+                (beta.tenant_id, alpha.tenant_id),
+            )
+
+
 def test_another_workspaces_ingestion_email_log_is_invisible(
     workspaces: tuple[psycopg.Connection, Workspace, Workspace],
 ) -> None:

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from integration.test_tenant_isolation import make_workspace
 from procurepilot_api.db import connect
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
@@ -100,3 +101,83 @@ def test_a_mutable_grant_on_audit_event_is_reported(privilege: str) -> None:
         finally:
             conn.rollback()
     assert f"authenticated holds {privilege} on audit_event, which is append-only" in failures
+
+
+@pytest.mark.parametrize(
+    "column", ["forwarding_address", "tenant_id", "created_by", "daily_count", "daily_count_date"]
+)
+def test_a_client_update_grant_on_a_server_managed_email_config_column_is_reported(
+    column: str,
+) -> None:
+    with connect(TEST_DATABASE_URL) as conn:
+        try:
+            conn.execute(f"grant update ({column}) on tenant_email_config to authenticated")
+            failures, _warnings = run(conn, None)
+        finally:
+            conn.rollback()
+    assert f"authenticated can UPDATE tenant_email_config.{column}" in failures
+
+
+def test_a_client_insert_grant_on_email_config_is_reported() -> None:
+    with connect(TEST_DATABASE_URL) as conn:
+        try:
+            conn.execute("grant insert (enabled) on tenant_email_config to authenticated")
+            failures, _warnings = run(conn, None)
+        finally:
+            conn.rollback()
+    assert "authenticated can INSERT into tenant_email_config" in failures
+
+
+def test_a_client_role_made_a_member_of_the_apis_email_config_role_is_reported() -> None:
+    with connect(TEST_DATABASE_URL) as conn:
+        try:
+            conn.execute("grant ingestion_app to anon")
+            failures, _warnings = run(conn, None)
+        finally:
+            conn.rollback()
+    assert "anon is a member of ingestion_app, the API's own role" in failures
+    # Membership alone hands over the insert grant, so that is reported too.
+    assert "anon can INSERT into tenant_email_config" in failures
+
+
+def test_a_stored_address_that_is_not_the_workspaces_own_is_a_warning() -> None:
+    with connect(TEST_DATABASE_URL) as conn:
+        try:
+            with conn.cursor() as cur:
+                workspace = make_workspace(cur, "privcheck")
+                cur.execute(
+                    "update tenant_email_config set forwarding_address = 'elsewhere-' || "
+                    "forwarding_address where tenant_id = %s",
+                    (workspace.tenant_id,),
+                )
+            _failures, warnings = run(conn, None)
+        finally:
+            conn.rollback()
+    assert any(
+        "tenant_email_config row(s) hold an address whose local part is not" in line
+        for line in warnings
+    )
+
+
+def test_a_stored_address_under_another_workspaces_slug_is_reported() -> None:
+    with connect(TEST_DATABASE_URL) as conn:
+        try:
+            with conn.cursor() as cur:
+                holder = make_workspace(cur, "privcheck-holder")
+                other = make_workspace(cur, "privcheck-other")
+                cur.execute(
+                    "delete from tenant_email_config where tenant_id = %s", (other.tenant_id,)
+                )
+                cur.execute(
+                    "update tenant_email_config set forwarding_address = "
+                    "(select upper(slug) from tenant where id = %s) || '@ingest.procurepilot.test' "
+                    "where tenant_id = %s",
+                    (other.tenant_id, holder.tenant_id),
+                )
+            failures, _warnings = run(conn, None)
+        finally:
+            conn.rollback()
+    assert (
+        f"tenant_email_config for workspace {holder.tenant_id} holds an address under another "
+        "workspace's slug"
+    ) in failures
