@@ -71,6 +71,7 @@ class SavingsService:
             _visible_optional(conn, "landed_cost", payload.landed_cost_id)
             supplier_id = payload.supplier_id
             source_order_id: UUID | None = None
+            reversed_saving_id: UUID | None = None
             if payload.purchase_order_line_id is not None:
                 order_line = _recordable_order_line(conn, payload.purchase_order_line_id)
                 if order_line["workspace_product_id"] != payload.workspace_product_id:
@@ -88,6 +89,13 @@ class SavingsService:
                         details={"purchase_order_line_id": "supplier_mismatch"}
                     )
                 source_order_id = order_line["purchase_order_id"]
+                reversed_saving_id = _reverse_automatic_saving_for_correction(
+                    conn,
+                    tenant_id=member.tenant_id,
+                    reversed_by=member.membership_id,
+                    purchase_order_id=source_order_id,
+                    purchase_order_line_id=payload.purchase_order_line_id,
+                )
             baseline = capture_baseline(
                 conn,
                 product_id=payload.workspace_product_id,
@@ -145,14 +153,19 @@ class SavingsService:
                     saving = dict(lookup.fetchone())
                 return (
                     PurchaseOutcomeCreated(
-                        purchase_record=_purchase(purchase), saving_record=_saving(saving)
+                        purchase_record=_purchase(purchase),
+                        saving_record=_saving(saving),
+                        reversed_saving_id=_corrected_saving_id(conn, purchase),
                     ),
                     False,
                 )
+            if reversed_saving_id is not None:
+                _audit(conn, member, "savings.saving_corrected", source_order_id)
             return (
                 PurchaseOutcomeCreated(
                     purchase_record=_purchase(purchase),
                     saving_record=_saving(saving),
+                    reversed_saving_id=reversed_saving_id,
                 ),
                 True,
             )
@@ -180,10 +193,11 @@ class SavingsService:
                            pol.ordered_quantity, pol.base_unit, pol.unit_price_amount,
                            pol.unit_price_currency, pol.pack_base_quantity,
                            pol.tax_amount, pol.tax_currency,
-                           recorded.saving_id
+                           recorded.saving_id, recorded.saving_status, recorded.recording_source
                     from purchase_order_line pol
                     left join lateral (
-                      select sr.id as saving_id
+                      select sr.id as saving_id, sr.status::text as saving_status,
+                             pr.recording_source
                       from purchase_record pr
                       join current_saving_record sr on sr.purchase_record_id = pr.id
                       where pr.purchase_order_line_id = pol.id
@@ -425,6 +439,95 @@ def savings_reversed_in_transaction(
     return int(row["reversed"] if isinstance(row, dict) else row[0])
 
 
+def _reverse_automatic_saving_for_correction(
+    conn: object,
+    *,
+    tenant_id: UUID,
+    reversed_by: UUID,
+    purchase_order_id: UUID,
+    purchase_order_line_id: UUID,
+) -> UUID | None:
+    """Reverse the line's automatic pending saving, so the outcome being recorded replaces it.
+
+    PPS-250. Takes the row lock that verification, withdraw and cancel take (lock_order_savings)
+    before deciding: a saving verified or reversed meanwhile is left as it is, and the insert that
+    follows reports the line as already recorded. Returns the reversed saving's id, if any.
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            select sr.id
+            from saving_record sr
+            join purchase_record pr
+              on pr.tenant_id = sr.tenant_id and pr.id = sr.purchase_record_id
+            where pr.tenant_id = %(tenant_id)s and pr.purchase_order_line_id = %(line_id)s
+              and pr.recording_source = 'order_submitted' and sr.status = 'pending'
+              and not exists (
+                select 1 from saving_reversal rv
+                where rv.tenant_id = sr.tenant_id and rv.saving_record_id = sr.id
+              )
+            order by sr.id
+            for update of sr
+            """,
+            {"tenant_id": tenant_id, "line_id": purchase_order_line_id},
+        )
+        row = cur.fetchone()
+        if row is None:
+            return None
+        saving_id = row[0]
+        # Decided after the lock: a reversal committed while this waited is visible only now.
+        if not _is_current(conn, saving_id):
+            return None
+        cur.execute(
+            "insert into saving_reversal "
+            "(tenant_id, saving_record_id, purchase_order_id, reason, reversed_by) "
+            "values (%s, %s, %s, 'corrected', %s)",
+            (tenant_id, saving_id, purchase_order_id, reversed_by),
+        )
+    return UUID(str(saving_id))
+
+
+def _corrected_saving_id(conn: object, purchase: dict[str, object]) -> UUID | None:
+    """The automatic saving a replayed outcome corrected, if it corrected one.
+
+    A line is corrected at most once: the manual saving that replaces the automatic one blocks a
+    withdraw, so no later automatic saving can follow it.
+    """
+    if purchase.get("purchase_order_line_id") is None:
+        return None
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            select rv.saving_record_id
+            from saving_reversal rv
+            join saving_record sr
+              on sr.tenant_id = rv.tenant_id and sr.id = rv.saving_record_id
+            join purchase_record pr
+              on pr.tenant_id = sr.tenant_id and pr.id = sr.purchase_record_id
+            where pr.tenant_id = %s and pr.purchase_order_line_id = %s
+              and rv.reason = 'corrected'
+            """,
+            (purchase["tenant_id"], purchase["purchase_order_line_id"]),
+        )
+        row = cur.fetchone()
+    return None if row is None else UUID(str(row[0]))
+
+
+def _audit(conn: object, member: CurrentMember, action: str, identifier: UUID) -> None:
+    """Append an audit event in the recording's own transaction."""
+    conn.execute(
+        "select record_audit_event(%s, %s::audit_outcome, %s, %s, %s, %s::jsonb, null)",
+        (
+            action,
+            "success",
+            member.tenant_id,
+            member.membership_id,
+            member.email,
+            json.dumps({"id": str(identifier)}),
+        ),
+    )
+
+
 def _insert_purchase_and_saving(
     conn: object,
     *,
@@ -586,8 +689,15 @@ def _prefill_line(row: dict[str, object]) -> PurchaseOutcomePrefillLine:
     currency = str(row["unit_price_currency"])
     pack_price = Decimal(str(row["unit_price_amount"]))
     quantity = (packs * per_pack).quantize(QUANTITY_QUANT, rounding=ROUND_HALF_UP)
+    recorded = row.get("saving_id") is not None
+    # An automatic saving still pending is corrected by recording the line (PPS-250).
+    correction = (
+        recorded
+        and row.get("recording_source") == "order_submitted"
+        and row.get("saving_status") == "pending"
+    )
     reason = None
-    if row.get("saving_id") is not None:
+    if recorded and not correction:
         reason = "already_recorded"
     elif row.get("workspace_product_id") is None:
         reason = "no_product"
@@ -619,6 +729,7 @@ def _prefill_line(row: dict[str, object]) -> PurchaseOutcomePrefillLine:
         recordable=reason is None,
         reason=reason,
         recorded_saving_id=_uuid_or_none(row.get("saving_id")),
+        correction=correction and reason is None,
     )
 
 
@@ -684,6 +795,7 @@ def _purchase(row: dict[str, object]) -> PurchaseRecord:
         recorded_by=UUID(str(row["recorded_by"])),
         recorded_at=row["recorded_at"],
         notes=row.get("notes"),
+        recording_source=str(row.get("recording_source") or "manual"),
     )
 
 

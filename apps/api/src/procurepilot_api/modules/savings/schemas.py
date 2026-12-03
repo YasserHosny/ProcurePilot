@@ -68,6 +68,8 @@ class PurchaseRecord(BaseModel):
     recorded_by: UUID
     recorded_at: datetime
     notes: str | None = None
+    # order_submitted: recorded automatically when its order was submitted (ADR-029).
+    recording_source: Literal["manual", "order_submitted"] = "manual"
 
 
 class SavingRecord(BaseModel):
@@ -94,6 +96,8 @@ class SavingRecord(BaseModel):
 class PurchaseOutcomeCreated(BaseModel):
     purchase_record: PurchaseRecord
     saving_record: SavingRecord
+    # The automatic pending saving this outcome corrected and reversed (PPS-250).
+    reversed_saving_id: UUID | None = None
 
 
 class SavingList(BaseModel):
@@ -129,6 +133,9 @@ class PurchaseOutcomePrefillLine(BaseModel):
         Literal["no_product", "zero_quantity", "quantity_out_of_range", "already_recorded"] | None
     ) = None
     recorded_saving_id: UUID | None = None
+    # The line's current saving was recorded automatically on submit and is still pending:
+    # recording this line replaces it (PPS-250).
+    correction: bool = False
 
 
 class PurchaseOutcomePrefill(BaseModel):

@@ -212,6 +212,39 @@ describe('OutcomeFromOrderComponent', () => {
     expect(router.navigate).toHaveBeenCalledWith(['/savings']);
   });
 
+  // PPS-250: a saving recorded on submit can be corrected while it is pending.
+  it('leaves an automatically recorded line unticked, explains it, and records it when ticked', async () => {
+    const automatic = {
+      ...prefill.lines[0],
+      recorded_saving_id: 'saving-auto',
+      correction: true,
+    };
+    api.getPurchasePrefill.and.returnValue(of({ ...prefill, lines: [automatic, prefill.lines[1]] }));
+    const translate = TestBed.inject(TranslateService);
+    translate.setTranslation('en', enCatalog, true);
+    translate.setTranslation('ar', arCatalog, true);
+    component.load();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const note = () =>
+      (fixture.nativeElement as HTMLElement).querySelector('[data-testid="line-correction"]')?.textContent ?? '';
+
+    expect(component.lines().map((l) => l.include)).toEqual([false, false]);
+    expect(note()).toContain('Recorded automatically when the order was submitted.');
+    expect(note()).toContain('View saving');
+    translate.use('ar');
+    fixture.detectChanges();
+    expect(note()).toContain('سُجّل تلقائياً عند إرسال الأمر.');
+
+    spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+    component.update(0, { include: true, quantity: '58', total: '319' });
+    component.submit();
+
+    const [body] = api.recordPurchase.calls.mostRecent().args;
+    expect(body.purchase_order_line_id).toBe('line-1');
+    expect(body.total_paid).toEqual({ amount: '319', currency: 'EGP' });
+  });
+
   it('blocks saving an invalid quantity', () => {
     component.update(0, { quantity: '0' });
     expect(component.canSubmit()).toBeFalse();

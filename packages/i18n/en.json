@@ -2344,6 +2344,7 @@
       "notRecordable": "Outcomes can only be recorded for a submitted, confirmed or received order.",
       "alreadyRecorded": "An outcome was already recorded for one of these order lines.",
       "viewSaving": "View saving",
+      "correction": "Recorded automatically when the order was submitted. Tick to replace it with the figures below.",
       "reasons": {
         "no_product": "Not linked to a catalogue product",
         "zero_quantity": "Nothing ordered on this line",

@@ -47,6 +47,14 @@
             <div class="line-description">
               <strong>#{{ edit.line.line_number }} {{ description(edit.line) }}</strong>
               <span class="conversion">{{ conversionLabel(edit.line) }}</span>
+              @if (edit.line.correction) {
+                <span class="line-reason" data-testid="line-correction">
+                  {{ 'savings.fromOrder.correction' | translate }}
+                  @if (edit.line.recorded_saving_id; as savingId) {
+                    <a [routerLink]="['/savings', savingId, 'evidence']">{{ 'savings.fromOrder.viewSaving' | translate }}</a>
+                  }
+                </span>
+              }
               @if (edit.line.reason; as reason) {
                 <span class="line-reason" data-testid="line-reason">
                   {{ 'savings.fromOrder.reasons.' + reason | translate }}

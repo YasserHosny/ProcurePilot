@@ -968,8 +968,8 @@ evidence page and history read the table (ADR-029).
 | `id` | uuid | PK, default `gen_random_uuid()` |
 | `tenant_id` | uuid | Required FK -> Tenant; RLS key |
 | `saving_record_id` | uuid | Required tenant-pinned FK -> SavingRecord; unique per tenant (a saving is reversed at most once) |
-| `purchase_order_id` | uuid | Required tenant-pinned FK -> PurchaseOrder; the order whose cancellation or withdrawal reversed it. Keeps the trace after a withdrawn draft's lines are replaced |
-| `reason` | text | `order_cancelled` or `order_withdrawn` |
+| `purchase_order_id` | uuid | Required tenant-pinned FK -> PurchaseOrder; the order whose cancellation, withdrawal or correction reversed it. Keeps the trace after a withdrawn draft's lines are replaced |
+| `reason` | text | `order_cancelled`, `order_withdrawn` or `corrected` |
 | `reversed_by` | uuid | Required tenant-pinned FK -> Membership; who cancelled or withdrew the order |
 | `reversed_at` | timestamptz | Required; default `now()` |
 
@@ -980,7 +980,9 @@ order's status changes to `cancelled`, or from `submitted` back to `draft`, with
 change as `reversed_by`. Tenant-scoped with forced
 RLS. Owner and buyer may insert, as themselves, and only as the order transition that reverses it: the
 saving was recorded from that order's lines, and the order is already `cancelled` (reason
-`order_cancelled`), or back in `draft` with the saving automatic and pending (`order_withdrawn`).
+`order_cancelled`), or back in `draft` with the saving automatic and pending (`order_withdrawn`), or
+the saving is automatic and pending on an order submitted or later and not cancelled (`corrected`,
+written by «Record outcome» when it records the corrected figures as a new manual saving, PPS-250).
 Cancelling a purchase order reverses every current saving recorded from its lines; withdrawing it
 reverses only automatic pending ones, and a manual or verified saving blocks the withdraw.
 

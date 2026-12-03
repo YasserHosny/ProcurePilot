@@ -29,9 +29,12 @@ paths:
         last_po_price (the most recent submitted/confirmed/received/closed purchase-order line for
         the product in the same base unit, excluding the order the outcome is recorded from),
         then last_paid (latest quoted landed cost), then rolling_average_6m, then none_available.
-        With purchase_order_line_id the outcome is linked to that PO line; a line can be recorded
-        once (409 purchase_order_line_already_recorded) and only from a non-draft, non-cancelled
-        order (409 purchase_order_not_recordable).
+        With purchase_order_line_id the outcome is linked to that PO line; a line holds one current
+        saving (409 purchase_order_line_already_recorded) and is recorded only from a non-draft,
+        non-cancelled order (409 purchase_order_not_recordable). A line whose current saving was
+        recorded automatically on submit and is still pending is corrected instead: that saving is
+        reversed (reason corrected) in the same transaction and returned as reversed_saving_id
+        (PPS-250, ADR-029).
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -354,6 +357,11 @@ components:
       properties:
         purchase_record: { $ref: '#/components/schemas/PurchaseRecord' }
         saving_record: { $ref: '#/components/schemas/SavingRecord' }
+        reversed_saving_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: The automatic pending saving this outcome corrected (PPS-250).
 
     PurchaseRecord:
       type: object
@@ -385,6 +393,10 @@ components:
         recorded_by: { type: string, format: uuid }
         recorded_at: { type: string, format: date-time }
         notes: { type: string, nullable: true }
+        recording_source:
+          type: string
+          enum: [manual, order_submitted]
+          description: order_submitted when recorded automatically on PO submit (ADR-029).
 
     SavingRecord:
       type: object
@@ -466,8 +478,13 @@ components:
               reason:
                 type: string
                 nullable: true
-                enum: [no_product, zero_quantity, already_recorded]
+                enum: [no_product, zero_quantity, quantity_out_of_range, already_recorded]
               recorded_saving_id: { type: string, format: uuid, nullable: true }
+              correction:
+                type: boolean
+                description: >
+                  The line's saving was recorded automatically on submit and is still pending;
+                  recording the line replaces it (PPS-250).
 
     SavingList:
       type: object

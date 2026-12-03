@@ -42,7 +42,9 @@ export interface EditableOutcomeLine {
 /**
  * Records purchase outcomes from a purchase order (demo finding 22): one line per PO line,
  * pre-filled in base units by the API (ADR-020) and editable before saving. Each line is sent to
- * POST /purchases linked to its PO line, so the savings baseline excludes this order.
+ * POST /purchases linked to its PO line, so the savings baseline excludes this order. A line whose
+ * saving was recorded automatically on submit and is still pending starts unticked: ticking it
+ * replaces that saving with the figures entered (PPS-250).
  */
 @Component({
   selector: 'app-outcome-from-order',
@@ -118,7 +120,7 @@ export class OutcomeFromOrderComponent implements OnInit {
         this.lines.set(
           value.lines.map((line) => ({
             line,
-            include: line.recordable,
+            include: line.recordable && !line.correction,
             quantity: trimDecimal(line.quantity),
             total: trimDecimal(line.total_paid.amount),
           })),

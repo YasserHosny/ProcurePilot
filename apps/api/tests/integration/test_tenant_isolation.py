@@ -1983,6 +1983,44 @@ def test_a_saving_is_reversed_only_by_its_orders_cancellation_or_withdrawal(
         _reverse(cur, alpha, cancelled, cancelled_saving)
 
 
+def test_a_correction_reverses_only_an_automatic_pending_saving_on_a_live_order(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """«Record outcome» replaces an automatic saving while it is pending (PPS-250). A manual or
+    verified saving, or one whose order is a draft or cancelled, can't be taken off this way."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        submitted, submitted_saving = _order_with_saving(cur, alpha, status="submitted")
+        received, received_saving = _order_with_saving(cur, alpha, status="received")
+        manual, manual_saving = _order_with_saving(
+            cur, alpha, status="submitted", recording_source="manual"
+        )
+        verified, verified_saving = _order_with_saving(cur, alpha, status="submitted")
+        cur.execute(
+            "update saving_record set status = 'verified', verified_at = now(), verified_by = %s "
+            "where id = %s",
+            (alpha.membership_id, verified_saving),
+        )
+        draft, draft_saving = _order_with_saving(cur, alpha, status="draft")
+        cancelled, cancelled_saving = _order_with_saving(cur, alpha, status="cancelled")
+        refused = (
+            (manual, manual_saving),
+            (verified, verified_saving),
+            (draft, draft_saving),
+            (cancelled, cancelled_saving),
+            # The right saving, but naming another order.
+            (submitted, received_saving),
+        )
+        for order_id, saving_id in refused:
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
+                act_as_ledger_app(cur, alpha)
+                _reverse(cur, alpha, order_id, saving_id, "corrected")
+
+        act_as_ledger_app(cur, alpha)
+        _reverse(cur, alpha, submitted, submitted_saving, "corrected")
+        _reverse(cur, alpha, received, received_saving, "corrected")
+
+
 def test_cancelling_or_withdrawing_an_order_reverses_its_savings_on_any_write_path(
     workspaces: tuple[psycopg.Connection, Workspace, Workspace],
 ) -> None:
