@@ -425,6 +425,7 @@ class _FakeCursor:
         self.last_row: dict[str, object] | None = None
         self.executed: list[tuple[str, object]] = []
         self.connection = _FakeConnection()
+        self.rowcount = 0  # psycopg cursors always carry one; nothing here touches rows
 
     def execute(self, statement: str, params: object = None) -> None:
         self.executed.append((statement, params))
@@ -434,6 +435,8 @@ class _FakeCursor:
             self.last_row = None  # no earlier create under this idempotency key
         elif statement.startswith("select status::text as status"):
             self.last_row = {"status": "submitted", "confirmed": False}
+        elif statement.startswith("select count(*) as reversed from saving_reversal"):
+            self.last_row = {"reversed": 0}
         elif "record_audit_event" not in statement:
             self.last_row = {"id": str(UUID(int=20))}
 
@@ -1208,6 +1211,8 @@ def test_cancel_order(monkeypatch: pytest.MonkeyPatch) -> None:
                 "edit_idempotency_key": None,
                 "cancel_idempotency_key": None,
             }
+        if cursor.executed[-1][0].startswith("select count(*) as reversed from saving_reversal"):
+            return {"reversed": 0}  # the order had no savings for the trigger to reverse
         return None
 
     cursor.fetchone = mock_fetchone  # type: ignore[method-assign]

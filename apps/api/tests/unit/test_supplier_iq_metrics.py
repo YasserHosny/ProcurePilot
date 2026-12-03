@@ -44,6 +44,34 @@ def test_supplier_iq_metrics_are_deterministic_and_evidence_backed() -> None:
     }
 
 
+def test_open_orders_count_toward_spend_but_not_delivery_or_quality() -> None:
+    """Submitting an order records a purchase as «ordered» (ADR-029): its delivery isn't known yet,
+    so it must not be scored as a failed delivery."""
+    supplier_id = uuid4()
+    now = datetime(2026, 9, 13, 12, tzinfo=UTC)
+    source = _source_data(now)
+    open_orders = [
+        _purchase("ordered", "30.0000", now - timedelta(days=2)),
+        _purchase("ordered", "40.0000", now - timedelta(days=1)),
+    ]
+    source.purchase_records.extend(open_orders)
+    source.tenant_purchase_records.extend(open_orders)
+
+    scorecard = calculate_scorecard(
+        supplier_id=supplier_id,
+        window_start=date(2026, 3, 17),
+        window_end=date(2026, 9, 13),
+        computed_at=now,
+        source_data=source,
+    )
+
+    assert scorecard.metrics["fulfilment_rate"].value == "0.5000"
+    assert scorecard.metrics["fulfilment_rate"].sample_count == 3
+    assert scorecard.metrics["quality_score"].value == "0.6667"
+    assert scorecard.metrics["quality_score"].sample_count == 3
+    assert scorecard.metrics["spend_exposure"].sample_count == 5
+
+
 def test_supplier_iq_sparse_evidence_is_explicit() -> None:
     supplier_id = uuid4()
     now = datetime(2026, 9, 13, 12, tzinfo=UTC)

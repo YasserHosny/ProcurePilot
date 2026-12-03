@@ -125,7 +125,9 @@ class PurchaseOutcomePrefillLine(BaseModel):
     total_paid: Money
     tax: Money
     recordable: bool
-    reason: Literal["no_product", "zero_quantity", "already_recorded"] | None = None
+    reason: (
+        Literal["no_product", "zero_quantity", "quantity_out_of_range", "already_recorded"] | None
+    ) = None
     recorded_saving_id: UUID | None = None
 
 

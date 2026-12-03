@@ -617,6 +617,8 @@ Reached from **Create Order** on the order list (blank), **From approved request
 
 **Route:** `/savings`
 
+**Savings are recorded when an order is submitted.** Submitting a purchase order adds a pending saving to the ledger for each order line that is linked to a catalogue product and has a quantity — nobody has to record it. It is measured against the baseline described below (the last purchase-order price, else the last quoted price, else the 6-month quoted average); with none of those, the saving is recorded with no baseline and no amount saved. An owner or buyer then verifies it. Cancelling the order takes its savings out of the ledger (pending or verified), and withdrawing it back to a draft takes out its pending ones; both stay in the history and in the audit log. A verified saving stops an order being withdrawn.
+
 ![Savings Ledger](screenshots/13-savings-ledger.jpg)
 
 | # | Element | Description |
@@ -655,8 +657,8 @@ Reached from **Record Purchase** on any Smart Compare offer, or **+ Record Purch
 | 1 | **Baseline note** | Savings are measured against the last purchase-order price for each product, excluding this order. |
 | 2 | **Delivery Outcome** | Pre-selected from the order status (Ordered, Partially Delivered, or Delivered); change it if needed. |
 | 3 | **One line per order line** | Each line shows the pack conversion (e.g. "2 × pack of 30 piece = 60 piece"), with the quantity in base units and the total paid (excluding tax) pre-filled without trailing zeros (e.g. «675», «1230») and editable; the value shown is the value saved. Untick a line to skip it. |
-| 4 | **Lines that cannot be recorded** | Lines not linked to a catalogue product, with nothing ordered, or already recorded are greyed out; an already-recorded line links to its saving. |
-| 5 | **Save outcomes** | Records one purchase outcome per selected line, each linked to its order line. A line can be recorded only once. |
+| 4 | **Lines that cannot be recorded** | Lines not linked to a catalogue product, with nothing ordered, or already recorded are greyed out; an already-recorded line links to its saving. Since submitting an order records its savings, an order submitted after this change shows every product line as already recorded. |
+| 5 | **Save outcomes** | Records one purchase outcome per selected line, each linked to its order line. A line holds one current saving. Withdrawing an order and submitting it again records fresh savings; a cancelled order can't be recorded again, and its reversed savings stay in its history. |
 
 ### Saving Evidence & Calculation
 

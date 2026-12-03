@@ -168,7 +168,7 @@ class ReconciliationService:
             cur.execute(
                 """
                 select pr.id as purchase_record_id, pr.updated_at
-                from purchase_record pr
+                from current_purchase_record pr
                 where pr.tenant_id = %(tenant_id)s
                   and not exists (
                       select 1

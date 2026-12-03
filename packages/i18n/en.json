@@ -2293,6 +2293,7 @@
       "reasons": {
         "no_product": "Not linked to a catalogue product",
         "zero_quantity": "Nothing ordered on this line",
+        "quantity_out_of_range": "Quantity too large to record",
         "already_recorded": "Outcome already recorded"
       },
       "submitOne": "Save 1 outcome"

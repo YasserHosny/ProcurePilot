@@ -825,9 +825,10 @@ rows behind.
 | `supplier_id` | uuid | Optional FK -> Supplier; nullable when no supplier row exists |
 | `quotation_line_id` | uuid | Optional FK -> QuotationLine; evidence link when the purchase followed a quoted line |
 | `match_decision_id` | uuid | Optional FK -> MatchDecision; evidence link when the purchase followed a confirmed match |
-| `landed_cost_id` | uuid | Optional FK -> LandedCost; evidence link to the compared offer when present |
-| `purchase_order_line_id` | uuid | Optional tenant-pinned FK -> PurchaseOrderLine when the outcome was recorded from a PO; unique per tenant, and its order is excluded from the baseline |
-| `recorded_by` | uuid | Required FK -> Membership; human who recorded the outcome |
+| `landed_cost_id` | uuid | Optional FK -> LandedCost; evidence link to the compared offer when present. An `order_submitted` record takes it from the order line's source request line, which is also how reports attribute it to a branch |
+| `purchase_order_line_id` | uuid | Optional tenant-pinned FK -> PurchaseOrderLine when the outcome was recorded from a PO; at most one **current** record per line (trigger `purchase_record_one_current_per_order_line`; a record whose saving is reversed no longer counts), and its order is excluded from the baseline |
+| `recording_source` | text | Required, default `manual`. `manual`: recorded through «Record outcome». `order_submitted`: recorded automatically when its purchase order was submitted (ADR-029) |
+| `recorded_by` | uuid | Required FK -> Membership; who recorded the outcome (for `order_submitted`, who submitted the order) |
 | `quantity` | numeric(18,6) | Required actual ordered quantity; check `> 0` |
 | `base_unit` | text | Required FK -> `supported_base_unit.code` |
 | `unit_price_amount` | numeric(18,4) | Required actual paid unit price |
@@ -835,7 +836,7 @@ rows behind.
 | `total_paid_amount` | numeric(18,4) | Required actual total paid |
 | `total_paid_currency` | text | Required FK -> `supported_currency.code` |
 | `delivery_result` | enum | `ordered`, `partially_delivered`, `delivered`, `cancelled`, or `disputed` |
-| `ordered_at` | timestamptz | Optional real-world order time |
+| `ordered_at` | timestamptz | Optional real-world order time; an `order_submitted` record takes the order date (midnight UTC) |
 | `delivered_at` | timestamptz | Optional real-world delivery time |
 | `recorded_at` | timestamptz | Required outcome record time; default `now()` |
 | `notes` | text | Optional internal note; not a substitute for evidence links |
@@ -846,10 +847,16 @@ Money is stored as amount/currency pairs. `unit_price_currency` must equal `tota
 Phase 1 performs no currency conversion. `delivered_at` cannot be before `ordered_at` when both are
 known.
 
-`PurchaseRecord` is tenant-scoped with forced RLS. Owner and buyer may record outcomes through the
-API; branch manager, approver, and viewer are read-only. After the paired `SavingRecord` is
+`PurchaseRecord` is tenant-scoped with forced RLS. Every member may read. Owner and buyer may insert,
+as themselves (`recorded_by`), and a record on an order line only once that order has been submitted;
+no client role may update or delete a record (ADR-029). Deleting a draft order's line clears
+`purchase_order_line_id` on the reversed records that pointed at it. After the paired `SavingRecord` is
 verified, the database trigger `purchase_record_locked_by_verified_saving` refuses update or delete
 of the purchase evidence row.
+
+Submitting a purchase order records one `PurchaseRecord` and pending `SavingRecord` per line that has
+a product and a quantity (ADR-029). The view `current_purchase_record` (`security_invoker`) serves the
+records whose saving has not been reversed: supplier scorecards, alerts and bill matching read it.
 
 ## `SavingRecord`
 
@@ -893,7 +900,34 @@ are present.
 pending rows and verify them through the API. The database trigger
 `saving_record_verified_immutability` refuses update or delete once `status = 'verified'`, for any
 role. Verification is the final allowed mutation and changes only `status`, `verified_at`, and
-`verified_by`.
+`verified_by`. A reversed saving can't be verified (trigger `saving_record_reversed_is_final`).
+
+The view `current_saving_record` (`security_invoker`) serves the savings with no `SavingReversal`. The
+ledger, digests, exports and reports, the analyst and supplier scorecards read it; a saving's own
+evidence page and history read the table (ADR-029).
+
+## `SavingReversal`
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | uuid | PK, default `gen_random_uuid()` |
+| `tenant_id` | uuid | Required FK -> Tenant; RLS key |
+| `saving_record_id` | uuid | Required tenant-pinned FK -> SavingRecord; unique per tenant (a saving is reversed at most once) |
+| `purchase_order_id` | uuid | Required tenant-pinned FK -> PurchaseOrder; the order whose cancellation or withdrawal reversed it. Keeps the trace after a withdrawn draft's lines are replaced |
+| `reason` | text | `order_cancelled` or `order_withdrawn` |
+| `reversed_by` | uuid | Required tenant-pinned FK -> Membership; who cancelled or withdrew the order |
+| `reversed_at` | timestamptz | Required; default `now()` |
+
+Append-only (ADR-029, Constitution II): the triggers `saving_reversal_append_only` and
+`saving_reversal_no_truncate` refuse update, delete and truncate for every role, and client roles have
+only `select` and `insert`. Rows are written by the trigger `purchase_order_reverses_savings` when an
+order's status changes to `cancelled`, or from `submitted` back to `draft`, with the member making the
+change as `reversed_by`. Tenant-scoped with forced
+RLS. Owner and buyer may insert, as themselves, and only as the order transition that reverses it: the
+saving was recorded from that order's lines, and the order is already `cancelled` (reason
+`order_cancelled`), or back in `draft` with the saving automatic and pending (`order_withdrawn`).
+Cancelling a purchase order reverses every current saving recorded from its lines; withdrawing it
+reverses only automatic pending ones, and a manual or verified saving blocks the withdraw.
 
 ## `ExportJob`
 

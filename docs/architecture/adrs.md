@@ -717,3 +717,62 @@
   changes. `rfq_recipient.status` has a fourth value that RFQ screens must show («Added manually»).
   The functions bypass RLS like every definer here (20260915000005), so their tenant pinning is
   covered by isolation tests (`test_rfq_link.py`, `test_rfq_isolation.py`).
+
+## ADR-029 — A Submitted Purchase Order Records Its Savings; Cancelling or Withdrawing Reverses Them
+
+- **Status:** Accepted (2026-12-03, owner decisions on PPS-103 item 2 and PPS-247)
+- **Context:** A saving was recorded only when someone used «Record outcome» on a purchase order, so
+  every order nobody recorded was missing from the ledger and from the savings figure the product is
+  judged on (round-1 UX audit R1-M12). Recording on submit ran into three rules: a withdraw (submitted
+  → draft) was refused whenever a purchase record existed for the order; a unique index allowed one
+  purchase record per order line, ever; and `saving_record` is pending or verified, with no way to
+  take a saving back. Outcome history is append-only (Constitution II).
+- **Options considered:**
+  1. Record on full receipt. Rejected: savings appear days later and partial receipts need a rule.
+  2. Keep it manual and prompt for it after submit. Rejected: the ledger still misses what people skip.
+  3. A `voided` status on `saving_record`. Rejected: it updates an outcome record, and a verified
+     saving could not be voided, so cancelling an order with one would have to be refused.
+  4. Record on submit; reverse with an append-only `saving_reversal` row. Chosen.
+- **Decision:**
+  - Submitting a purchase order records, in the same transaction, one purchase record and one
+    **pending** saving per line that has a product and a quantity, computed exactly as «Record outcome»
+    pre-fills it (net prices, ADR-021; `saving-baseline-v4`, excluding this order). `recorded_by` is the
+    submitter and `purchase_record.recording_source` is `order_submitted`. Verifying stays a human step
+    (Constitution III).
+  - `saving_reversal` holds at most one row per saving, with a reason (`order_cancelled`,
+    `order_withdrawn`), the order, who and when. No role may update, delete or truncate it. It is
+    written by a trigger on the order's status change, so cancelling or withdrawing reverses the
+    savings whichever path makes the change, the API or a direct write through the database API. A
+    member inserting one directly is held to the same rule: the order is already cancelled, or back
+    in draft with the saving automatic and pending. A reversed saving can't be verified.
+  - An automatic record carries the order date as `ordered_at` and the source request line's landed
+    cost, so bill matching dates it by the order. Reports, exports and digests attribute a purchase
+    to the branch of the request its own order line came from (else, as before, the newest request
+    priced from its compared offer), and filter by that one branch.
+  - Cancelling an order reverses every current saving on its lines, pending or verified. Withdrawing
+    reverses only automatic pending ones; a manual or verified saving, a confirmation or a receipt
+    still blocks the withdraw. A re-submitted order records afresh: the database now allows one
+    **current** purchase record per order line (trigger, serialised per line), not one ever. Editing
+    the withdrawn draft replaces its lines, which clears the reversed records' line link.
+  - Withdraw and cancel lock the order's current savings before deciding, and verification takes
+    the same row lock; recording an outcome by hand holds the order header. So a saving can't be
+    verified, reversed or recorded against an order that is changing state at the same moment.
+  - Purchase records are written only by owner or buyer, on a line only once its order is submitted,
+    and never updated or deleted by a client. Before, any member could write, change or delete one.
+  - The views `current_saving_record` and `current_purchase_record` (`security_invoker`) serve what
+    still counts. The ledger, digests, exports and reports, the analyst, supplier scorecards, alerts
+    and bill matching read them; a saving's evidence page and history read the tables.
+  - `savings.order_savings_recorded` and `savings.order_savings_reversed` are audited against the order.
+  - The analyst and Supplier IQ's savings contribution count verified savings only (the delta, never
+    the amount paid).
+  - Supplier IQ's fulfilment and quality metrics and the supplier dispute alert score only purchases
+    with a known delivery outcome. An `ordered` purchase, which is what submitting records, is an open
+    order, not a failed delivery. Spend still counts it.
+- **Consequences:** Every reader of savings or purchases must choose the view or the table on purpose,
+  as with ADR-022. «Record outcome» shows an auto-recorded line as already recorded, so a different
+  delivered quantity or price can't be entered until PPS-250 adds corrections (reverse + re-record).
+  Orders submitted before this shipped are not backfilled. A short delivery leaves the saving as
+  submitted until someone corrects it. New orders don't move the delivery score until PPS-251 scores
+  delivery from receipts. Owners and buyers can still submit an order directly through the database
+  API, which records no savings (PPS-252), and a supplier bill matched to a purchase that is later
+  reversed keeps its match (PPS-253). A reversed saving's evidence page still offers Verify (PPS-254).

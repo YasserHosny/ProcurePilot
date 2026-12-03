@@ -2293,6 +2293,7 @@
       "reasons": {
         "no_product": "غير مرتبط بمنتج في الكتالوج",
         "zero_quantity": "لا توجد كمية مطلوبة في هذا السطر",
+        "quantity_out_of_range": "الكمية أكبر من أن تُسجَّل",
         "already_recorded": "تم تسجيل النتيجة مسبقاً"
       },
       "submitOne": "حفظ نتيجة واحدة"

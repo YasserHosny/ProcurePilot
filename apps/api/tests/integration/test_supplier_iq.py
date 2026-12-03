@@ -277,6 +277,12 @@ def _insert_saving_record(
                     context.workspace.membership_id,
                 ),
             )
+            # Supplier IQ counts verified savings only (ADR-029).
+            cur.execute(
+                "update saving_record set status = 'verified', verified_at = now(), "
+                "verified_by = %s where id = %s",
+                (context.workspace.membership_id, saving_id),
+            )
         conn.commit()
     return saving_id
 

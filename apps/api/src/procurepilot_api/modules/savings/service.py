@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
@@ -23,6 +24,7 @@ from procurepilot_api.modules.savings.baseline import (
     MONEY_QUANT,
     PO_BASELINE_STATUSES,
     QUANTITY_QUANT,
+    BaselineCapture,
     capture_baseline,
 )
 from procurepilot_api.modules.savings.schemas import (
@@ -36,6 +38,9 @@ from procurepilot_api.modules.savings.schemas import (
     SavingList,
     SavingRecord,
 )
+
+LOGGER = logging.getLogger(__name__)
+MAX_RECORDABLE_QUANTITY = Decimal("1000000000000")
 
 
 class SavingsService:
@@ -89,136 +94,59 @@ class SavingsService:
                 base_unit=payload.base_unit,
                 exclude_purchase_order_id=source_order_id,
             )
-            with conn.cursor(row_factory=dict_row) as cur:
-                try:
-                    cur.execute(
-                        """
-                    insert into purchase_record (
-                      tenant_id, workspace_product_id, supplier_id, quotation_line_id,
-                      match_decision_id, landed_cost_id, purchase_order_line_id, recorded_by,
-                      quantity, base_unit,
-                      unit_price_amount, unit_price_currency, total_paid_amount,
-                      total_paid_currency, delivery_result, ordered_at, delivered_at, notes,
-                      idempotency_key
-                    ) values (
-                      %(tenant_id)s, %(workspace_product_id)s, %(supplier_id)s,
-                      %(quotation_line_id)s, %(match_decision_id)s, %(landed_cost_id)s,
-                      %(purchase_order_line_id)s, %(recorded_by)s, %(quantity)s, %(base_unit)s,
-                      %(unit_price_amount)s,
-                      %(unit_price_currency)s, %(total_paid_amount)s, %(total_paid_currency)s,
-                      %(delivery_result)s, %(ordered_at)s, %(delivered_at)s, %(notes)s,
-                      %(idempotency_key)s
-                    )
-                    returning *
-                    """,
-                        {
-                            "tenant_id": member.tenant_id,
-                            "workspace_product_id": payload.workspace_product_id,
-                            "supplier_id": supplier_id,
-                            "quotation_line_id": payload.quotation_line_id,
-                            "match_decision_id": payload.match_decision_id,
-                            "landed_cost_id": payload.landed_cost_id,
-                            "purchase_order_line_id": payload.purchase_order_line_id,
-                            "recorded_by": member.membership_id,
-                            "quantity": payload.quantity,
-                            "base_unit": payload.base_unit,
-                            "unit_price_amount": payload.unit_price.amount,
-                            "unit_price_currency": payload.unit_price.currency,
-                            "total_paid_amount": payload.total_paid.amount,
-                            "total_paid_currency": payload.total_paid.currency,
-                            "delivery_result": payload.delivery_result,
-                            "ordered_at": payload.ordered_at,
-                            "delivered_at": payload.delivered_at,
-                            "notes": payload.notes,
-                            "idempotency_key": idempotency_key,
-                        },
-                    )
-                except psycopg.errors.UniqueViolation as exc:
-                    conn.rollback()
-                    replay = None
-                    if idempotency_key is not None:
-                        with conn.cursor(row_factory=dict_row) as lookup:
-                            lookup.execute(
-                                "select * from purchase_record "
-                                "where tenant_id = %s and idempotency_key = %s",
-                                (member.tenant_id, idempotency_key),
-                            )
-                            replay = lookup.fetchone()
-                    if replay is None:
-                        if exc.diag.constraint_name == "purchase_record_purchase_order_line_key":
-                            raise ConflictError(
-                                details={"reason": "purchase_order_line_already_recorded"}
-                            ) from exc
-                        raise
-                    purchase = dict(replay)
+            try:
+                purchase, saving = _insert_purchase_and_saving(
+                    conn,
+                    tenant_id=member.tenant_id,
+                    recorded_by=member.membership_id,
+                    workspace_product_id=payload.workspace_product_id,
+                    supplier_id=supplier_id,
+                    quotation_line_id=payload.quotation_line_id,
+                    match_decision_id=payload.match_decision_id,
+                    landed_cost_id=payload.landed_cost_id,
+                    purchase_order_line_id=payload.purchase_order_line_id,
+                    quantity=payload.quantity,
+                    base_unit=payload.base_unit,
+                    unit_price=payload.unit_price,
+                    total_paid=payload.total_paid,
+                    delivery_result=payload.delivery_result,
+                    ordered_at=payload.ordered_at,
+                    delivered_at=payload.delivered_at,
+                    notes=payload.notes,
+                    idempotency_key=idempotency_key,
+                    baseline=baseline,
+                )
+            except psycopg.errors.UniqueViolation as exc:
+                conn.rollback()
+                replay = None
+                if idempotency_key is not None:
                     with conn.cursor(row_factory=dict_row) as lookup:
                         lookup.execute(
-                            "select * from saving_record "
-                            "where tenant_id = %s and purchase_record_id = %s",
-                            (member.tenant_id, purchase["id"]),
+                            "select * from purchase_record "
+                            "where tenant_id = %s and idempotency_key = %s",
+                            (member.tenant_id, idempotency_key),
                         )
-                        saving = dict(lookup.fetchone())
-                    return (
-                        PurchaseOutcomeCreated(
-                            purchase_record=_purchase(purchase), saving_record=_saving(saving)
-                        ),
-                        False,
+                        replay = lookup.fetchone()
+                if replay is None:
+                    if exc.diag.constraint_name == "purchase_record_purchase_order_line_key":
+                        raise ConflictError(
+                            details={"reason": "purchase_order_line_already_recorded"}
+                        ) from exc
+                    raise
+                purchase = dict(replay)
+                with conn.cursor(row_factory=dict_row) as lookup:
+                    lookup.execute(
+                        "select * from saving_record "
+                        "where tenant_id = %s and purchase_record_id = %s",
+                        (member.tenant_id, purchase["id"]),
                     )
-                purchase = dict(cur.fetchone())
-                cur.execute(
-                    """
-                    insert into saving_record (
-                      tenant_id, purchase_record_id, workspace_product_id, supplier_id,
-                      status, baseline_policy, baseline_source_landed_cost_ids,
-                      baseline_source_po_line_ids, baseline_unit_price_amount,
-                      baseline_unit_price_currency,
-                      baseline_value_amount, baseline_value_currency, actual_value_amount,
-                      actual_value_currency, delta_amount, delta_currency, calculation_version,
-                      calculation_inputs, recorded_by
-                    ) values (
-                      %(tenant_id)s, %(purchase_record_id)s, %(workspace_product_id)s,
-                      %(supplier_id)s, 'pending', %(baseline_policy)s,
-                      %(baseline_source_landed_cost_ids)s, %(baseline_source_po_line_ids)s,
-                      %(baseline_unit_price_amount)s,
-                      %(baseline_unit_price_currency)s, %(baseline_value_amount)s,
-                      %(baseline_value_currency)s, %(actual_value_amount)s,
-                      %(actual_value_currency)s, %(delta_amount)s, %(delta_currency)s,
-                      %(calculation_version)s, %(calculation_inputs)s, %(recorded_by)s
-                    )
-                    returning *
-                    """,
-                    {
-                        "tenant_id": member.tenant_id,
-                        "purchase_record_id": purchase["id"],
-                        "workspace_product_id": payload.workspace_product_id,
-                        "supplier_id": supplier_id,
-                        "baseline_policy": baseline.policy,
-                        "baseline_source_landed_cost_ids": baseline.source_landed_cost_ids,
-                        "baseline_source_po_line_ids": baseline.source_po_line_ids,
-                        "baseline_unit_price_amount": (
-                            None if baseline.unit_price is None else baseline.unit_price.amount
-                        ),
-                        "baseline_unit_price_currency": (
-                            None if baseline.unit_price is None else baseline.unit_price.currency
-                        ),
-                        "baseline_value_amount": (
-                            None if baseline.value is None else baseline.value.amount
-                        ),
-                        "baseline_value_currency": (
-                            None if baseline.value is None else baseline.value.currency
-                        ),
-                        "actual_value_amount": payload.total_paid.amount,
-                        "actual_value_currency": payload.total_paid.currency,
-                        "delta_amount": None if baseline.delta is None else baseline.delta.amount,
-                        "delta_currency": (
-                            None if baseline.delta is None else baseline.delta.currency
-                        ),
-                        "calculation_version": CALCULATION_VERSION,
-                        "calculation_inputs": Jsonb(baseline.calculation_inputs),
-                        "recorded_by": member.membership_id,
-                    },
+                    saving = dict(lookup.fetchone())
+                return (
+                    PurchaseOutcomeCreated(
+                        purchase_record=_purchase(purchase), saving_record=_saving(saving)
+                    ),
+                    False,
                 )
-                saving = dict(cur.fetchone())
             return (
                 PurchaseOutcomeCreated(
                     purchase_record=_purchase(purchase),
@@ -255,7 +183,7 @@ class SavingsService:
                     left join lateral (
                       select sr.id as saving_id
                       from purchase_record pr
-                      join saving_record sr on sr.purchase_record_id = pr.id
+                      join current_saving_record sr on sr.purchase_record_id = pr.id
                       where pr.purchase_order_line_id = pol.id
                       limit 1
                     ) recorded on true
@@ -311,7 +239,7 @@ class SavingsService:
                 cur.execute(
                     f"""
                     select *
-                    from saving_record {where}
+                    from current_saving_record {where}
                     order by recorded_at desc, id desc
                     limit %(limit)s offset %(offset)s
                     """,
@@ -331,6 +259,13 @@ class SavingsService:
             existing = _saving_row(conn, saving_id)
             if existing["status"] == "verified":
                 raise ConflictError(details={"reason": "saving_already_verified"})
+            # The row lock a withdraw or cancel takes first (lock_order_savings); decide after it.
+            # Only a pending saving can be locked for update, so none means another request
+            # verified it meanwhile.
+            if not _lock_pending_saving(conn, saving_id):
+                raise ConflictError(details={"reason": "saving_already_verified"})
+            if not _is_current(conn, saving_id):
+                raise ConflictError(details={"reason": "saving_reversed"})
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
                     """
@@ -351,6 +286,250 @@ def get_savings_service() -> SavingsService:
     return SavingsService()
 
 
+def record_submitted_order(
+    conn: object, *, tenant_id: UUID, recorded_by: UUID, purchase_order_id: UUID
+) -> int:
+    """Record a pending saving for each recordable line of a just-submitted order (ADR-029).
+
+    Runs inside the submit transaction. Each line gets the figures «Record outcome» would prefill,
+    so an automatic saving and a manual one for the same line are computed the same way.
+    """
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            select pol.id, pol.line_number, pol.description, pol.workspace_product_id,
+                   pol.ordered_quantity, pol.base_unit, pol.unit_price_amount,
+                   pol.unit_price_currency, pol.pack_base_quantity,
+                   pol.tax_amount, pol.tax_currency, po.supplier_id,
+                   (po.order_date::timestamp at time zone 'UTC') as ordered_at,
+                   prl.estimated_unit_price_source_landed_cost_id as landed_cost_id,
+                   null::uuid as saving_id
+            from purchase_order_line pol
+            join purchase_order po
+              on po.tenant_id = pol.tenant_id and po.id = pol.purchase_order_id
+            left join purchase_request_line prl
+              on prl.tenant_id = pol.tenant_id and prl.id = pol.source_request_line_id
+            where pol.tenant_id = %s and pol.purchase_order_id = %s
+            order by pol.line_number
+            """,
+            (tenant_id, purchase_order_id),
+        )
+        rows = [dict(row) for row in cur.fetchall()]
+    recorded = 0
+    for row in rows:
+        line = _prefill_line(row)
+        if not line.recordable or line.workspace_product_id is None:
+            continue
+        baseline = capture_baseline(
+            conn,
+            product_id=line.workspace_product_id,
+            quantity=line.quantity,
+            actual=line.total_paid,
+            base_unit=line.base_unit,
+            exclude_purchase_order_id=purchase_order_id,
+        )
+        try:
+            # A savepoint per line: a figure the ledger's columns can't hold (an extreme baseline
+            # from a tiny earlier pack) skips that line's saving instead of failing the submit.
+            with conn.transaction():
+                _insert_purchase_and_saving(
+                    conn,
+                    tenant_id=tenant_id,
+                    recorded_by=recorded_by,
+                    workspace_product_id=line.workspace_product_id,
+                    supplier_id=_uuid_or_none(row["supplier_id"]),
+                    quotation_line_id=None,
+                    match_decision_id=None,
+                    # The compared offer the request was priced from: evidence, and the
+                    # branch a report attributes the saving to.
+                    landed_cost_id=_uuid_or_none(row["landed_cost_id"]),
+                    purchase_order_line_id=line.purchase_order_line_id,
+                    quantity=line.quantity,
+                    base_unit=line.base_unit,
+                    unit_price=line.unit_price,
+                    total_paid=line.total_paid,
+                    delivery_result="ordered",
+                    ordered_at=row["ordered_at"],
+                    delivered_at=None,
+                    notes=None,
+                    idempotency_key=None,
+                    baseline=baseline,
+                    recording_source="order_submitted",
+                )
+        except psycopg.errors.NumericValueOutOfRange:
+            LOGGER.warning(
+                "automatic saving skipped: a figure is out of range",
+                extra={"purchase_order_line_id": str(line.purchase_order_line_id)},
+            )
+            continue
+        recorded += 1
+    return recorded
+
+
+def lock_order_savings(cur: object, *, tenant_id: UUID, purchase_order_id: UUID) -> None:
+    """Lock the current savings recorded from an order's lines (ADR-029).
+
+    Withdraw and cancel take these locks before deciding anything, and verification takes the same
+    row lock, so a saving can't be verified and reversed by two transactions at once.
+    """
+    cur.execute(
+        """
+        select sr.id
+        from saving_record sr
+        join purchase_record pr
+          on pr.tenant_id = sr.tenant_id and pr.id = sr.purchase_record_id
+        join purchase_order_line pol
+          on pol.tenant_id = pr.tenant_id and pol.id = pr.purchase_order_line_id
+        where pol.tenant_id = %(tenant_id)s and pol.purchase_order_id = %(order_id)s
+          and not exists (
+            select 1 from saving_reversal rv
+            where rv.tenant_id = sr.tenant_id and rv.saving_record_id = sr.id
+          )
+        order by sr.id
+        for update of sr
+        """,
+        {"tenant_id": tenant_id, "order_id": purchase_order_id},
+    )
+
+
+def savings_reversed_in_transaction(
+    cur: object, *, tenant_id: UUID, purchase_order_id: UUID
+) -> int:
+    """How many of the order's savings this transaction reversed.
+
+    The reversal itself is written by the purchase_order_reverses_savings trigger when the order is
+    cancelled or withdrawn (ADR-029); a reversal's ``reversed_at`` defaults to the transaction time.
+    """
+    cur.execute(
+        "select count(*) as reversed from saving_reversal "
+        "where tenant_id = %s and purchase_order_id = %s and reversed_at = now()",
+        (tenant_id, purchase_order_id),
+    )
+    row = cur.fetchone()
+    return int(row["reversed"] if isinstance(row, dict) else row[0])
+
+
+def _insert_purchase_and_saving(
+    conn: object,
+    *,
+    tenant_id: UUID,
+    recorded_by: UUID,
+    workspace_product_id: UUID,
+    supplier_id: UUID | None,
+    quotation_line_id: UUID | None,
+    match_decision_id: UUID | None,
+    landed_cost_id: UUID | None,
+    purchase_order_line_id: UUID | None,
+    quantity: Decimal,
+    base_unit: str,
+    unit_price: Money,
+    total_paid: Money,
+    delivery_result: str,
+    ordered_at: object,
+    delivered_at: object,
+    notes: str | None,
+    idempotency_key: UUID | None,
+    baseline: BaselineCapture,
+    recording_source: str = "manual",
+) -> tuple[dict[str, object], dict[str, object]]:
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            insert into purchase_record (
+              tenant_id, workspace_product_id, supplier_id, quotation_line_id,
+              match_decision_id, landed_cost_id, purchase_order_line_id, recorded_by,
+              quantity, base_unit,
+              unit_price_amount, unit_price_currency, total_paid_amount,
+              total_paid_currency, delivery_result, ordered_at, delivered_at, notes,
+              idempotency_key, recording_source
+            ) values (
+              %(tenant_id)s, %(workspace_product_id)s, %(supplier_id)s,
+              %(quotation_line_id)s, %(match_decision_id)s, %(landed_cost_id)s,
+              %(purchase_order_line_id)s, %(recorded_by)s, %(quantity)s, %(base_unit)s,
+              %(unit_price_amount)s,
+              %(unit_price_currency)s, %(total_paid_amount)s, %(total_paid_currency)s,
+              %(delivery_result)s, %(ordered_at)s, %(delivered_at)s, %(notes)s,
+              %(idempotency_key)s, %(recording_source)s
+            )
+            returning *
+            """,
+            {
+                "recording_source": recording_source,
+                "tenant_id": tenant_id,
+                "workspace_product_id": workspace_product_id,
+                "supplier_id": supplier_id,
+                "quotation_line_id": quotation_line_id,
+                "match_decision_id": match_decision_id,
+                "landed_cost_id": landed_cost_id,
+                "purchase_order_line_id": purchase_order_line_id,
+                "recorded_by": recorded_by,
+                "quantity": quantity,
+                "base_unit": base_unit,
+                "unit_price_amount": unit_price.amount,
+                "unit_price_currency": unit_price.currency,
+                "total_paid_amount": total_paid.amount,
+                "total_paid_currency": total_paid.currency,
+                "delivery_result": delivery_result,
+                "ordered_at": ordered_at,
+                "delivered_at": delivered_at,
+                "notes": notes,
+                "idempotency_key": idempotency_key,
+            },
+        )
+        purchase = dict(cur.fetchone())
+        cur.execute(
+            """
+            insert into saving_record (
+              tenant_id, purchase_record_id, workspace_product_id, supplier_id,
+              status, baseline_policy, baseline_source_landed_cost_ids,
+              baseline_source_po_line_ids, baseline_unit_price_amount,
+              baseline_unit_price_currency,
+              baseline_value_amount, baseline_value_currency, actual_value_amount,
+              actual_value_currency, delta_amount, delta_currency, calculation_version,
+              calculation_inputs, recorded_by
+            ) values (
+              %(tenant_id)s, %(purchase_record_id)s, %(workspace_product_id)s,
+              %(supplier_id)s, 'pending', %(baseline_policy)s,
+              %(baseline_source_landed_cost_ids)s, %(baseline_source_po_line_ids)s,
+              %(baseline_unit_price_amount)s,
+              %(baseline_unit_price_currency)s, %(baseline_value_amount)s,
+              %(baseline_value_currency)s, %(actual_value_amount)s,
+              %(actual_value_currency)s, %(delta_amount)s, %(delta_currency)s,
+              %(calculation_version)s, %(calculation_inputs)s, %(recorded_by)s
+            )
+            returning *
+            """,
+            {
+                "tenant_id": tenant_id,
+                "purchase_record_id": purchase["id"],
+                "workspace_product_id": workspace_product_id,
+                "supplier_id": supplier_id,
+                "baseline_policy": baseline.policy,
+                "baseline_source_landed_cost_ids": baseline.source_landed_cost_ids,
+                "baseline_source_po_line_ids": baseline.source_po_line_ids,
+                "baseline_unit_price_amount": (
+                    None if baseline.unit_price is None else baseline.unit_price.amount
+                ),
+                "baseline_unit_price_currency": (
+                    None if baseline.unit_price is None else baseline.unit_price.currency
+                ),
+                "baseline_value_amount": None if baseline.value is None else baseline.value.amount,
+                "baseline_value_currency": (
+                    None if baseline.value is None else baseline.value.currency
+                ),
+                "actual_value_amount": total_paid.amount,
+                "actual_value_currency": total_paid.currency,
+                "delta_amount": None if baseline.delta is None else baseline.delta.amount,
+                "delta_currency": None if baseline.delta is None else baseline.delta.currency,
+                "calculation_version": CALCULATION_VERSION,
+                "calculation_inputs": Jsonb(baseline.calculation_inputs),
+                "recorded_by": recorded_by,
+            },
+        )
+        saving = dict(cur.fetchone())
+    return purchase, saving
+
+
 def _recordable_order_line(conn: object, line_id: UUID) -> dict[str, object]:
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
@@ -361,6 +540,9 @@ def _recordable_order_line(conn: object, line_id: UUID) -> dict[str, object]:
             join purchase_order po
               on po.tenant_id = pol.tenant_id and po.id = pol.purchase_order_id
             where pol.id = %s
+            -- Held to commit: a cancel or withdraw (FOR UPDATE on the header) waits, or wins first
+            -- and this then sees the new status.
+            for share of po
             """,
             (line_id,),
         )
@@ -395,6 +577,10 @@ def _prefill_line(row: dict[str, object]) -> PurchaseOutcomePrefillLine:
         reason = "no_product"
     elif quantity <= 0:
         reason = "zero_quantity"
+    elif quantity >= MAX_RECORDABLE_QUANTITY:
+        # purchase_record.quantity is numeric(18, 6); the order line allows more packs than that
+        # many base units.
+        reason = "quantity_out_of_range"
     return PurchaseOutcomePrefillLine(
         purchase_order_line_id=UUID(str(row["id"])),
         line_number=int(row["line_number"]),
@@ -431,6 +617,21 @@ def _visible(conn: object, table: str, row_id: UUID, *, extra: str | None = None
 def _visible_optional(conn: object, table: str, row_id: UUID | None) -> None:
     if row_id is not None:
         _visible(conn, table, row_id)
+
+
+def _is_current(conn: object, saving_id: UUID) -> bool:
+    with conn.cursor() as cur:
+        cur.execute("select 1 from current_saving_record where id = %s", (saving_id,))
+        return cur.fetchone() is not None
+
+
+def _lock_pending_saving(conn: object, saving_id: UUID) -> bool:
+    with conn.cursor() as cur:
+        cur.execute(
+            "select 1 from saving_record where id = %s and status = 'pending' for update",
+            (saving_id,),
+        )
+        return cur.fetchone() is not None
 
 
 def _saving_row(conn: object, saving_id: UUID) -> dict[str, object]:

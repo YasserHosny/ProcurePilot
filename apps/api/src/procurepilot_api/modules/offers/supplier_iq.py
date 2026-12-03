@@ -349,7 +349,7 @@ def _fulfilment_metric(
     window_start: date,
     window_end: date,
 ) -> SupplierScoreMetric:
-    rows = source_data.purchase_records
+    rows = _settled(source_data.purchase_records)
     sample_count = len(rows)
     value: Decimal | None = None
     if sample_count >= MIN_SAMPLE_COUNT:
@@ -369,7 +369,8 @@ def _quality_metric(
     window_start: date,
     window_end: date,
 ) -> SupplierScoreMetric:
-    sample_count = len(source_data.purchase_records)
+    rows = _settled(source_data.purchase_records)
+    sample_count = len(rows)
     value: Decimal | None = None
     if sample_count >= MIN_SAMPLE_COUNT:
         issue_rate = Decimal(len(source_data.quality_issues)) / Decimal(sample_count)
@@ -377,7 +378,7 @@ def _quality_metric(
     return _metric(
         value=value,
         sample_count=sample_count,
-        source_ids=[*_ids(source_data.purchase_records), *_ids(source_data.quality_issues)],
+        source_ids=[*_ids(rows), *_ids(source_data.quality_issues)],
         window_start=window_start,
         window_end=window_end,
     )
@@ -670,6 +671,12 @@ def _record_audit_db(
         )
 
 
+def _settled(purchase_records: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Purchases whose delivery outcome is known. An «ordered» purchase (recorded when its order was
+    submitted, ADR-029) hasn't been delivered or failed yet, so it isn't scored."""
+    return [row for row in purchase_records if row["delivery_result"] != "ordered"]
+
+
 def _delivery_score(result: str) -> Decimal:
     return {
         "delivered": Decimal("1"),
@@ -753,7 +760,7 @@ def _decimal_string(value: Decimal) -> str:
 
 _SUPPLIER_PURCHASE_SQL = """
 select id, delivery_result, total_paid_amount, total_paid_currency, recorded_at
-from purchase_record
+from current_purchase_record
 where supplier_id = %(supplier_id)s
   and recorded_at >= %(window_start)s
   and recorded_at < %(window_end)s
@@ -762,7 +769,7 @@ order by recorded_at, id
 
 _TENANT_PURCHASE_SQL = """
 select id, supplier_id, total_paid_amount, total_paid_currency, recorded_at
-from purchase_record
+from current_purchase_record
 where recorded_at >= %(window_start)s
   and recorded_at < %(window_end)s
 order by recorded_at, id
@@ -842,8 +849,9 @@ order by lc.recorded_at, lc.id
 
 _SUPPLIER_SAVING_SQL = """
 select id, delta_amount, delta_currency, recorded_at
-from saving_record
-where supplier_id = %(supplier_id)s
+from current_saving_record
+where status = 'verified'
+  and supplier_id = %(supplier_id)s
   and recorded_at >= %(window_start)s
   and recorded_at < %(window_end)s
 order by recorded_at, id
@@ -851,8 +859,9 @@ order by recorded_at, id
 
 _TENANT_SAVING_SQL = """
 select id, supplier_id, delta_amount, delta_currency, recorded_at
-from saving_record
-where recorded_at >= %(window_start)s
+from current_saving_record
+where status = 'verified'
+  and recorded_at >= %(window_start)s
   and recorded_at < %(window_end)s
 order by recorded_at, id
 """

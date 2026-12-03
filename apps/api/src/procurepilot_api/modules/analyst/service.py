@@ -354,18 +354,21 @@ def _load_spend_savings(
             (member.tenant_id, supplier_id, supplier_id),
         )
         spend_rows = cur.fetchall()
-        # Savings: saving_record scoped by tenant + optional supplier. The realized
-        # saving is actual_value (what was actually paid/saved), not baseline.
+        # Savings: the money saved is the verified delta (baseline - actual). actual_value is the
+        # amount paid, and a pending saving (recorded when its order was submitted, ADR-029)
+        # isn't counted until a person verifies it.
         cur.execute(
             """
             select sr.id,
                    sr.workspace_product_id,
                    sr.supplier_id,
-                   sr.actual_value_amount,
-                   sr.actual_value_currency,
+                   sr.delta_amount,
+                   sr.delta_currency,
                    sr.recorded_at::date as recorded_on
-            from saving_record sr
+            from current_saving_record sr
             where sr.tenant_id = %s
+              and sr.status = 'verified'
+              and sr.delta_amount is not null
               and (%s::uuid is null or sr.supplier_id = %s::uuid)
             order by sr.recorded_at desc
             limit 500
@@ -391,8 +394,8 @@ def _load_spend_savings(
             id=UUID(str(r["id"])),
             product_id=UUID(str(r["workspace_product_id"])) if r["workspace_product_id"] else None,
             supplier_id=UUID(str(r["supplier_id"])) if r["supplier_id"] else None,
-            amount=Decimal(str(r["actual_value_amount"])),
-            currency=str(r["actual_value_currency"]),
+            amount=Decimal(str(r["delta_amount"])),
+            currency=str(r["delta_currency"]),
             recorded_on=_to_date(r["recorded_on"]),
         )
         for r in saving_rows

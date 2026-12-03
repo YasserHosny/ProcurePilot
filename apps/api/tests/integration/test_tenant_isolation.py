@@ -1693,6 +1693,253 @@ def test_verified_saving_record_is_immutable_to_every_role(
         conn.rollback()
 
 
+def _order_with_saving(
+    cur: psycopg.Cursor,
+    workspace: Workspace,
+    *,
+    status: str,
+    recording_source: str = "order_submitted",
+    with_saving: bool = True,
+) -> tuple[UUID, UUID]:
+    """A purchase order in `status` whose one line carries a pending saving (ADR-029).
+
+    Written as the table owner, as a fixture; returns (order id, saving id), or (order id, line id)
+    without a saving."""
+    order_id, line_id, purchase_id, saving_id = uuid4(), uuid4(), uuid4(), uuid4()
+    cur.execute("reset role")
+    cur.execute(
+        "insert into purchase_order (id,tenant_id,order_number,supplier_id,status,"
+        "order_date,total_amount,total_currency,tax_amount,tax_currency,"
+        "source_reference,created_by) "
+        "values (%s,%s,%s,%s,'submitted',current_date,10,'GBP',0,'GBP','pps-247',%s)",
+        (
+            order_id,
+            workspace.tenant_id,
+            f"PO-247-{uuid4().hex[:8]}",
+            workspace.supplier_id,
+            workspace.membership_id,
+        ),
+    )
+    cur.execute(
+        "insert into purchase_order_line (id,tenant_id,purchase_order_id,line_number,"
+        "workspace_product_id,description,ordered_quantity,base_unit,unit_price_amount,"
+        "unit_price_currency,tax_amount,tax_currency,line_total_amount,line_total_currency) "
+        "values (%s,%s,%s,1,%s,'line',1,'each',10,'GBP',0,'GBP',10,'GBP')",
+        (line_id, workspace.tenant_id, order_id, workspace.workspace_product_id),
+    )
+    if not with_saving:
+        cur.execute("update purchase_order set status = %s where id = %s", (status, order_id))
+        return order_id, line_id
+    cur.execute(
+        "insert into purchase_record (id,tenant_id,workspace_product_id,recorded_by,quantity,"
+        "base_unit,unit_price_amount,unit_price_currency,total_paid_amount,total_paid_currency,"
+        "delivery_result,purchase_order_line_id,recording_source) "
+        "values (%s,%s,%s,%s,1,'each',10,'GBP',10,'GBP','ordered',%s,%s)",
+        (
+            purchase_id,
+            workspace.tenant_id,
+            workspace.workspace_product_id,
+            workspace.membership_id,
+            line_id,
+            recording_source,
+        ),
+    )
+    cur.execute(
+        "insert into saving_record (id,tenant_id,purchase_record_id,workspace_product_id,"
+        "baseline_policy,actual_value_amount,actual_value_currency,calculation_version,"
+        "calculation_inputs,recorded_by) "
+        "values (%s,%s,%s,%s,'none_available',10,'GBP','test-fixture-v1','{}'::jsonb,%s)",
+        (
+            saving_id,
+            workspace.tenant_id,
+            purchase_id,
+            workspace.workspace_product_id,
+            workspace.membership_id,
+        ),
+    )
+    if status != "submitted":
+        # A fixture state, not a transition under test: skip the lifecycle guard for this write.
+        cur.execute("set local session_replication_role = replica")
+        cur.execute("update purchase_order set status = %s where id = %s", (status, order_id))
+        cur.execute("set local session_replication_role = default")
+    return order_id, saving_id
+
+
+def _reverse(
+    cur: psycopg.Cursor,
+    workspace: Workspace,
+    order_id: UUID,
+    saving_id: UUID,
+    reason: str = "order_cancelled",
+) -> None:
+    cur.execute(
+        "insert into saving_reversal (tenant_id,saving_record_id,purchase_order_id,reason,"
+        "reversed_by) values (%s,%s,%s,%s,%s)",
+        (workspace.tenant_id, saving_id, order_id, reason, workspace.membership_id),
+    )
+
+
+def test_saving_reversals_are_append_only_to_every_role(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """ADR-029: a reversal is outcome history (Constitution II): no role may change or remove it."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        order_id, saving_id = _order_with_saving(cur, alpha, status="cancelled")
+        act_as(cur, alpha)
+        _reverse(cur, alpha, order_id, saving_id)
+        cur.execute("select count(*) from current_saving_record where id = %s", (saving_id,))
+        assert cur.fetchone()[0] == 0
+
+        for statement in (
+            "update saving_reversal set reason = 'order_withdrawn' where saving_record_id = %s",
+            "delete from saving_reversal where saving_record_id = %s",
+        ):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
+                act_as(cur, alpha)
+                cur.execute(statement, (saving_id,))
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
+                cur.execute("set local role service_role")
+                cur.execute(statement, (saving_id,))
+            # The table owner holds every privilege; the trigger still refuses it.
+            with pytest.raises(psycopg.errors.RestrictViolation, match="append-only"):
+                with conn.transaction():
+                    cur.execute("reset role")
+                    cur.execute(statement, (saving_id,))
+        with pytest.raises(psycopg.errors.RestrictViolation, match="append-only"):
+            with conn.transaction():
+                cur.execute("reset role")
+                cur.execute("truncate saving_reversal")
+
+        # A reversed saving is final: not even its verification may change it.
+        with pytest.raises(psycopg.errors.RestrictViolation, match="reversed"):
+            with conn.transaction():
+                cur.execute("set local role service_role")
+                cur.execute(
+                    "update saving_record set status='verified', verified_at=now(), "
+                    "verified_by=%s where id = %s",
+                    (alpha.membership_id, saving_id),
+                )
+
+
+def test_a_saving_is_reversed_only_by_its_orders_cancellation_or_withdrawal(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """A member can't take a saving off the ledger without the order transition that does it."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        submitted, submitted_saving = _order_with_saving(cur, alpha, status="submitted")
+        manual_draft, manual_saving = _order_with_saving(
+            cur, alpha, status="draft", recording_source="manual"
+        )
+        cancelled, cancelled_saving = _order_with_saving(cur, alpha, status="cancelled")
+        refused = (
+            # The fixture's standalone saving: no order at all.
+            (submitted, alpha.saving_record_id, "order_cancelled"),
+            (submitted, submitted_saving, "order_cancelled"),
+            (manual_draft, manual_saving, "order_withdrawn"),
+            # The right saving, but naming another order.
+            (submitted, cancelled_saving, "order_cancelled"),
+            (cancelled, cancelled_saving, "order_withdrawn"),
+        )
+        for order_id, saving_id, reason in refused:
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
+                act_as(cur, alpha)
+                _reverse(cur, alpha, order_id, saving_id, reason)
+
+        act_as(cur, alpha)
+        _reverse(cur, alpha, cancelled, cancelled_saving)
+
+
+def test_cancelling_or_withdrawing_an_order_reverses_its_savings_on_any_write_path(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """The reversal is part of the status change itself (ADR-029), so an order cancelled or
+    withdrawn through the database API, not the app, can't leave its savings counting."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        withdrawn, withdrawn_saving = _order_with_saving(cur, alpha, status="submitted")
+        cancelled, cancelled_saving = _order_with_saving(cur, alpha, status="submitted")
+        act_as(cur, alpha)
+        cur.execute("update purchase_order set status = 'draft' where id = %s", (withdrawn,))
+        cur.execute("update purchase_order set status = 'cancelled' where id = %s", (cancelled,))
+
+        cur.execute(
+            "select saving_record_id, purchase_order_id, reason, reversed_by from saving_reversal "
+            "where saving_record_id in (%s, %s) order by reason",
+            (withdrawn_saving, cancelled_saving),
+        )
+        assert cur.fetchall() == [
+            (cancelled_saving, cancelled, "order_cancelled", alpha.membership_id),
+            (withdrawn_saving, withdrawn, "order_withdrawn", alpha.membership_id),
+        ]
+
+
+def test_another_workspaces_saving_reversals_are_invisible_and_unwritable(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, beta = workspaces
+    with conn.cursor() as cur:
+        beta_order, beta_saving = _order_with_saving(cur, beta, status="cancelled")
+        cur.execute("reset role")
+        _reverse(cur, beta, beta_order, beta_saving)
+
+        act_as(cur, alpha)
+        cur.execute(
+            "select count(*) from saving_reversal where saving_record_id = %s", (beta_saving,)
+        )
+        assert cur.fetchone()[0] == 0
+
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
+            act_as(cur, alpha)
+            _reverse(cur, beta, beta_order, beta_saving)
+        # Alpha's own tenant with Beta's saving and order: refused before any key is checked, so
+        # the error says nothing about whether they exist.
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
+            act_as(cur, alpha)
+            cur.execute(
+                "insert into saving_reversal (tenant_id,saving_record_id,purchase_order_id,"
+                "reason,reversed_by) values (%s,%s,%s,'order_cancelled',%s)",
+                (alpha.tenant_id, beta_saving, beta_order, alpha.membership_id),
+            )
+
+
+def test_purchase_records_are_written_only_by_owner_or_buyer_for_submitted_orders(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """Nothing may sit on a draft's line and block its submission, and a written record is never
+    changed or removed by a client (ADR-029)."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _draft_order, draft_line = _order_with_saving(cur, alpha, status="draft", with_saving=False)
+        viewer_user_id, _ = _insert_second_member(cur, alpha, role="viewer", label="viewer247")
+        record = (
+            "insert into purchase_record (tenant_id,workspace_product_id,recorded_by,quantity,"
+            "base_unit,unit_price_amount,unit_price_currency,total_paid_amount,"
+            "total_paid_currency,delivery_result,purchase_order_line_id) "
+            "values (%s,%s,%s,1,'each',1,'GBP',1,'GBP','ordered',%s)"
+        )
+
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
+            act_as(cur, alpha)
+            cur.execute(
+                record,
+                (alpha.tenant_id, alpha.workspace_product_id, alpha.membership_id, draft_line),
+            )
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
+            _act_as_role(cur, alpha, viewer_user_id, "viewer")
+            cur.execute(
+                record, (alpha.tenant_id, alpha.workspace_product_id, alpha.membership_id, None)
+            )
+        for statement in (
+            "update purchase_record set total_paid_amount = 1 where id = %s",
+            "delete from purchase_record where id = %s",
+        ):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
+                act_as(cur, alpha)
+                cur.execute(statement, (alpha.purchase_record_id,))
+
+
 def test_platform_invitations_are_unreadable_by_members(
     workspaces: tuple[psycopg.Connection, Workspace, Workspace],
 ) -> None:
