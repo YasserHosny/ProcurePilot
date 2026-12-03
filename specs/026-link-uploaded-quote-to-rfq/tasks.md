@@ -191,17 +191,19 @@ matched against the RFQ, with reminders blocked.
 **Goal**: linking adds the supplier as «Added manually»; never emailed or reminded.
 **Independent test**: spec US3; quickstart step 7.
 
-- [ ] T027 [P] [US3] Write failing tests in `apps/api/tests/integration/test_rfq_link_api.py`: after linking a
+- [x] T027 [P] [US3] Write failing tests in `apps/api/tests/integration/test_rfq_link_api.py`: after linking a
   non-recipient, `GET /rfq/{id}` lists the recipient with status `manual` and its reply; `POST /rfq/{id}/send`
   doesn't email it; reminder preview returns a blocked reason for it.
-- [ ] T028 [US3] (Literal already widened in Phase 2 so a manual row never fails validation) Add `manual` to `RfqRecipientStatus` in `modules/rfq/schemas.py` and wherever recipient status
+  In `test_rfq_link_api.py`: green on the Phase 2 code (send answers 422 nothing_to_send; the row stays `manual`).
+- [x] T028 [US3] (Literal already widened in Phase 2 so a manual row never fails validation) Add `manual` to `RfqRecipientStatus` in `modules/rfq/schemas.py` and wherever recipient status
   is mapped in `modules/rfq/service.py`. T027 goes green.
-- [ ] T029 [P] [US3] Write failing Karma specs in `apps/web/src/app/features/rfq/detail/detail.component.spec.ts`:
+- [x] T029 [P] [US3] Write failing Karma specs in `apps/web/src/app/features/rfq/detail/detail.component.spec.ts`:
   a `manual` recipient shows «Added manually», its reply state, no reminder action, and isn't counted as
   delivered in `recipientSummaryCounts`; then implement in
   `apps/web/src/app/features/rfq/detail/detail.component.{ts,html}` (`getRecipientReplyState` handles `manual`),
   the `RfqRecipient.status` type in `apps/web/src/app/features/rfq/rfq-api.ts`, and
   `rfq.detail.recipientStatus_manual` (en + ar).
+  Also `rfq.history.recipientStatus_manual` for the History popover. RFQ Karma: 373 passed.
 
 ---
 

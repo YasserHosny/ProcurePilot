@@ -361,7 +361,7 @@ export class DetailComponent implements OnInit {
     const rfqStatus = rfq?.status;
     const neededByDate = rfq?.needed_by_date;
 
-    if (recipient.status === 'draft' || recipient.status === 'failed') {
+    if (recipient.status === 'draft' || recipient.status === 'failed' || (recipient.status === 'manual' && responseCount === 0)) {
       return {
         status: 'not_delivered',
         icon: 'block',
@@ -371,7 +371,8 @@ export class DetailComponent implements OnInit {
       };
     }
 
-    if (recipient.status === 'sent' && responseCount > 0) {
+    // A supplier added by linking their quote (spec 026) always has that reply.
+    if ((recipient.status === 'sent' || recipient.status === 'manual') && responseCount > 0) {
       const formatted = this.formatService.formatNumber(responseCount);
       const label =
         responseCount > 1

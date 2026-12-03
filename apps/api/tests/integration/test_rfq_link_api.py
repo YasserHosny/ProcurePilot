@@ -296,3 +296,38 @@ async def test_a_review_save_keeps_the_rfq_link_in_its_answer(
     )
     assert saved.status_code == 200, saved.json()
     assert saved.json()["rfq_link"]["rfq_id"] == str(w.rfq_id)
+
+
+async def test_a_supplier_added_by_a_link_is_never_emailed_or_reminded(
+    committed: tuple[LinkWorkspace, LinkWorkspace], client: AsyncClient
+) -> None:
+    """Spec 026 US3 (T027): خضار القصيم wasn't sent the RFQ; linking their quote adds them."""
+    w, _ = committed
+    _act_as(w)
+    linked = await client.put(
+        f"/api/v1/quotations/{w.qassim_upload_id}/rfq-link",
+        json={"rfq_id": str(w.rfq_id)},
+        headers=AUTH,
+    )
+    assert linked.json()["recipient_added"] is True
+    detail = (await client.get(f"/api/v1/rfq/{w.rfq_id}", headers=AUTH)).json()
+    qassim = next(r for r in detail["recipients"] if r["supplier_id"] == str(w.qassim_id))
+    assert qassim["status"] == "manual"
+    assert qassim["response_count"] == 1
+    assert qassim["can_remind"] is False
+
+    preview = await client.get(
+        f"/api/v1/rfq/{w.rfq_id}/recipients/{qassim['id']}/reminder-preview", headers=AUTH
+    )
+    assert preview.status_code == 200
+    assert preview.json()["allowed"] is False
+
+    sent = await client.post(
+        f"/api/v1/rfq/{w.rfq_id}/send", headers={**AUTH, "Idempotency-Key": str(uuid4())}
+    )
+    assert sent.status_code == 422  # nothing to send: a manual recipient is never emailed
+    with psycopg.connect(TEST_DATABASE_URL or "", prepare_threshold=None) as conn:
+        status, outbound = conn.execute(
+            "select status, outbound_message_id from rfq_recipient where id = %s", (qassim["id"],)
+        ).fetchone()
+    assert (status, outbound) == ("manual", None)
