@@ -34,7 +34,7 @@ async function createDraftRfq(token: string, productId: string, supplierId: stri
     {
       lines: [{ workspace_product_id: productId, quantity: '5' }],
       recipient_supplier_ids: [supplierId],
-      needed_by_date: '2026-12-15',
+      needed_by_date: new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10),
       tenant_terms: 'Standard delivery terms',
     },
     { 'Idempotency-Key': randomUUID() },

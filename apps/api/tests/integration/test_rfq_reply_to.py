@@ -170,7 +170,7 @@ async def test_rfq_send_and_webhook_capture_full_chain(monkeypatch: pytest.Monke
         res = await client.post(
             "/rfq",
             json={
-                "needed_by_date": "2026-12-01",
+                "needed_by_date": str(date.today() + timedelta(days=7)),
                 "lines": [{"workspace_product_id": str(product_id), "quantity": "100"}],
                 "recipient_supplier_ids": [str(supplier_id)],
             },
@@ -280,7 +280,7 @@ async def test_rfq_send_without_tenant_email_config_sends_successfully() -> None
         res = await client.post(
             "/rfq",
             json={
-                "needed_by_date": "2026-12-01",
+                "needed_by_date": str(date.today() + timedelta(days=7)),
                 "lines": [{"workspace_product_id": str(product_id), "quantity": "100"}],
                 "recipient_supplier_ids": [str(supplier_id)],
             },
