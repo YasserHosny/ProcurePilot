@@ -189,7 +189,7 @@ def test_ordered_withdrawal_api_and_committed_spend(
             ws = make_workspace(cur, "demo30")
             requester = _make_member(cur, ws.tenant_id, f"requester-{uuid4()}", "buyer")
             other = _make_member(cur, ws.tenant_id, f"other-{uuid4()}", "buyer")
-            act_as_ledger_app(cur, ws)
+            act_as(cur, ws)
             branch = _make_branch(cur, ws)
             quote = make_extracted_quotation(cur, ws)
             request_id = _make_request(
@@ -205,6 +205,7 @@ def test_ordered_withdrawal_api_and_committed_spend(
                 (request_id,),
             )
             if po_status:
+                act_as_ledger_app(cur, ws)  # only the API writes orders (PPS-252)
                 cur.execute(
                     "insert into purchase_order "
                     "(tenant_id,order_number,supplier_id,status,order_date,total_amount,"
