@@ -169,3 +169,9 @@ class RfqLinkService:
         if len(awaiting) == 1:
             awaiting[0].suggested = True
         return items
+
+
+def get_rfq_link_service() -> RfqLinkService:
+    from procurepilot_api.config import get_settings
+
+    return RfqLinkService(get_settings())

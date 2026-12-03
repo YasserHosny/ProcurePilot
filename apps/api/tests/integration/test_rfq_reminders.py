@@ -127,6 +127,43 @@ def test_blocking_reason_and_preview(reminder: tuple, change: str, reason: str) 
     assert not FakeMailer.sent_messages
 
 
+def test_a_supplier_whose_quote_was_linked_has_replied(reminder: tuple) -> None:
+    """Spec 026: a WhatsApp quote linked to the RFQ counts as the reply; no reminder for it."""
+    client, rfq, recipient, member = reminder
+    document, quotation = uuid4(), uuid4()
+    with psycopg.connect(DB) as conn:
+        supplier = conn.execute(
+            "select supplier_id from rfq_recipient where id=%s", (recipient,)
+        ).fetchone()[0]
+        conn.execute(
+            "insert into document (id,tenant_id,storage_bucket,storage_path,mime_type,created_by) "
+            "values (%s,%s,'quotation-documents',%s,'image/jpeg',%s)",
+            (
+                document,
+                member.tenant_id,
+                f"tenants/{member.tenant_id}/quotations/{document}/whatsapp.jpg",
+                member.membership_id,
+            ),
+        )
+        conn.execute(
+            "insert into quotation (id,tenant_id,document_id,supplier_id,status) "
+            "values (%s,%s,%s,%s,'in_review')",
+            (quotation, member.tenant_id, document, supplier),
+        )
+    linked = client.put(
+        f"/api/v1/quotations/{quotation}/rfq-link",
+        json={"rfq_id": rfq},
+        headers={"Idempotency-Key": str(uuid4())},
+    )
+    assert linked.status_code == 200, linked.text
+    assert linked.json()["recipient_added"] is False
+    preview = client.get(path(rfq, recipient) + "-preview")
+    assert preview.json()["blocked_reason"] == "replied"
+    detail = client.get(f"/api/v1/rfq/{rfq}").json()
+    assert detail["recipients"][0]["remind_blocked_reason"] == "replied"
+    assert detail["rfq"]["status"] == "responded"
+
+
 def test_success_replay_headers_and_detail(reminder: tuple) -> None:
     client, rfq, recipient, _ = reminder
     preview = client.get(path(rfq, recipient) + "-preview")
