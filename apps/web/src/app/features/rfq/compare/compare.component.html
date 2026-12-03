@@ -213,6 +213,12 @@
             @if (coverageLabel(response); as coverage) {
               <span class="coverage-badge" data-testid="coverage-badge">{{ coverage }}</span>
             }
+            @if (quoteExpiredNote(response); as expiredNote) {
+              <p class="quote-expired-note" data-testid="quote-expired-note">
+                <mat-icon class="quote-expired-icon" aria-hidden="true">event_busy</mat-icon>
+                <span>{{ expiredNote }}</span>
+              </p>
+            }
             @if (response.quotation_status === 'refused') {
               <div role="status">
                 <strong>{{ 'rfq.compare.refused' | translate }}</strong>

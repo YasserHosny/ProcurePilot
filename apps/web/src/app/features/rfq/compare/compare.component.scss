@@ -374,6 +374,21 @@
   color: var(--pp-text-muted);
 }
 
+.quote-expired-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-block: 0 8px;
+  color: var(--pp-text-muted);
+}
+
+.quote-expired-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
+}
+
 .needed-by {
   display: flex;
   flex-direction: column;

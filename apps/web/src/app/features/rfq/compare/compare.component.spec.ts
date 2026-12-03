@@ -1455,6 +1455,43 @@ describe('CompareComponent (RFQ)', () => {
       expect(wafraRiceRow.querySelector('[data-testid="lowest-line-price"]')).toBeNull();
     });
 
+    // PPS-241: a reply whose quote has expired loses its landed costs; say so on its card.
+    it('notes an expired quote with its expiry date, in English and Arabic', () => {
+      const translate = TestBed.inject(TranslateService);
+      const formatService = TestBed.inject(FormatService);
+      const { respDahabi, respWafra, rfqLines } = createD8f7fb0cFixtures();
+      applyD8f7fb0cDetail(rfqLines);
+      const expired = { ...respDahabi, rfq_landed_costs: [], quote_expired: true, quote_expiry_date: '2026-11-10' };
+      component.responses.set([expired, respWafra]);
+      const noteIn = (index: number) =>
+        (fixture.nativeElement as HTMLElement).querySelectorAll('.response-card')[index]
+          .querySelector('[data-testid="quote-expired-note"] span');
+
+      for (const [lang, catalog] of [['en', enCatalog], ['ar', arCatalog]] as const) {
+        translate.setTranslation(lang, catalog, true);
+        translate.use(lang);
+        fixture.detectChanges();
+        const expected = (catalog.rfq.compare as Record<string, string>)['quoteExpired']
+          .replace('{{date}}', formatService.formatDate('2026-11-10'));
+        expect(noteIn(0)?.textContent?.trim()).toBe(expected);
+        expect(noteIn(1)).toBeNull();
+      }
+      expect((fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="lowest-line-price"]').length).toBe(0);
+    });
+
+    it('notes an expired quote without a printed expiry date', () => {
+      const translate = TestBed.inject(TranslateService);
+      translate.setTranslation('en', enCatalog, true);
+      translate.use('en');
+      const { respDahabi, respWafra, rfqLines } = createD8f7fb0cFixtures();
+      applyD8f7fb0cDetail(rfqLines);
+      component.responses.set([{ ...respDahabi, quote_expired: true, quote_expiry_date: null }, respWafra]);
+      fixture.detectChanges();
+
+      const note = (fixture.nativeElement as HTMLElement).querySelector('[data-testid="quote-expired-note"] span');
+      expect(note?.textContent?.trim()).toBe(enCatalog.rfq.compare.quoteExpiredUndated);
+    });
+
     it('per-line minima: quoted quantity differences do not block marks; a pending line still does', () => {
       const { respDahabi, respWafra, rfqLines } = createD8f7fb0cFixtures();
       applyD8f7fb0cDetail(rfqLines);

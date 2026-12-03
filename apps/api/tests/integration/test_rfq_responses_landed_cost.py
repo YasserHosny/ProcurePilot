@@ -483,6 +483,94 @@ def test_expired_landed_cost_and_unmatched_line_omit_entries() -> None:
     assert any(line.pending_match for line in resp2.lines)
 
 
+def test_expired_quote_is_flagged_with_its_expiry_date() -> None:
+    """A reply whose landed cost for an RFQ product has lapsed says so (PPS-241); a reply with a
+    newer, still-valid cost for that product does not."""
+    with psycopg.connect(TEST_DATABASE_URL or "", prepare_threshold=None) as conn:
+        with conn.cursor() as cur:
+            cur.execute("reset role")
+            tenant_id, user_id, membership_id = _seed_tenant(
+                cur, email_suffix=f"lc-exp-{uuid4().hex[:8]}"
+            )
+            ids = _seed_two_product_rfq(cur, tenant_id=tenant_id, membership_id=membership_id)
+            past = datetime.now(UTC) - timedelta(days=7)
+            cur.execute(
+                "update quotation set expiry_date = %s where id = %s",
+                (past.date(), ids["quot1_id"]),
+            )
+            cur.execute(
+                "update quotation set expiry_date = %s where id = %s",
+                (date.today() + timedelta(days=10), ids["quot2_id"]),
+            )
+            expired = {"valid_from": past - timedelta(days=30), "valid_to": past}
+            # Reply 1: product A has only an expired cost; product B is still valid.
+            _insert_landed_cost(
+                cur,
+                tenant_id=tenant_id,
+                quotation_line_id=ids["ql1_a"],
+                match_decision_id=ids["md1_a"],
+                quantity=Decimal("1"),
+                normalised_base_quantity=Decimal("10"),
+                unit_price_amount=Decimal("10"),
+                total_amount=Decimal("100"),
+                **expired,
+            )
+            _insert_landed_cost(
+                cur,
+                tenant_id=tenant_id,
+                quotation_line_id=ids["ql1_b"],
+                match_decision_id=ids["md1_b"],
+                quantity=Decimal("10"),
+                normalised_base_quantity=Decimal("10"),
+                unit_price_amount=Decimal("2"),
+                total_amount=Decimal("20"),
+            )
+            # Reply 2: product A has an expired v1 cost and a newer valid v2 one.
+            _insert_landed_cost(
+                cur,
+                tenant_id=tenant_id,
+                quotation_line_id=ids["ql2_a"],
+                match_decision_id=ids["md2_a"],
+                quantity=Decimal("3"),
+                normalised_base_quantity=Decimal("15"),
+                unit_price_amount=Decimal("9"),
+                total_amount=Decimal("27"),
+                recorded_at=past - timedelta(days=1),
+                **expired,
+            )
+            _insert_landed_cost(
+                cur,
+                tenant_id=tenant_id,
+                quotation_line_id=ids["ql2_a"],
+                match_decision_id=ids["md2_a"],
+                quantity=Decimal("3"),
+                normalised_base_quantity=Decimal("15"),
+                unit_price_amount=Decimal("9"),
+                total_amount=Decimal("27"),
+                rule_version="landed-cost-v2",
+            )
+            _insert_landed_cost(
+                cur,
+                tenant_id=tenant_id,
+                quotation_line_id=ids["ql2_b"],
+                match_decision_id=ids["md2_b"],
+                quantity=Decimal("10"),
+                normalised_base_quantity=Decimal("10"),
+                unit_price_amount=Decimal("2.5"),
+                total_amount=Decimal("25"),
+            )
+        conn.commit()
+
+    result = RfqService(get_settings()).list_responses(
+        member=_member(tenant_id, user_id, membership_id), rfq_id=ids["rfq_id"]
+    )
+    by_id = _by_response(result)
+    assert by_id[ids["resp1_id"]].quote_expired is True
+    assert by_id[ids["resp1_id"]].quote_expiry_date == past.date()
+    assert by_id[ids["resp2_id"]].quote_expired is False
+    assert by_id[ids["resp2_id"]].quote_expiry_date == date.today() + timedelta(days=10)
+
+
 def test_supplier_terms_apply_delivery_fee_and_expired() -> None:
     with psycopg.connect(TEST_DATABASE_URL or "", prepare_threshold=None) as conn:
         with conn.cursor() as cur:
