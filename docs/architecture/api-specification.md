@@ -1146,7 +1146,9 @@ later changes only `status`, `verified_at`, and `verified_by`.
   `ordered_at`, `delivered_at`, and `notes`.
 - With `purchase_order_line_id` the outcome is recorded from a purchase order line (submitted or
   later), the supplier defaults to the order's, the baseline excludes that purchase order, and
-  `ordered_at` is the order date (midnight UTC, as an automatic record), whatever the request sends.
+  `ordered_at` is the order date (midnight UTC, as an automatic record), whatever the request sends,
+  or `delivered_at` when that is earlier (a delivery in the first hours of the order date ahead of
+  UTC).
   The product may have been archived since the order was placed; without an order line it must be
   active.
 - With `corrects_saving_id` (the prefill's `recorded_saving_id` on a `correction` line; requires
@@ -1156,6 +1158,9 @@ later changes only `status`, `verified_at`, and `verified_by`.
   with any current saving is already recorded.
 - `unit_price` and `total_paid` are `Money { amount, currency }`; both currencies must match.
 - `delivery_result` is `ordered`, `partially_delivered`, `delivered`, `cancelled`, or `disputed`.
+- A retry with the same `Idempotency-Key` returns the recorded outcome before any other check, even
+  after the order is cancelled; a key already used for another outcome (another order line or
+  corrected saving) returns `409` `idempotency_key_reused`.
 - Returns `201` (or `200` on an idempotent replay) with `purchase_record` (including
   `recording_source`, `manual` or `order_submitted`), `saving_record`, and `reversed_saving_id`, the
   automatic saving it corrected, or `null`.
@@ -1164,8 +1169,8 @@ later changes only `status`, `verified_at`, and `verified_by`.
   cost, or purchase order line is not in the caller's workspace.
 - Returns `409` with `details.reason` `purchase_order_line_already_recorded` (the line has a current
   saving and the outcome doesn't correct it), `saving_changed` (the named saving was verified,
-  reversed or replaced since the form was filled), or `purchase_order_not_recordable` (the order is
-  not submitted or later).
+  reversed or replaced since the form was filled), `idempotency_key_reused`, or
+  `purchase_order_not_recordable` (the order is not submitted or later).
 - Returns `422` when validation fails, including `details.currency =
   "unit_price_total_paid_mismatch"`, `details.purchase_order_line_id` of `product_mismatch`,
   `base_unit_mismatch`, or `supplier_mismatch`, and `details.corrects_saving_id =

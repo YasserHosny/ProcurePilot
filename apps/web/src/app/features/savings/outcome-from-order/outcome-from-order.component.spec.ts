@@ -259,6 +259,7 @@ describe('OutcomeFromOrderComponent', () => {
     component.load();
     component.update(0, { include: true, quantity: '58', total: '319' });
     component.update(1, { include: true, quantity: '20', total: '100' });
+    component.deliveryResult.set('disputed');
     // Line 3 was withdrawn and submitted again meanwhile: it now has another saving.
     api.getPurchasePrefill.and.returnValue(
       of({ ...prefill, lines: [automatic, { ...other, recorded_saving_id: 'saving-newer' }] }),
@@ -278,6 +279,7 @@ describe('OutcomeFromOrderComponent', () => {
     const [kept, reset] = component.lines();
     expect([kept.include, kept.quantity, kept.total]).toEqual([true, '58', '319']);
     expect([reset.include, reset.quantity, reset.total]).toEqual([false, '60', '330']);
+    expect(component.deliveryResult()).toBe('disputed');
   });
 
   it('explains when a saving changed since the page was opened', () => {

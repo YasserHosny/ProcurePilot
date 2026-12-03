@@ -413,7 +413,54 @@ def test_a_stale_correction_is_not_answered_with_another_lines_outcome(case: Ord
             idempotency_key=key,
         )
 
-    assert raised.value.details == {"reason": "saving_changed"}
+    assert raised.value.details == {"reason": "idempotency_key_reused"}
+
+
+def test_a_key_reused_for_another_line_corrects_nothing(case: OrderCase) -> None:
+    first, second = case.create(), case.create()
+    case.submit(first)
+    case.submit(second)
+    [first_line] = case.savings.purchase_prefill(member=case.member, purchase_order_id=first).lines
+    [second_line] = case.savings.purchase_prefill(
+        member=case.member, purchase_order_id=second
+    ).lines
+    key = uuid4()
+    case.savings.record_purchase(
+        member=case.member,
+        payload=_outcome(first_line, quantity="4", total="48.00"),
+        idempotency_key=key,
+    )
+
+    with pytest.raises(ConflictError) as raised:
+        case.savings.record_purchase(
+            member=case.member,
+            payload=_outcome(second_line, quantity="4", total="48.00"),
+            idempotency_key=key,
+        )
+
+    assert raised.value.details == {"reason": "idempotency_key_reused"}
+    assert second_line.recorded_saving_id in case.ledger()
+
+
+def test_a_correction_is_replayed_after_its_order_is_cancelled(case: OrderCase) -> None:
+    """The response was lost and the order cancelled before the retry: the retry still gets the
+    outcome that was recorded."""
+    order_id = case.create()
+    case.submit(order_id)
+    [line] = case.savings.purchase_prefill(member=case.member, purchase_order_id=order_id).lines
+    key = uuid4()
+    payload = _outcome(line, quantity="4", total="48.00")
+    first, _ = case.savings.record_purchase(
+        member=case.member, payload=payload, idempotency_key=key
+    )
+    case.cancel(order_id)
+
+    replay, created = case.savings.record_purchase(
+        member=case.member, payload=payload, idempotency_key=key
+    )
+
+    assert not created
+    assert replay.saving_record.id == first.saving_record.id
 
 
 def test_an_outcome_from_an_order_line_is_dated_by_the_order(case: OrderCase) -> None:
@@ -436,6 +483,28 @@ def test_an_outcome_from_an_order_line_is_dated_by_the_order(case: OrderCase) ->
     assert outcome.purchase_record.ordered_at == datetime.combine(
         case.payload.order_date, time(), tzinfo=UTC
     )
+
+
+def test_a_delivery_in_the_first_hours_of_the_order_date_is_accepted(case: OrderCase) -> None:
+    """01:00 in Cairo on the order date is 23:00 UTC the day before: still not before the order."""
+    order_id = case.create()
+    case.submit(order_id)
+    [line] = case.savings.purchase_prefill(member=case.member, purchase_order_id=order_id).lines
+    cairo = timezone(timedelta(hours=2))
+    delivered = datetime.combine(case.payload.order_date, time(1), tzinfo=cairo)
+
+    outcome, created = case.savings.record_purchase(
+        member=case.member,
+        payload=_outcome(line, quantity="4", total="48.00").model_copy(
+            update={
+                "ordered_at": datetime.combine(case.payload.order_date, time(), tzinfo=cairo),
+                "delivered_at": delivered,
+            }
+        ),
+    )
+
+    assert created
+    assert outcome.purchase_record.ordered_at <= outcome.purchase_record.delivered_at
 
 
 def test_a_saving_for_a_product_archived_since_can_be_corrected(case: OrderCase) -> None:

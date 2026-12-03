@@ -5,7 +5,7 @@ import json
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import date
+from datetime import UTC, date
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
 
@@ -63,6 +63,10 @@ class SavingsService:
                 details={"corrects_saving_id": "requires_purchase_order_line_id"}
             )
         with _authenticated_db(self._settings, member) as conn, _as_ledger_app(conn):
+            # A retry answers with what was recorded, even if the order has moved on since.
+            replay = _replay(conn, member.tenant_id, idempotency_key)
+            if replay is not None:
+                return _same_outcome(replay, payload), False
             _visible(
                 conn,
                 "workspace_product",
@@ -96,8 +100,14 @@ class SavingsService:
                     )
                 source_order_id = order_line["purchase_order_id"]
                 # Dated by the order, as an automatic record is, whatever time zone the client
-                # sent its date in: bill matching compares calendar dates.
+                # sent its date in: bill matching compares calendar dates. A delivery in the first
+                # hours of the order date in a zone ahead of UTC is still not before the order.
                 ordered_at = order_line["ordered_at"]
+                delivered_at = payload.delivered_at
+                if delivered_at is not None and delivered_at.tzinfo is None:
+                    delivered_at = delivered_at.replace(tzinfo=UTC)  # as the database reads it
+                if delivered_at is not None and delivered_at < ordered_at:
+                    ordered_at = delivered_at
                 if payload.corrects_saving_id is not None:
                     reversed_saving_id = _reverse_automatic_saving_for_correction(
                         conn,
@@ -108,16 +118,10 @@ class SavingsService:
                         saving_id=payload.corrects_saving_id,
                     )
                     if reversed_saving_id is None:
+                        # The same correction, committed by a concurrent retry while this waited.
                         replay = _replay(conn, member.tenant_id, idempotency_key)
-                        # Only the same correction, retried: a key reused for another outcome
-                        # doesn't answer this one.
-                        if (
-                            replay is not None
-                            and replay.purchase_record.purchase_order_line_id
-                            == payload.purchase_order_line_id
-                            and replay.reversed_saving_id == payload.corrects_saving_id
-                        ):
-                            return replay, False
+                        if replay is not None:
+                            return _same_outcome(replay, payload), False
                         raise ConflictError(details={"reason": "saving_changed"})
             baseline = capture_baseline(
                 conn,
@@ -158,7 +162,7 @@ class SavingsService:
                             details={"reason": "purchase_order_line_already_recorded"}
                         ) from exc
                     raise
-                return replay, False
+                return _same_outcome(replay, payload), False
             if reversed_saving_id is not None:
                 _audit(conn, member, "savings.saving_corrected", source_order_id)
             return (
@@ -513,6 +517,21 @@ def _replay(
         saving_record=_saving(saving),
         reversed_saving_id=_corrected_saving_id(conn, purchase),
     )
+
+
+def _same_outcome(
+    replay: PurchaseOutcomeCreated, payload: PurchaseOutcomeCreate
+) -> PurchaseOutcomeCreated:
+    """`replay` if it is the outcome `payload` asks for: same order line, same corrected saving.
+
+    A key reused for another outcome answers nothing (409 idempotency_key_reused).
+    """
+    if (
+        replay.purchase_record.purchase_order_line_id != payload.purchase_order_line_id
+        or replay.reversed_saving_id != payload.corrects_saving_id
+    ):
+        raise ConflictError(details={"reason": "idempotency_key_reused"})
+    return replay
 
 
 def _corrected_saving_id(conn: object, purchase: dict[str, object]) -> UUID | None:

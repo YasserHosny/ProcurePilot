@@ -35,7 +35,9 @@ paths:
         non-cancelled order (409 purchase_order_not_recordable). An outcome naming
         corrects_saving_id replaces that saving while it is still the line's automatic pending
         saving: it is reversed (reason corrected) in the same transaction and returned as
-        reversed_saving_id; otherwise 409 saving_changed (PPS-250, ADR-029).
+        reversed_saving_id; otherwise 409 saving_changed (PPS-250, ADR-029). A retry with the
+        same Idempotency-Key returns the recorded outcome before any other check; a key used for
+        another outcome returns 409 idempotency_key_reused.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:

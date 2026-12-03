@@ -117,7 +117,7 @@ export class OutcomeFromOrderComponent implements OnInit {
     this.savingsApi.getPurchasePrefill(this.orderId).subscribe({
       next: (value) => {
         this.prefill.set(value);
-        this.deliveryResult.set(value.delivery_result);
+        if (!keepEdits) this.deliveryResult.set(value.delivery_result);
         // A reload after a failed save keeps what was entered on a line that is still recordable
         // against the same saving; a line saved meanwhile, or whose saving changed, starts afresh.
         const previous = new Map(
