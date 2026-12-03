@@ -42,7 +42,9 @@ export interface EditableOutcomeLine {
 /**
  * Records purchase outcomes from a purchase order (demo finding 22): one line per PO line,
  * pre-filled in base units by the API (ADR-020) and editable before saving. Each line is sent to
- * POST /purchases linked to its PO line, so the savings baseline excludes this order.
+ * POST /purchases linked to its PO line, so the savings baseline excludes this order. A line whose
+ * saving was recorded automatically on submit and is still pending starts unticked: ticking it
+ * replaces that saving with the figures entered (PPS-250).
  */
 @Component({
   selector: 'app-outcome-from-order',
@@ -108,20 +110,37 @@ export class OutcomeFromOrderComponent implements OnInit {
     this.load();
   }
 
-  load(): void {
+  /** `keepEdits`: the reload after a failed save, which keeps what was entered (see below). */
+  load(keepEdits = false): void {
     if (!this.orderId) return;
     this.isLoading.set(true);
     this.savingsApi.getPurchasePrefill(this.orderId).subscribe({
       next: (value) => {
         this.prefill.set(value);
-        this.deliveryResult.set(value.delivery_result);
+        if (!keepEdits) this.deliveryResult.set(value.delivery_result);
+        // A reload after a failed save keeps what was entered on a line that is still recordable
+        // against the same saving; a line saved meanwhile, or whose saving changed, starts afresh.
+        const previous = new Map(
+          keepEdits ? this.lines().map((edit) => [edit.line.purchase_order_line_id, edit]) : [],
+        );
         this.lines.set(
-          value.lines.map((line) => ({
-            line,
-            include: line.recordable,
-            quantity: trimDecimal(line.quantity),
-            total: trimDecimal(line.total_paid.amount),
-          })),
+          value.lines.map((line) => {
+            const kept = previous.get(line.purchase_order_line_id);
+            if (
+              kept &&
+              line.recordable &&
+              kept.line.recordable &&
+              kept.line.recorded_saving_id === line.recorded_saving_id
+            ) {
+              return { ...kept, line };
+            }
+            return {
+              line,
+              include: line.recordable && !line.correction,
+              quantity: trimDecimal(line.quantity),
+              total: trimDecimal(line.total_paid.amount),
+            };
+          }),
         );
         this.isLoading.set(false);
       },
@@ -197,7 +216,7 @@ export class OutcomeFromOrderComponent implements OnInit {
         error: (err: unknown) => {
           this.isSubmitting.set(false);
           this.errorMessage.set(this.messageFor(err, 'savings.fromOrder.saveError'));
-          this.load();
+          this.load(true);
         },
       });
   }
@@ -215,6 +234,7 @@ export class OutcomeFromOrderComponent implements OnInit {
       delivery_result: this.deliveryResult(),
       ordered_at: toLocalMidnightIsoOrNull(order.order_date),
       notes: null,
+      ...(edit.line.correction ? { corrects_saving_id: edit.line.recorded_saving_id } : {}),
     };
   }
 
@@ -236,6 +256,9 @@ export class OutcomeFromOrderComponent implements OnInit {
       }
       if (reason === 'purchase_order_line_already_recorded') {
         return this.translate.instant('savings.fromOrder.alreadyRecorded');
+      }
+      if (reason === 'saving_changed') {
+        return this.translate.instant('savings.fromOrder.savingChanged');
       }
     }
     return this.translate.instant(fallbackKey);

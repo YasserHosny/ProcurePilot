@@ -212,6 +212,93 @@ describe('OutcomeFromOrderComponent', () => {
     expect(router.navigate).toHaveBeenCalledWith(['/savings']);
   });
 
+  // PPS-250: a saving recorded on submit can be corrected while it is pending.
+  it('leaves an automatically recorded line unticked, explains it, and records it when ticked', async () => {
+    const automatic = {
+      ...prefill.lines[0],
+      recorded_saving_id: 'saving-auto',
+      correction: true,
+    };
+    api.getPurchasePrefill.and.returnValue(of({ ...prefill, lines: [automatic, prefill.lines[1]] }));
+    const translate = TestBed.inject(TranslateService);
+    translate.setTranslation('en', enCatalog, true);
+    translate.setTranslation('ar', arCatalog, true);
+    component.load();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const note = () =>
+      (fixture.nativeElement as HTMLElement).querySelector('[data-testid="line-correction"]')?.textContent ?? '';
+
+    expect(component.lines().map((l) => l.include)).toEqual([false, false]);
+    expect(note()).toContain('Recorded automatically when the order was submitted.');
+    expect(note()).toContain('View saving');
+    translate.use('ar');
+    fixture.detectChanges();
+    expect(note()).toContain('سُجّل تلقائياً عند إرسال الأمر.');
+
+    spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+    component.update(0, { include: true, quantity: '58', total: '319' });
+    component.submit();
+
+    const [body] = api.recordPurchase.calls.mostRecent().args;
+    expect(body.purchase_order_line_id).toBe('line-1');
+    expect(body.corrects_saving_id).toBe('saving-auto');
+    expect(body.total_paid).toEqual({ amount: '319', currency: 'EGP' });
+  });
+
+  it('keeps edits on lines that did not change when a save fails and the form reloads', () => {
+    const automatic = { ...prefill.lines[0], recorded_saving_id: 'saving-auto', correction: true };
+    const other = {
+      ...prefill.lines[0],
+      purchase_order_line_id: 'line-3',
+      line_number: 3,
+      recorded_saving_id: 'saving-other',
+      correction: true,
+    };
+    api.getPurchasePrefill.and.returnValue(of({ ...prefill, lines: [automatic, other] }));
+    component.load();
+    component.update(0, { include: true, quantity: '58', total: '319' });
+    component.update(1, { include: true, quantity: '20', total: '100' });
+    component.deliveryResult.set('disputed');
+    // Line 3 was withdrawn and submitted again meanwhile: it now has another saving.
+    api.getPurchasePrefill.and.returnValue(
+      of({ ...prefill, lines: [automatic, { ...other, recorded_saving_id: 'saving-newer' }] }),
+    );
+    api.recordPurchase.and.returnValue(
+      throwError(
+        () =>
+          new HttpErrorResponse({
+            status: 409,
+            error: { code: 'conflict', message: 'x', details: { reason: 'saving_changed' }, trace_id: 't' },
+          }),
+      ),
+    );
+
+    component.submit();
+
+    const [kept, reset] = component.lines();
+    expect([kept.include, kept.quantity, kept.total]).toEqual([true, '58', '319']);
+    expect([reset.include, reset.quantity, reset.total]).toEqual([false, '60', '330']);
+    expect(component.deliveryResult()).toBe('disputed');
+  });
+
+  it('explains when a saving changed since the page was opened', () => {
+    TestBed.inject(TranslateService).setTranslation('en', enCatalog, true);
+    api.recordPurchase.and.returnValue(
+      throwError(
+        () =>
+          new HttpErrorResponse({
+            status: 409,
+            error: { code: 'conflict', message: 'x', details: { reason: 'saving_changed' }, trace_id: 't' },
+          }),
+      ),
+    );
+    component.submit();
+    expect(component.errorMessage()).toBe(
+      'A saving on this order changed since the page was opened. Check the lines below and save again.',
+    );
+  });
+
   it('blocks saving an invalid quantity', () => {
     component.update(0, { quantity: '0' });
     expect(component.canSubmit()).toBeFalse();

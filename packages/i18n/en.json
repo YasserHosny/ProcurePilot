@@ -2343,7 +2343,9 @@
       "saveError": "Some outcomes could not be saved. Saved lines are marked below; try the rest again.",
       "notRecordable": "Outcomes can only be recorded for a submitted, confirmed or received order.",
       "alreadyRecorded": "An outcome was already recorded for one of these order lines.",
+      "savingChanged": "A saving on this order changed since the page was opened. Check the lines below and save again.",
       "viewSaving": "View saving",
+      "correction": "Recorded automatically when the order was submitted. Tick to replace it with the figures below.",
       "reasons": {
         "no_product": "Not linked to a catalogue product",
         "zero_quantity": "Nothing ordered on this line",

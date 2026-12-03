@@ -657,8 +657,9 @@ Reached from **Record Purchase** on any Smart Compare offer, or **+ Record Purch
 | 1 | **Baseline note** | Savings are measured against the last purchase-order price for each product, excluding this order. |
 | 2 | **Delivery Outcome** | Pre-selected from the order status (Ordered, Partially Delivered, or Delivered); change it if needed. |
 | 3 | **One line per order line** | Each line shows the pack conversion (e.g. "2 × pack of 30 piece = 60 piece"), with the quantity in base units and the total paid (excluding tax) pre-filled without trailing zeros (e.g. «675», «1230») and editable; the value shown is the value saved. Untick a line to skip it. |
-| 4 | **Lines that cannot be recorded** | Lines not linked to a catalogue product, with nothing ordered, or already recorded are greyed out; an already-recorded line links to its saving. Since submitting an order records its savings, an order submitted after this change shows every product line as already recorded. |
-| 5 | **Save outcomes** | Records one purchase outcome per selected line, each linked to its order line. A line holds one current saving. Withdrawing an order and submitting it again records fresh savings; a cancelled order can't be recorded again, and its reversed savings stay in its history. |
+| 4 | **Lines that cannot be recorded** | Lines not linked to a catalogue product, with nothing ordered, or already recorded are greyed out; an already-recorded line links to its saving. |
+| 5 | **Correcting an automatic saving** | Submitting an order records a pending saving for each product line. Such a line reads «Recorded automatically when the order was submitted» and starts unticked. To enter what was really delivered or paid, tick it and edit the quantity or total: saving replaces the automatic saving with yours, and the automatic one stays in the saving's history, no longer counted. Once a saving is verified, or recorded by hand, the line is already recorded and can't be changed here. |
+| 6 | **Save outcomes** | Records one purchase outcome per selected line, each linked to its order line. A line holds one current saving. Withdrawing an order and submitting it again records fresh savings; a cancelled order can't be recorded again, and its reversed savings stay in its history. |
 
 ### Saving Evidence & Calculation
 

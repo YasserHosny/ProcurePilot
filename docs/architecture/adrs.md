@@ -786,10 +786,9 @@
     with a known delivery outcome. An `ordered` purchase, which is what submitting records, is an open
     order, not a failed delivery. Spend still counts it.
 - **Consequences:** Every reader of savings or purchases must choose the view or the table on purpose,
-  as with ADR-022. «Record outcome» shows an auto-recorded line as already recorded, so a different
-  delivered quantity or price can't be entered until PPS-250 adds corrections (reverse + re-record).
-  Orders submitted before this shipped are not backfilled. A short delivery leaves the saving as
-  submitted until someone corrects it. New orders don't move the delivery score until PPS-251 scores
+  as with ADR-022. Orders submitted before this shipped are not backfilled. A short delivery leaves
+  the saving as submitted until someone corrects it through «Record outcome» (PPS-250, amendment
+  below). New orders don't move the delivery score until PPS-251 scores
   delivery from receipts. Owners and buyers can still submit an order directly through the database
   API, which records no savings (PPS-252), and a supplier bill matched to a purchase that is later
   reversed keeps its match (PPS-253). A reversed saving's evidence page still offers Verify (PPS-254).
@@ -809,3 +808,18 @@
   around them) and a transaction flag a trigger checks (any caller that can run SQL could set it).
   `check_privileges.py` (check 11) fails when a client role can write these tables or is a member of
   `ledger_app`.
+- **Amended 2026-12-03 (PPS-250):** an automatic saving can be corrected while it is pending.
+  «Record outcome» on such a line (the prefill marks it `correction`) names the saving it replaces
+  (`corrects_saving_id`), appends a `saving_reversal` with reason `corrected` and records the entered
+  figures as a new **manual** purchase record and pending saving, in one transaction; the original
+  stays in the history, unchanged, and the ledger counts the line once. The service takes the
+  saving's row lock (as verify, withdraw and cancel do) and decides after it: when the line's
+  automatic pending saving is no longer the one named (verified, reversed, or replaced by a withdraw
+  and resubmit since the form opened) it refuses with `saving_changed`. An outcome that names no
+  saving still finds the line already recorded. A verified saving, or a manual one, can't be
+  corrected this way. The insert policy allows
+  `corrected` only on an order submitted or later and not cancelled, for an automatic pending saving
+  recorded from that order's lines (migration `20261203190000`). The corrected saving is manual, so
+  it blocks a withdraw; cancelling reverses it like any other. `savings.saving_corrected` is audited
+  against the order. A supplier bill already matched to the corrected purchase keeps that match, as
+  after a cancel; PPS-253 covers both.

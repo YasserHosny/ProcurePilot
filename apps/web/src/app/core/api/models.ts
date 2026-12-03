@@ -1226,6 +1226,8 @@ export interface PurchaseOutcomeCreate {
   readonly ordered_at?: string | null;
   readonly delivered_at?: string | null;
   readonly notes?: string | null;
+  /** The line's automatic pending saving this outcome replaces, as the prefill showed it (PPS-250). */
+  readonly corrects_saving_id?: string | null;
 }
 
 export interface PurchaseRecord {
@@ -1246,6 +1248,8 @@ export interface PurchaseRecord {
   readonly recorded_by: string;
   readonly recorded_at: string;
   readonly notes?: string | null;
+  /** order_submitted: recorded automatically when its order was submitted (ADR-029). */
+  readonly recording_source?: 'manual' | 'order_submitted';
 }
 
 export interface SavingRecord {
@@ -1290,6 +1294,9 @@ export interface PurchaseOutcomePrefillLine {
     | 'already_recorded'
     | null;
   readonly recorded_saving_id: string | null;
+  /** The line's saving was recorded automatically on submit and is still pending: recording the
+   * line replaces it (PPS-250). */
+  readonly correction?: boolean;
 }
 
 export interface PurchaseOutcomePrefill {
@@ -1305,6 +1312,8 @@ export interface PurchaseOutcomePrefill {
 export interface PurchaseOutcomeCreated {
   readonly purchase_record: PurchaseRecord;
   readonly saving_record: SavingRecord;
+  /** The automatic pending saving this outcome corrected and reversed (PPS-250). */
+  readonly reversed_saving_id?: string | null;
 }
 
 export interface SavingList {
