@@ -169,7 +169,7 @@ since the 2026-10-24 move; the old `PP` key is in brackets.
 | P-220 | PPS-248 | P-221 | PPS-249 | P-222 | PPS-247 |
 | P-219 | PPS-246 | P-214 | PPS-240 | P-228 | PPS-255 |
 | P-223 | PPS-250 | P-224 | PPS-251 | P-225 | PPS-252 |
-| P-226 | PPS-253 | P-227 | PPS-254 | | |
+| P-226 | PPS-253 | P-227 | PPS-254 | P-229 | PPS-256 |
 | P-160 | PPS-184 | P-161 | PPS-185 | P-162 | PPS-186 |
 | P-163 | PPS-187 | P-164 | PPS-188 | P-165 | PPS-189 |
 | P-166 | PPS-190 | P-167 | PPS-191 | P-168 | PPS-192 |
@@ -433,6 +433,7 @@ PR → CI → merge → link PR on the PPS task. Refs are in the GTM plan's curr
 | [ ] P-225 | — | Order status and purchase/saving records written only through the API: a direct database write by an owner or buyer can submit without recording, race a verify or cancel, or label a manual record automatic (P-222 review, pre-existing class). High | — | — | To Do (PPS-252) |
 | [ ] P-226 | — | Bill matching: a bill matched to a purchase whose order is later cancelled keeps its match, and purchases are matched net while bills are gross (P-222 review). Medium | — | — | To Do (PPS-253) |
 | [ ] P-227 | — | Saving Evidence page shows «Pending» and Verify for a reversed saving; show the reversal instead (P-222 review). Low | — | — | To Do (PPS-254) |
+| [ ] P-229 | — | The analyst counts draft and cancelled purchase orders as spend (P-222 review, pre-existing); count sent orders only and submit the order `analyst-a11y.spec.ts` seeds. Low | — | — | To Do (PPS-256) |
 | [ ] P-219 | — | An uploaded quotation (WhatsApp photo, forwarded PDF) can't be linked to the RFQ it answers: only email ingestion creates an `rfq_response`, so the quote is left out of RFQ Responses, RFQ-aware matching (023), the guardrail and the split (024). «Link to RFQ» on upload and in review; the `rfq_response` insert is service_role-only today, so the buyer path needs an RLS insert policy or a security-definer function (in-house). Short spec first (owner, 2026-12-03): refuse once converted or cancelled, adding a non-recipient supplier, undoing a wrong link, suggesting the link. Medium | — | — | In Progress (PPS-246): spec 026 merged (#633); Phase 2 (migration 20261203100000, definer functions, link service, ADR-028) in review |
 
 ### E — Pilot environment
