@@ -60,7 +60,7 @@ REFERENCE_TABLES = (
 
 TABLE_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
 
-# tenant_email_config columns only the server writes (migration 20261201000100).
+# tenant_email_config columns only the server writes (migration 20261203120000).
 EMAIL_CONFIG_SERVER_COLUMNS = (
     "id",
     "tenant_id",

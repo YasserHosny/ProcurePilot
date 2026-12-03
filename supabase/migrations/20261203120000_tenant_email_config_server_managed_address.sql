@@ -1,4 +1,4 @@
--- 20261201000100_tenant_email_config_server_managed_address.sql — PPS-239
+-- 20261203120000_tenant_email_config_server_managed_address.sql — PPS-239
 --
 -- tenant_email_config.forwarding_address is server-managed. The API mints it from the workspace
 -- slug and its configured ingestion domain (modules/ingestion/service.py) and never takes it from
@@ -41,7 +41,7 @@ $$;
 
 comment on role ingestion_app is
   'The API''s own role for creating a workspace''s tenant_email_config row. Member of
-   authenticated; never granted to authenticator, so PostgREST cannot reach it. 20261201000100.';
+   authenticated; never granted to authenticator, so PostgREST cannot reach it. 20261203120000.';
 
 -- Member of authenticated: it keeps the SELECT grant, the select policy and the tenant helper
 -- functions the insert and its RETURNING rely on.
@@ -82,4 +82,4 @@ create policy tenant_email_config_owner_insert on tenant_email_config
 comment on column tenant_email_config.forwarding_address is
   'Server-managed: minted by the API as <tenant.slug>@<ingestion domain> and inserted as
    ingestion_app. No client role can set or change it, and it is unique whatever its case.
-   20261201000100.';
+   20261203120000.';

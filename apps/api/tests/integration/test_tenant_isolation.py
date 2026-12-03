@@ -2148,7 +2148,7 @@ def test_a_member_cannot_write_tenant_email_config_into_another_workspace(
             )
 
 
-# tenant_email_config.forwarding_address is server-managed (migration 20261201000100): the API
+# tenant_email_config.forwarding_address is server-managed (migration 20261203120000): the API
 # mints it from the workspace slug and inserts the row as `ingestion_app`, a role no client can
 # become. `authenticated` (what a token used directly against PostgREST gets) can neither insert
 # the row nor change the address afterwards.

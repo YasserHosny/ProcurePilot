@@ -1821,7 +1821,7 @@ RLS (enabled + forced): all active tenant members may `SELECT` (`tenant_email_co
 `tenant_id = current_tenant_id()`) to view settings and copy the workspace forwarding address. Mutation
 (`INSERT`, `UPDATE`, `DELETE`) is strictly restricted to the `owner` role via `tenant_email_config_owner_insert`,
 `tenant_email_config_owner_update`, and `tenant_email_config_owner_delete` (checking `tenant_id = current_tenant_id() and current_member_role() = 'owner'`).
-Since migration `20261201000100` the grants narrow that further. `authenticated` has no `INSERT`, and its `UPDATE`
+Since migration `20261203120000` the grants narrow that further. `authenticated` has no `INSERT`, and its `UPDATE`
 is a column grant: `enabled`, `domain_allowlist`, `daily_limit`, `spf_dkim_required` and `updated_at`. The row is
 inserted by `ingestion_app`, a member of `authenticated` that only the API's own `DATABASE_URL` connection can
 become (`set local role ingestion_app`; never granted to `authenticator`, the same pattern as `feedback_app`). Its
