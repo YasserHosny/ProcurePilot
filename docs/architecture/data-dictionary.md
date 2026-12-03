@@ -2448,7 +2448,7 @@ and every preparation is appended to `audit_event`.
 | `result` | jsonb | The first call's result (null for an unlink that found no link), returned on a replay |
 | `created_at` | timestamptz | Audit field; default `now()` |
 
-`RfqLinkRequest` (table `rfq_link_request`, 20261203120000) records each keyed `link_quotation_to_rfq` /
+`RfqLinkRequest` (table `rfq_link_request`, 20261203130000) records each keyed `link_quotation_to_rfq` /
 `unlink_quotation_from_rfq` call so a retry with the same `Idempotency-Key` gets the first answer and
 changes nothing (ADR-028). RLS is enabled and forced, and no client role has a grant: only the two
 functions read and write it.

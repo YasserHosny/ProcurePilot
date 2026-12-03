@@ -713,11 +713,11 @@
   - **Client guards on what a reply hangs on:** a recipient's tenant, RFQ and supplier can't be
     changed, and a recipient or an RFQ with a reply can't be deleted, by a client role. This also
     closes the same gap for emailed replies, which a creator could delete or re-point before.
-  - **Keyed retries (20261203120000):** `PUT`/`DELETE /quotations/{id}/rfq-link` pass their
+  - **Keyed retries (20261203130000):** `PUT`/`DELETE /quotations/{id}/rfq-link` pass their
     `Idempotency-Key` to keyed overloads of the two functions, which keep each key's first result in
     `rfq_link_request` (RLS forced, no client grant) and return it on a replay without changing
     anything, so a delayed retry can't move a link back or remove a newer one.
-  - **A supplier correction unlinks (20261203120000):** a `BEFORE UPDATE OF supplier_id` trigger on
+  - **A supplier correction unlinks (20261203130000):** a `BEFORE UPDATE OF supplier_id` trigger on
     `quotation` removes a member link with the change (audit `rfq.response_unlinked`,
     `reason: supplier_changed`, and a guardrail re-evaluation) and refuses the change for an emailed
     reply (`supplier_fixed_by_rfq_reply`) or a link a request uses (`link_in_use`).

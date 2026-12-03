@@ -1,4 +1,4 @@
--- 20261203120000_rfq_link_keys_and_supplier_change.sql — spec 026 US1 follow-up (PPS-246, ADR-028).
+-- 20261203130000_rfq_link_keys_and_supplier_change.sql — spec 026 US1 follow-up (PPS-246, ADR-028).
 --
 -- From the local review of the US1 diff:
 --
@@ -189,7 +189,7 @@ $$;
 comment on function quotation_supplier_change_unlinks() is
   'BEFORE UPDATE OF supplier_id on quotation: a member link is removed with the change (spec 026
    FR-013); an emailed RFQ reply''s supplier, and a link a request was prepared from, can''t change.
-   20261203120000.';
+   20261203130000.';
 
 revoke all on function quotation_supplier_change_unlinks() from public, anon, authenticated;
 

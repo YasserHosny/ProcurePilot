@@ -152,7 +152,7 @@ matched against the RFQ, with reminders blocked.
   `rfq_link`, the RFQ «responded» and the supplier «replied». Not covered here (it needs real extraction):
   authorizing the photo and seeing it in RFQ Responses — that is T024 (API) and the live run T038. First run
   (PDF bytes) passed locally against :8100/:4300 on the hosted demo DB, 2026-12-03, 46 s; the JPEG version
-  needs migration 20261203120000 on the target database and runs in CI.
+  needs migration 20261203130000 on the target database and runs in CI.
 
 ---
 
@@ -208,7 +208,7 @@ links. Supplier change rules (R6, owner-confirmed).
 - [ ] T030 [P] [US4] Write failing API tests in `apps/api/tests/integration/test_rfq_link_api.py`:
   `DELETE /quotations/{id}/rfq-link` removes a member link (204), is a no-op without one, refuses an
   email-thread link and a reviewed quote (409); `PUT` to another RFQ moves the link.
-- [ ] T031 [P] [US4] (Done early in US1: the supplier-change rule is a DB trigger, migration 20261203120000,
+- [ ] T031 [P] [US4] (Done early in US1: the supplier-change rule is a DB trigger, migration 20261203130000,
   tested in test_rfq_link.py and test_quotation_review.py; the web side remains) Write failing tests in `apps/api/tests/integration/test_quotation_review.py`: a
   `PATCH /quotations/{id}` supplier change removes a member link in the same request (audit
   `rfq.response_unlinked`); on an email-thread reply it is refused with 409 `supplier_fixed_by_rfq_reply` and
