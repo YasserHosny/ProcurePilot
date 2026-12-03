@@ -10,7 +10,7 @@
       "url": "https://github.com/YasserHosny/ProcurePilot.git",
       "provider": "github",
       "link_mode": "web",
-      "revision": "73deb00ca5fcda9551ab9607481bc3ad6d096667"
+      "revision": "6b176fba16b2b63f90797cac2ace5491f41d6d89"
     },
     "legend": {
       "entries": {
@@ -34,12 +34,21 @@
   },
   "lanes": [
     {
+      "id": "correction",
+      "label": "Correction (ADR-022)",
+      "variant": "exception"
+    },
+    {
       "id": "decision",
       "label": "Match decision"
     },
     {
       "id": "pipeline",
       "label": "Matching pipeline (per line)"
+    },
+    {
+      "id": "rfq",
+      "label": "RFQ fit (spec 023)"
     },
     {
       "id": "queue",
@@ -72,9 +81,44 @@
         },
         {
           "path": "apps/api/src/procurepilot_api/modules/matching/service.py",
-          "line": 84,
-          "end_line": 105,
+          "line": 109,
+          "end_line": 136,
           "label": "reviewed quotes only"
+        },
+        {
+          "path": "apps/api/src/procurepilot_api/modules/matching/service.py",
+          "line": 560,
+          "end_line": 608,
+          "label": "read RFQ lines, run lines"
+        }
+      ]
+    },
+    {
+      "id": "rfqfit",
+      "lane": "rfq",
+      "col": 1,
+      "type": "backend",
+      "label": "RFQ fit",
+      "sublabel": "line vs the RFQ's own lines",
+      "tag": "floor 0.30 · margin 0.15",
+      "sources": [
+        {
+          "path": "apps/api/src/procurepilot_api/modules/matching/rfq_fit.py",
+          "line": 113,
+          "end_line": 203,
+          "label": "fit_against_rfq"
+        },
+        {
+          "path": "apps/api/src/procurepilot_api/modules/matching/service.py",
+          "line": 641,
+          "end_line": 673,
+          "label": "unique fit kept first"
+        },
+        {
+          "path": "apps/api/src/procurepilot_api/config.py",
+          "line": 212,
+          "end_line": 217,
+          "label": "rfq fit floor + margin"
         }
       ]
     },
@@ -94,8 +138,8 @@
         },
         {
           "path": "apps/api/src/procurepilot_api/modules/matching/service.py",
-          "line": 511,
-          "end_line": 539,
+          "line": 674,
+          "end_line": 724,
           "label": "hit → automatic decision"
         }
       ]
@@ -105,26 +149,26 @@
       "lane": "pipeline",
       "col": 2,
       "type": "backend",
-      "label": "Similarity search",
+      "label": "Catalogue search",
       "sublabel": "trigram + embeddings",
       "tag": "embeddings stub by default",
       "sources": [
         {
           "path": "apps/api/src/procurepilot_api/modules/matching/search.py",
           "line": 37,
-          "end_line": 81,
+          "end_line": 79,
           "label": "build_similarity_candidates"
         },
         {
           "path": "apps/api/src/procurepilot_api/modules/matching/service.py",
-          "line": 540,
-          "end_line": 559,
-          "label": "persist ranked candidates"
+          "line": 725,
+          "end_line": 783,
+          "label": "RFQ scores + search, persisted"
         },
         {
           "path": "apps/api/src/procurepilot_api/config.py",
           "line": 209,
-          "end_line": 217,
+          "end_line": 223,
           "label": "trigram 0.30 · stub embeddings"
         }
       ]
@@ -135,13 +179,13 @@
       "col": 3,
       "type": "security",
       "label": "Route or accept",
-      "sublabel": "≥ 0.92 and clear lead",
+      "sublabel": "unique RFQ fit, or ≥ 0.92 + lead",
       "tag": "fuzzy auto-accept off",
       "sources": [
         {
           "path": "apps/api/src/procurepilot_api/modules/matching/service.py",
-          "line": 597,
-          "end_line": 642,
+          "line": 821,
+          "end_line": 887,
           "label": "_route_or_accept"
         },
         {
@@ -157,20 +201,26 @@
       "lane": "decision",
       "col": 4,
       "type": "database",
-      "label": "Match decision",
-      "sublabel": "line → workspace product",
+      "label": "Current decision",
+      "sublabel": "current_match_decision view",
       "sources": [
         {
           "path": "apps/api/src/procurepilot_api/modules/matching/service.py",
-          "line": 644,
-          "end_line": 680,
+          "line": 1022,
+          "end_line": 1078,
           "label": "automatic decision"
         },
         {
           "path": "apps/api/src/procurepilot_api/modules/matching/resolution_service.py",
-          "line": 139,
-          "end_line": 168,
+          "line": 241,
+          "end_line": 269,
           "label": "human decision + alias"
+        },
+        {
+          "path": "supabase/migrations/20261029000000_match_decision_supersession.sql",
+          "line": 79,
+          "end_line": 95,
+          "label": "view = chain heads"
         }
       ]
     },
@@ -184,15 +234,72 @@
       "sources": [
         {
           "path": "apps/api/src/procurepilot_api/modules/matching/resolution_service.py",
-          "line": 415,
-          "end_line": 468,
-          "label": "resolve task, landed cost"
+          "line": 856,
+          "end_line": 908,
+          "label": "resolve task, audit, landed cost"
         },
         {
           "path": "apps/api/src/procurepilot_api/modules/matching/service.py",
-          "line": 677,
-          "end_line": 680,
-          "label": "enqueue guardrail_eval"
+          "line": 1072,
+          "end_line": 1117,
+          "label": "guardrail + landed cost"
+        },
+        {
+          "path": "apps/api/src/procurepilot_api/modules/matching/resolution_service.py",
+          "line": 559,
+          "end_line": 564,
+          "label": "correction re-queues guardrail"
+        }
+      ]
+    },
+    {
+      "id": "correct",
+      "lane": "correction",
+      "col": 4,
+      "type": "frontend",
+      "label": "Buyer corrects",
+      "sublabel": "POST …/match/corrections",
+      "tag": "new row supersedes",
+      "sources": [
+        {
+          "path": "apps/api/src/procurepilot_api/modules/matching/router.py",
+          "line": 190,
+          "end_line": 205,
+          "label": "POST corrections"
+        },
+        {
+          "path": "apps/api/src/procurepilot_api/modules/matching/resolution_service.py",
+          "line": 360,
+          "end_line": 485,
+          "label": "insert superseding decision"
+        },
+        {
+          "path": "docs/architecture/adrs.md",
+          "line": 403,
+          "end_line": 434,
+          "label": "ADR-022"
+        }
+      ]
+    },
+    {
+      "id": "refused",
+      "lane": "correction",
+      "col": 5,
+      "type": "security",
+      "label": "Correction refused",
+      "sublabel": "409 line_on_purchase_request",
+      "sources": [
+        {
+          "path": "apps/api/src/procurepilot_api/modules/matching/resolution_service.py",
+          "line": 396,
+          "end_line": 409,
+          "label": "live request check"
+        },
+        {
+          "path": "docs/architecture/adrs.md",
+          "line": 429,
+          "end_line": 434,
+          "label": "withdraw request first"
         }
       ]
     },
@@ -206,15 +313,21 @@
       "sources": [
         {
           "path": "apps/api/src/procurepilot_api/modules/matching/service.py",
-          "line": 703,
-          "end_line": 760,
+          "line": 1120,
+          "end_line": 1176,
           "label": "_create_task"
         },
         {
           "path": "apps/api/src/procurepilot_api/modules/matching/router.py",
-          "line": 38,
-          "end_line": 64,
-          "label": "next task / queue"
+          "line": 43,
+          "end_line": 65,
+          "label": "next task"
+        },
+        {
+          "path": "apps/api/src/procurepilot_api/modules/matching/router.py",
+          "line": 91,
+          "end_line": 122,
+          "label": "queue"
         }
       ]
     },
@@ -229,15 +342,44 @@
       "sources": [
         {
           "path": "apps/api/src/procurepilot_api/modules/matching/router.py",
-          "line": 118,
-          "end_line": 135,
+          "line": 135,
+          "end_line": 150,
           "label": "POST /match"
         },
         {
           "path": "apps/api/src/procurepilot_api/modules/matching/resolution_service.py",
-          "line": 75,
-          "end_line": 138,
+          "line": 167,
+          "end_line": 301,
           "label": "_resolve_with_client"
+        }
+      ]
+    },
+    {
+      "id": "sweep",
+      "lane": "queue",
+      "col": 5,
+      "type": "backend",
+      "label": "Alias sweep",
+      "sublabel": "other open lines, same wording",
+      "tag": "up to 200 lines",
+      "sources": [
+        {
+          "path": "apps/api/src/procurepilot_api/modules/matching/resolution_service.py",
+          "line": 303,
+          "end_line": 339,
+          "label": "_sweep_learned_alias"
+        },
+        {
+          "path": "apps/api/src/procurepilot_api/modules/matching/service.py",
+          "line": 889,
+          "end_line": 1020,
+          "label": "sweep_open_lines_for_alias"
+        },
+        {
+          "path": "apps/api/src/procurepilot_api/modules/matching/service.py",
+          "line": 96,
+          "end_line": 98,
+          "label": "scan + match limits"
         }
       ]
     }
@@ -247,7 +389,31 @@
       "id": "confirm-deterministic",
       "from": "confirm",
       "to": "deterministic",
+      "label": "no RFQ",
       "variant": "emphasis"
+    },
+    {
+      "id": "confirm-rfqfit",
+      "from": "confirm",
+      "to": "rfqfit",
+      "label": "RFQ-linked",
+      "variant": "default",
+      "role": "branch"
+    },
+    {
+      "id": "rfqfit-deterministic",
+      "from": "rfqfit",
+      "to": "deterministic",
+      "label": "no unique fit",
+      "variant": "default"
+    },
+    {
+      "id": "rfqfit-similarity",
+      "from": "rfqfit",
+      "to": "similarity",
+      "label": "one line fits",
+      "variant": "default",
+      "role": "branch"
     },
     {
       "id": "deterministic-similarity",
@@ -299,10 +465,40 @@
       "variant": "default"
     },
     {
+      "id": "resolve-sweep",
+      "from": "resolve",
+      "to": "sweep",
+      "label": "wording",
+      "variant": "default",
+      "role": "branch"
+    },
+    {
+      "id": "sweep-decided",
+      "from": "sweep",
+      "to": "decided",
+      "label": "auto-decide",
+      "variant": "default"
+    },
+    {
       "id": "decided-effects",
       "from": "decided",
       "to": "effects",
       "variant": "emphasis"
+    },
+    {
+      "id": "correct-decided",
+      "from": "correct",
+      "to": "decided",
+      "label": "supersede",
+      "variant": "default"
+    },
+    {
+      "id": "correct-refused",
+      "from": "correct",
+      "to": "refused",
+      "label": "request priced",
+      "variant": "security",
+      "role": "error"
     }
   ],
   "cards": [
@@ -313,7 +509,27 @@
         "no_candidate: nothing found",
         "close_candidates: top two within 0.05",
         "fuzzy_match_review: similarity-only match that would pass but fuzzy auto-accept is off",
-        "low_confidence: top candidate below 0.92"
+        "low_confidence: top candidate below 0.92",
+        "An RFQ score that is not a unique fit is offered as a candidate, never auto-accepted"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "RFQ fit (spec 023)",
+      "items": [
+        "Only for a quotation linked to an RFQ; lines are scored on wording and pack size against that RFQ's lines",
+        "Accepted when exactly one RFQ line reaches the 0.30 floor without a pack conflict and leads the rest by 0.15 (0.30 if pack size is unknown)",
+        "The fit skips the exact lookup; ordinary search results stay ranked after it so a buyer can correct it"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Correction (ADR-022)",
+      "items": [
+        "A wrong decision is never updated: a new human decision names the one it supersedes",
+        "Readers use the current_match_decision view; history reads the table",
+        "Refused with 409 line_on_purchase_request while a live purchase request is priced from it",
+        "A correction recomputes landed cost, re-queues guardrail evaluation and audits matching.decision_corrected"
       ]
     },
     {
@@ -321,7 +537,7 @@
       "title": "Learning",
       "items": [
         "A human decision stores the line text as an alias for that product",
-        "The next quote with the same text is an exact alias hit and auto-accepts",
+        "The alias sweep then auto-decides other open lines with the same wording (newest 1,000 open tasks, at most 200 lines)",
         "Bulk confirm accepts exact-name matches from the queue in one action"
       ]
     },
