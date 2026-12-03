@@ -788,16 +788,18 @@
   delivery from receipts. Owners and buyers can still submit an order directly through the database
   API, which records no savings (PPS-252), and a supplier bill matched to a purchase that is later
   reversed keeps its match (PPS-253). A reversed saving's evidence page still offers Verify (PPS-254).
-- **Amended 2026-12-03 (PPS-252):** the ledger tables are written only by the API. `purchase_order`,
-  `purchase_order_line`, `purchase_record`, `saving_record` and `saving_reversal` lose INSERT, UPDATE and
-  DELETE for `authenticated`, the role a member's own token gets against PostgREST; the new role
-  `ledger_app` holds exactly those writes (migration `20261203170000`). It is a member of `authenticated`,
-  so every policy and trigger applies to it unchanged, and it is never granted to `authenticator`, so no
-  token can reach it (the ADR-027 pattern, as `feedback_app` and `ingestion_app`). The orders service's
-  transaction runs as `ledger_app`; the savings service switches to it for «Record outcome» and verify
-  (their row locks need UPDATE) and back. This closes the direct-write gaps above: a direct submit,
-  cancel or withdraw, a forged `recording_source`, a purchase without its saving, and the races between
-  direct writes and the API. Rejected: definer functions for every write (sound, but about ten functions
-  and both services rebuilt around them) and a transaction flag a trigger checks (any caller that can run
-  SQL could set it). `check_privileges.py` (check 11) fails when a client role can write these tables or
-  is a member of `ledger_app`.
+- **Amended 2026-12-03 (PPS-252):** the ledger tables are written only by the API. The new role
+  `ledger_app` holds the writes on `purchase_order`, `purchase_order_line`, `purchase_record`,
+  `saving_record` and `saving_reversal`. It is a member of `authenticated`, so every policy and trigger
+  applies to it unchanged, and it is never granted to `authenticator`, so no token can reach it (the
+  ADR-027 pattern, as `feedback_app` and `ingestion_app`). The orders service's transaction runs as
+  `ledger_app`; the savings service switches to it for «Record outcome» and verify (their row locks need
+  UPDATE) and back. It ships in two steps so no running API loses its writes: migration
+  `20261203170000` only adds the role and its grants, and the API switches to it in the same release;
+  a later migration then revokes INSERT, UPDATE and DELETE on those tables from `authenticated`, the
+  role a member's own token gets against PostgREST, once every running API writes as `ledger_app`.
+  That second step closes the direct-write gaps above: a direct submit, cancel or withdraw, a forged
+  `recording_source`, a purchase without its saving, and the races between direct writes and the API.
+  Rejected: definer functions for every write (sound, but about ten functions and both services rebuilt
+  around them) and a transaction flag a trigger checks (any caller that can run SQL could set it).
+  `check_privileges.py` (check 11) fails when a client role is a member of `ledger_app`.

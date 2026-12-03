@@ -1693,11 +1693,9 @@ def test_verified_saving_record_is_immutable_to_every_role(
         conn.rollback()
 
 
-# The ledger tables (purchase_order, purchase_order_line, purchase_record, saving_record,
-# saving_reversal) are written only by the API, as `ledger_app`, a role no client can become
-# (PPS-252, the 20261120000100 pattern). A token used directly against PostgREST gets
-# `authenticated`, which can read them and nothing else, so it can't change an order's status
-# without the savings, request and audit effects the API applies in the same transaction.
+# The API writes the ledger tables (purchase_order, purchase_order_line, purchase_record,
+# saving_record, saving_reversal) as `ledger_app`, a role no client can become (PPS-252, the
+# 20261120000100 pattern). The policies apply to it through its membership of `authenticated`.
 
 
 def act_as_ledger_app(cur: psycopg.Cursor, workspace: Workspace) -> None:
@@ -1790,75 +1788,6 @@ def _reverse(
         "reversed_by) values (%s,%s,%s,%s,%s)",
         (workspace.tenant_id, saving_id, order_id, reason, workspace.membership_id),
     )
-
-
-_LEDGER_WRITES = {
-    "order status": "update purchase_order set status = 'cancelled' where id = %(order)s",
-    "order insert": (
-        "insert into purchase_order (tenant_id,order_number,supplier_id,status,order_date,"
-        "total_amount,total_currency,tax_amount,tax_currency,source_reference,created_by) "
-        "values (%(tenant)s,'PO-DIRECT',%(supplier)s,'draft',current_date,1,'GBP',0,'GBP',"
-        "'direct',%(member)s)"
-    ),
-    "order line insert": (
-        "insert into purchase_order_line (tenant_id,purchase_order_id,line_number,"
-        "description,ordered_quantity,base_unit,unit_price_amount,unit_price_currency,"
-        "tax_amount,tax_currency,line_total_amount,line_total_currency) "
-        "values (%(tenant)s,%(draft)s,2,'direct',1,'each',1,'GBP',0,'GBP',1,'GBP')"
-    ),
-    "order line update": (
-        "update purchase_order_line set description = 'direct' where purchase_order_id = %(draft)s"
-    ),
-    "order line delete": "delete from purchase_order_line where purchase_order_id = %(draft)s",
-    "purchase record insert": (
-        "insert into purchase_record (tenant_id,workspace_product_id,recorded_by,quantity,"
-        "base_unit,unit_price_amount,unit_price_currency,total_paid_amount,total_paid_currency,"
-        "delivery_result) values (%(tenant)s,%(product)s,%(member)s,1,'each',1,'GBP',1,'GBP',"
-        "'delivered')"
-    ),
-    "saving insert": (
-        "insert into saving_record (tenant_id,purchase_record_id,workspace_product_id,"
-        "baseline_policy,actual_value_amount,actual_value_currency,calculation_version,"
-        "calculation_inputs,recorded_by) values (%(tenant)s,%(purchase)s,%(product)s,"
-        "'none_available',1,'GBP','direct','{}'::jsonb,%(member)s)"
-    ),
-    "saving verify": (
-        "update saving_record set status='verified', verified_at=now(), verified_by=%(member)s "
-        "where id = %(saving)s"
-    ),
-    "reversal insert": (
-        "insert into saving_reversal (tenant_id,saving_record_id,purchase_order_id,reason,"
-        "reversed_by) values (%(tenant)s,%(saving)s,%(order)s,'order_cancelled',%(member)s)"
-    ),
-}
-
-
-@pytest.mark.parametrize("write", sorted(_LEDGER_WRITES))
-def test_a_member_token_cannot_write_the_ledger_tables(
-    workspaces: tuple[psycopg.Connection, Workspace, Workspace], write: str
-) -> None:
-    """PostgREST with an owner's own token: reads work, every write is refused (PPS-252)."""
-    conn, alpha, _beta = workspaces
-    with conn.cursor() as cur:
-        order_id, saving_id = _order_with_saving(cur, alpha, status="submitted")
-        draft_id, _line = _order_with_saving(cur, alpha, status="draft", with_saving=False)
-        params = {
-            "tenant": alpha.tenant_id,
-            "member": alpha.membership_id,
-            "supplier": alpha.supplier_id,
-            "product": alpha.workspace_product_id,
-            # A purchase record with no saving yet, written as the table owner.
-            "purchase": _insert_extra_purchase_record(cur, alpha),
-            "order": order_id,
-            "draft": draft_id,
-            "saving": saving_id,
-        }
-        act_as(cur, alpha)
-        cur.execute("select count(*) from purchase_order where id = %s", (order_id,))
-        assert cur.fetchone()[0] == 1
-
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            cur.execute(_LEDGER_WRITES[write], params)
 
 
 def test_no_client_role_can_become_the_ledger_role(

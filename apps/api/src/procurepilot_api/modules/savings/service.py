@@ -296,10 +296,10 @@ def _as_ledger_app(conn: object) -> Iterator[None]:
     privilege), run as `ledger_app`; the role is put back so the connection doesn't stay in it.
     """
     conn.execute("set local role ledger_app")
-    try:
-        yield
-    finally:
-        conn.execute("set local role authenticated")
+    yield
+    # Only on success: after a failed statement the transaction is aborted, so the reset would
+    # raise and hide the original error. The rollback that follows clears the local role anyway.
+    conn.execute("set local role authenticated")
 
 
 def record_submitted_order(
