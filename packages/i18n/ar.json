@@ -1316,6 +1316,9 @@
         "matchingTaskRouted": "تم توجيه البند لمراجعة مطابقة المنتج",
         "matchingAutoAccepted": "تم قبول مطابقة المنتج تلقائياً",
         "matchingResolved": "تمت تسوية مطابقة المنتج بواسطة المراجع",
+        "rfqLinked": "رُبط بطلب عرض أسعار",
+        "rfqUnlinked": "أُزيل الربط بطلب عرض الأسعار",
+        "rfqRecipientAdded": "أُضيف المورد إلى طلب عرض الأسعار",
         "unknown": "تم تنفيذ إجراء"
       },
       "details": {

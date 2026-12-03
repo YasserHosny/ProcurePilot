@@ -23,7 +23,12 @@
           </span>
         </div>
       }
-      <app-rfq-link-picker [supplierId]="supplierId()" [preselect]="link() === null" [(rfqId)]="choice" />
+      <app-rfq-link-picker
+        [supplierId]="supplierId()"
+        [preselect]="link() === null"
+        [linkedRfqId]="link()?.rfq_id ?? null"
+        [(rfqId)]="choice"
+      />
       <div class="rfq-link-actions">
         <button
           mat-stroked-button

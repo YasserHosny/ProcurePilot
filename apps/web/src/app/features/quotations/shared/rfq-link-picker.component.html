@@ -47,7 +47,7 @@
             <span class="selected-items" dir="auto">{{ itemsLabel(item) }}</span>
             @if (!item.supplier_is_recipient) {
               <p class="note note-info">{{ 'quotations.rfqLink.willBeAdded' | translate }}</p>
-            } @else if (item.supplier_has_reply) {
+            } @else if (item.supplier_has_reply && item.rfq_id !== linkedRfqId()) {
               <p class="note note-warning">{{ 'quotations.rfqLink.replied' | translate }}</p>
             } @else if (item.suggested) {
               <p class="note">{{ 'quotations.rfqLink.suggested' | translate }}</p>

@@ -1316,6 +1316,9 @@
         "matchingTaskRouted": "Line routed for product matching review",
         "matchingAutoAccepted": "Product match accepted automatically",
         "matchingResolved": "Product match resolved by reviewer",
+        "rfqLinked": "Linked to an RFQ",
+        "rfqUnlinked": "RFQ link removed",
+        "rfqRecipientAdded": "Supplier added to the RFQ",
         "unknown": "Action performed"
       },
       "details": {
