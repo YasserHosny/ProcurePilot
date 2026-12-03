@@ -17,6 +17,7 @@ import { FormatService } from '../../../core/format/format.service';
 import { CatalogueConfirmDialogComponent } from '../../catalogue/confirm-dialog/confirm-dialog.component';
 import enCatalog from '../../../../../../../packages/i18n/en.json';
 import arCatalog from '../../../../../../../packages/i18n/ar.json';
+import { RfqReplyCapture } from '../reply-capture';
 
 interface ReminderRecipient extends RfqRecipient {
   reminder_count?: number;
@@ -53,6 +54,7 @@ describe('DetailComponent (RFQ Details)', () => {
   let router: Router;
   let snackBarSpy: jasmine.SpyObj<MatSnackBar>;
   let dialogSpy: jasmine.SpyObj<MatDialog>;
+  let replyCaptureSpy: jasmine.SpyObj<RfqReplyCapture>;
 
   let paramMapSubject: BehaviorSubject<ReturnType<typeof convertToParamMap>>;
   let queryParamMapSubject: BehaviorSubject<ReturnType<typeof convertToParamMap>>;
@@ -254,6 +256,8 @@ describe('DetailComponent (RFQ Details)', () => {
 
     snackBarSpy = jasmine.createSpyObj('MatSnackBar', ['open']);
     dialogSpy = jasmine.createSpyObj('MatDialog', ['open']);
+    replyCaptureSpy = jasmine.createSpyObj<RfqReplyCapture>('RfqReplyCapture', ['isOff']);
+    replyCaptureSpy.isOff.and.returnValue(of(false));
 
     await TestBed.configureTestingModule({
       imports: [DetailComponent],
@@ -267,6 +271,7 @@ describe('DetailComponent (RFQ Details)', () => {
         { provide: ApiService, useValue: apiSpy },
         { provide: MatSnackBar, useValue: snackBarSpy },
         { provide: MatDialog, useValue: dialogSpy },
+        { provide: RfqReplyCapture, useValue: replyCaptureSpy },
         {
           provide: ActivatedRoute,
           useValue: {
@@ -801,6 +806,83 @@ describe('DetailComponent (RFQ Details)', () => {
     expect(banner?.textContent).toContain('تم التحويل إلى طلبين');
     // Group line in Arabic: "تُقدَّم هذه الطلبات وتُعتمد معًا"
     expect(banner?.textContent).toContain('تُقدَّم هذه الطلبات وتُعتمد معًا');
+  });
+
+  it('warns in the draft send dialog when email ingestion is off', async () => {
+    replyCaptureSpy.isOff.and.returnValue(of(true));
+    dialogSpy.open.and.returnValue({
+      afterClosed: () => of(false),
+    } as MatDialogRef<CatalogueConfirmDialogComponent, boolean>);
+
+    rfqApiSpy.getRfq.and.returnValue(of(mockDraftDetail));
+    paramMapSubject.next(convertToParamMap({ id: 'rfq-draft-1' }));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    (fixture.nativeElement as HTMLElement)
+      .querySelector<HTMLButtonElement>('[data-testid="rfq-detail-send-button"]')
+      ?.click();
+
+    const data = dialogSpy.open.calls.mostRecent().args[1]?.data as Record<string, unknown>;
+    expect(data['titleKey']).toBe('rfq.history.confirmSendTitle');
+    expect(data['warningKey']).toBe('rfq.send.replyCaptureOffWarning');
+  });
+
+  it('opens one retry dialog when Retry is clicked twice while the email check is pending', async () => {
+    const pending = new Subject<boolean>();
+    replyCaptureSpy.isOff.and.returnValue(pending.asObservable());
+    dialogSpy.open.and.returnValue({
+      afterClosed: () => of(false),
+    } as MatDialogRef<CatalogueConfirmDialogComponent, boolean>);
+
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    component.onRetryUnsent();
+    component.onSendDraft();
+    pending.next(false);
+    pending.complete();
+
+    expect(replyCaptureSpy.isOff).toHaveBeenCalledTimes(1);
+    expect(dialogSpy.open).toHaveBeenCalledTimes(1);
+  });
+
+  it('warns in the retry dialog when email ingestion is off', async () => {
+    replyCaptureSpy.isOff.and.returnValue(of(true));
+    dialogSpy.open.and.returnValue({
+      afterClosed: () => of(false),
+    } as MatDialogRef<CatalogueConfirmDialogComponent, boolean>);
+
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    (fixture.nativeElement as HTMLElement)
+      .querySelector<HTMLButtonElement>('[data-testid="rfq-detail-retry-button"]')
+      ?.click();
+
+    const data = dialogSpy.open.calls.mostRecent().args[1]?.data as Record<string, unknown>;
+    expect(data['titleKey']).toBe('rfq.detail.confirmRetryTitle');
+    expect(data['warningKey']).toBe('rfq.send.replyCaptureOffWarning');
+  });
+
+  it('adds no warning to the retry dialog when email ingestion is on', async () => {
+    dialogSpy.open.and.returnValue({
+      afterClosed: () => of(false),
+    } as MatDialogRef<CatalogueConfirmDialogComponent, boolean>);
+
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    (fixture.nativeElement as HTMLElement)
+      .querySelector<HTMLButtonElement>('[data-testid="rfq-detail-retry-button"]')
+      ?.click();
+
+    const data = dialogSpy.open.calls.mostRecent().args[1]?.data as Record<string, unknown>;
+    expect(data['warningKey']).toBeUndefined();
   });
 
   it('opens send confirmation dialog with count and formatted needed-by date in messageParams', async () => {
