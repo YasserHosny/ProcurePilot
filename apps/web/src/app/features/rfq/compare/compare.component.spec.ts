@@ -262,6 +262,31 @@ describe('CompareComponent (RFQ)', () => {
     expect(mockRfqApi.prepareRequest).not.toHaveBeenCalled();
   });
 
+  it('says how each reply arrived: by email, or uploaded by a member (spec 026)', () => {
+    const emailed = Object.assign({}, dummyResponses.items[0], { id: 'emailed', source: 'email_thread' as const });
+    const linked = Object.assign({}, dummyResponses.items[0], {
+      id: 'linked',
+      quotation_id: 'quote-linked',
+      source: 'member_link' as const,
+      linked_by_name: 'سارة العتيبي',
+    });
+    component.responses.set([emailed, linked]);
+    fixture.detectChanges();
+    const sources = Array.from(
+      (fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="response-source"]'),
+    ).map((el) => el.textContent?.trim());
+    expect(sources).toEqual(['rfq.compare.sourceEmail', 'rfq.compare.sourceUploaded']);
+  });
+
+  it('provides English and Arabic reply-source copy naming the member', () => {
+    for (const catalog of [enCatalog, arCatalog]) {
+      const compare = catalog.rfq.compare as Record<string, string>;
+      expect(compare['sourceEmail']).toBeTruthy();
+      expect(compare['sourceUploaded']).toContain('{{name}}');
+      expect(compare['sourceUploadedUnnamed']).toBeTruthy();
+    }
+  });
+
   it('provides English and Arabic refused response copy', () => {
     for (const catalog of [enCatalog, arCatalog]) {
       const compare = catalog.rfq.compare as Record<string, string>;

@@ -114,6 +114,10 @@ export interface RfqResponseComparison {
   quotation_id: string;
   submitted_at: string;
   quotation_status: QuotationStatus;
+  /** Spec 026: by email (the RFQ thread) or linked by a member from an upload. */
+  source?: 'email_thread' | 'member_link';
+  /** The member who linked it: display name, else their email's local part. */
+  linked_by_name?: string | null;
   lines: RfqResponseLineComparison[];
   guardrail_evaluations?: RfqGuardrailEvaluation[];
   /** Landed cost for the RFQ's requested quantity of each priced product. */
