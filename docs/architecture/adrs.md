@@ -716,11 +716,15 @@
   - **Keyed retries (20261203130000):** `PUT`/`DELETE /quotations/{id}/rfq-link` pass their
     `Idempotency-Key` to keyed overloads of the two functions, which keep each key's first result in
     `rfq_link_request` (RLS forced, no client grant) and return it on a replay without changing
-    anything, so a delayed retry can't move a link back or remove a newer one.
+    anything, so a delayed retry can't move a link back or remove a newer one. A key reused for
+    another action, quotation or RFQ is refused (`idempotency_key_reused`), and the caller's role is
+    checked before a replay.
   - **A supplier correction unlinks (20261203130000):** a `BEFORE UPDATE OF supplier_id` trigger on
     `quotation` removes a member link with the change (audit `rfq.response_unlinked`,
     `reason: supplier_changed`, and a guardrail re-evaluation) and refuses the change for an emailed
-    reply (`supplier_fixed_by_rfq_reply`) or a link a request uses (`link_in_use`).
+    reply (`supplier_fixed_by_rfq_reply`), a link a request uses (`link_in_use`), an authorized
+    quotation (`quotation_not_editable`) and a member who may not act on the RFQ (`link_not_yours`):
+    the rules of `unlink_quotation_from_rfq`.
 - **Consequences:** a linked reply behaves like an emailed one everywhere downstream with no reader
   changes. `rfq_recipient.status` has a fourth value that RFQ screens must show («Added manually»).
   The functions bypass RLS like every definer here (20260915000005), so their tenant pinning is
