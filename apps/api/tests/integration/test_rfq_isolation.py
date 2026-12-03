@@ -741,6 +741,91 @@ def test_members_cannot_write_rfq_responses(
             cur.execute("delete from rfq_response where id = %s", (alpha.rfq_response_id,))
 
 
+# --- manual recipients (spec 026, 20261203100000) -------------------------------------------------
+#
+# A 'manual' recipient is made, kept or removed only by link_quotation_to_rfq /
+# unlink_quotation_from_rfq. The RFQ's creator can still write its other recipients directly.
+
+
+def _extra_supplier(cur: psycopg.Cursor, workspace: RfqWorkspace) -> UUID:
+    supplier_id = uuid4()
+    cur.execute("reset role")
+    cur.execute(
+        "insert into supplier (id,tenant_id,name) values (%s,%s,'Asked on WhatsApp')",
+        (supplier_id, workspace.tenant_id),
+    )
+    return supplier_id
+
+
+def test_a_member_cannot_insert_a_manual_recipient(
+    rfq_workspaces: tuple[psycopg.Connection, RfqWorkspace, RfqWorkspace],
+) -> None:
+    conn, alpha, _beta = rfq_workspaces
+    with conn.cursor() as cur:
+        supplier_id = _extra_supplier(cur, alpha)
+        _act_as(cur, alpha, role="owner")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(
+                "insert into rfq_recipient (tenant_id,rfq_id,supplier_id,status) "
+                "values (%s,%s,%s,'manual')",
+                (alpha.tenant_id, alpha.rfq_id, supplier_id),
+            )
+
+
+def test_a_member_cannot_turn_a_recipient_manual(
+    rfq_workspaces: tuple[psycopg.Connection, RfqWorkspace, RfqWorkspace],
+) -> None:
+    conn, alpha, _beta = rfq_workspaces
+    with conn.cursor() as cur:
+        _act_as(cur, alpha, role="owner")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(
+                "update rfq_recipient set status = 'manual', outbound_message_id = null, "
+                "sent_at = null where id = %s",
+                (alpha.rfq_recipient_id,),
+            )
+
+
+def test_a_member_cannot_change_or_delete_a_manual_recipient(
+    rfq_workspaces: tuple[psycopg.Connection, RfqWorkspace, RfqWorkspace],
+) -> None:
+    conn, alpha, _beta = rfq_workspaces
+    with conn.cursor() as cur:
+        supplier_id = _extra_supplier(cur, alpha)
+        cur.execute(
+            "insert into rfq_recipient (tenant_id,rfq_id,supplier_id,status) "
+            "values (%s,%s,%s,'manual') returning id",
+            (alpha.tenant_id, alpha.rfq_id, supplier_id),
+        )
+        manual_id = cur.fetchone()[0]
+        _act_as(cur, alpha, role="owner")
+        cur.execute("update rfq_recipient set status = 'draft' where id = %s", (manual_id,))
+        assert cur.rowcount == 0
+        cur.execute("delete from rfq_recipient where id = %s", (manual_id,))
+        assert cur.rowcount == 0
+        # The creator's other recipients are still theirs to write.
+        cur.execute(
+            "update rfq_recipient set status = status where id = %s", (alpha.rfq_recipient_id,)
+        )
+        assert cur.rowcount == 1
+
+
+def test_another_tenants_manual_recipients_are_invisible(
+    rfq_workspaces: tuple[psycopg.Connection, RfqWorkspace, RfqWorkspace],
+) -> None:
+    conn, alpha, beta = rfq_workspaces
+    with conn.cursor() as cur:
+        supplier_id = _extra_supplier(cur, beta)
+        cur.execute(
+            "insert into rfq_recipient (tenant_id,rfq_id,supplier_id,status) "
+            "values (%s,%s,%s,'manual')",
+            (beta.tenant_id, beta.rfq_id, supplier_id),
+        )
+        _act_as(cur, alpha, role="owner")
+        cur.execute("select count(*) from rfq_recipient where tenant_id = %s", (beta.tenant_id,))
+        assert cur.fetchone()[0] == 0
+
+
 @pytest.mark.parametrize(
     ("live_role", "stale_claim", "updated"), [("buyer", "owner", 0), ("owner", "buyer", 1)]
 )
