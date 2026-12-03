@@ -866,6 +866,7 @@ class RfqService:
                         r.created_at as submitted_at,
                         q.id as quotation_id,
                         q.status as quotation_status,
+                        q.expiry_date as quote_expiry_date,
                         ql.id as ql_id,
                         ql.original_text,
                         ql.quantity,
@@ -960,6 +961,7 @@ class RfqService:
                             "quotation_id": row["quotation_id"],
                             "submitted_at": row["submitted_at"],
                             "quotation_status": row["quotation_status"],
+                            "quote_expiry_date": row["quote_expiry_date"],
                             "lines": [],
                             "guardrail_evaluations": evaluation_by_response.get(resp_id, []),
                         }
@@ -982,9 +984,14 @@ class RfqService:
                 landed_by_response, terms_by_response = _rfq_landed_costs(
                     cur, tenant_id=member.tenant_id, rfq_id=rfq_id
                 )
+                cur.execute(
+                    RFQ_EXPIRED_RESPONSES_SQL, {"tenant_id": member.tenant_id, "rfq_id": rfq_id}
+                )
+                expired_response_ids = {row["response_id"] for row in cur.fetchall()}
                 for resp_id, data in responses_by_id.items():
                     data["rfq_landed_costs"] = landed_by_response.get(resp_id, [])
                     data["supplier_terms_apply"] = terms_by_response.get(resp_id, False)
+                    data["quote_expired"] = resp_id in expired_response_ids
 
                 comparisons = [RfqResponseComparison(**data) for data in responses_by_id.values()]
                 return RfqResponseComparisonList(items=comparisons)
@@ -1613,6 +1620,27 @@ left join terms t on t.supplier_id = resp.supplier_id
 left join ranked rk on rk.response_id = resp.response_id and rk.rn = 1
 left join workspace_product wp
   on wp.id = rk.workspace_product_id and wp.tenant_id = %(tenant_id)s
+"""
+
+# Replies with an RFQ product whose landed costs have all lapsed: RFQ_LANDED_COSTS_SQL leaves
+# that product out, so the reply cannot be compared on landed cost (PPS-241).
+RFQ_EXPIRED_RESPONSES_SQL = """
+select distinct r.id as response_id
+from rfq_response r
+join rfq_recipient rec on rec.id = r.rfq_recipient_id and rec.tenant_id = r.tenant_id
+join quotation q on q.id = r.quotation_id and q.tenant_id = r.tenant_id
+join quotation_line ql on ql.quotation_id = q.id and ql.tenant_id = q.tenant_id
+join current_match_decision md on md.quotation_line_id = ql.id
+join landed_cost lc
+  on lc.match_decision_id = md.id and lc.quotation_line_id = ql.id and lc.tenant_id = q.tenant_id
+where r.tenant_id = %(tenant_id)s and rec.rfq_id = %(rfq_id)s
+  and q.status = 'reviewed'
+  and md.matched_workspace_product_id in (
+    select workspace_product_id from rfq_line
+    where rfq_id = %(rfq_id)s and tenant_id = %(tenant_id)s
+  )
+group by r.id, md.matched_workspace_product_id
+having bool_and(lc.valid_to is not null and lc.valid_to < now())
 """
 
 _MONEY_QUANT = Decimal("0.0001")

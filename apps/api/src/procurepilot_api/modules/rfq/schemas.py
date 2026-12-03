@@ -156,6 +156,10 @@ class RfqResponseComparison(BaseModel):
     # The supplier has a delivery fee, minimum order or quantity tiers in force; the split
     # prices those, a per-product comparison cannot.
     supplier_terms_apply: bool = False
+    quote_expiry_date: date | None = None
+    # The landed cost of an RFQ product on this reply has lapsed, so the comparison and the
+    # split leave it out (PPS-241).
+    quote_expired: bool = False
 
 
 class RfqResponseComparisonList(BaseModel):

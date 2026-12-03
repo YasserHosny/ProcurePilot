@@ -120,6 +120,10 @@ export interface RfqResponseComparison {
   rfq_landed_costs?: RfqLandedCost[];
   /** Supplier has delivery-fee / minimum-order / tier terms in force. */
   supplier_terms_apply?: boolean;
+  /** The expiry date printed on the supplier's quotation (YYYY-MM-DD). */
+  quote_expiry_date?: string | null;
+  /** A landed cost for an RFQ product has expired, so it is left out of the comparison. */
+  quote_expired?: boolean;
 }
 
 export interface RfqGuardrailEvaluation {
