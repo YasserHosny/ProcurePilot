@@ -271,7 +271,8 @@ links. Supplier change rules (R6, owner-confirmed).
   - [x] SC-005: `audit_event` has `rfq.response_linked`, `rfq.recipient_added_manually` and
     `rfq.response_unlinked`, each with the member; «move» is covered by `test_rfq_link.py`. The quote's Audit
     Trail named them «Action performed» until the live-run PR.
-- [ ] T039 Update `docs/gtm/gtm-execution-plan.md` (P-219 row) and PPS-246 (Progress comment, status).
+- [x] T039 Update `docs/gtm/gtm-execution-plan.md` (P-219 row) and PPS-246 (Progress comment, status).
+  P-219 marked done with the PR list; PPS-246 Progress comment 2026-12-03, moved to Done when #646 merges.
 
 ---
 
