@@ -1327,6 +1327,37 @@
         "addedLines": "{{count}} line(s) added",
         "removedLines": "{{count}} line(s) removed"
       }
+    },
+    "rfqLink": {
+      "label": "RFQ this quote answers",
+      "supplierLabel": "Supplier",
+      "supplierHint": "Choose the supplier to link the quote to one of your RFQs.",
+      "noSupplier": "Not chosen",
+      "none": "Not linked to an RFQ",
+      "loading": "Loading RFQs…",
+      "loadError": "Couldn't load the RFQs. Try again.",
+      "retry": "Try again",
+      "empty": "No open RFQ for this supplier.",
+      "option": "{{reference}} · sent {{sent}} · needed by {{needed}}",
+      "optionNotSent": "{{reference}} · needed by {{needed}}",
+      "items": "{{items}}",
+      "itemsMore": "{{items}} and {{count}} more",
+      "suggested": "Suggested: this supplier hasn't replied to this RFQ yet.",
+      "willBeAdded": "This RFQ wasn't sent to this supplier. They'll be added to it.",
+      "replied": "This supplier has already replied to this RFQ.",
+      "expired": "Its needed-by date has passed.",
+      "linkFailed": "The quote was uploaded but couldn't be linked to the RFQ: {{reason}} You can link it on the review page.",
+      "openReview": "Open the review page",
+      "errors": {
+        "rfq_not_linkable": "This RFQ can no longer take replies.",
+        "quotation_not_editable": "This quote has already been authorized.",
+        "link_from_email_thread": "This quote came in the RFQ's email thread, so its RFQ is fixed.",
+        "link_in_use": "A purchase request was already prepared from this quote.",
+        "supplier_required": "Choose the supplier first.",
+        "not_found": "This RFQ wasn't found.",
+        "generic": "Something went wrong."
+      },
+      "linkedTo": "Linked to {{reference}}"
     }
   },
   "matching": {

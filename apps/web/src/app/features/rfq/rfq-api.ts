@@ -197,6 +197,58 @@ export interface PrepareRequestResponse {
   purchase_request_id: string;
 }
 
+/** Spec 026: an RFQ a quote from one supplier can be linked to. */
+export interface LinkableRfq {
+  rfq_id: string;
+  reference_number: number;
+  sent_at: string | null;
+  needed_by_date: string;
+  effective_status: 'sent' | 'responded' | 'expired';
+  item_summary: { first_items: string[]; item_count: number };
+  supplier_is_recipient: boolean;
+  supplier_has_reply: boolean;
+  /** At most one per list: the only RFQ where the supplier is a recipient with no reply yet. */
+  suggested: boolean;
+}
+
+/** Spec 026: the RFQ a quotation answers. */
+export interface RfqLink {
+  rfq_id: string;
+  reference_number: number;
+  sent_at: string | null;
+  source: 'email_thread' | 'member_link';
+  /** A member link on a quotation not yet authorized. */
+  editable: boolean;
+  /** This request added the supplier to the RFQ as a manual recipient. */
+  recipient_added: boolean;
+}
+
+export type RfqLinkErrorReason =
+  | 'rfq_not_linkable'
+  | 'quotation_not_editable'
+  | 'link_from_email_thread'
+  | 'link_in_use'
+  | 'supplier_required'
+  | 'not_found'
+  | 'generic';
+
+/** The i18n key under `quotations.rfqLink.errors` for a failed link or unlink. */
+export function rfqLinkErrorReason(error: unknown): RfqLinkErrorReason {
+  if (error instanceof HttpErrorResponse) {
+    if (error.status === 404) return 'not_found';
+    const reason = (error.error as { details?: { reason?: string } } | null)?.details?.reason;
+    const known: RfqLinkErrorReason[] = [
+      'rfq_not_linkable',
+      'quotation_not_editable',
+      'link_from_email_thread',
+      'link_in_use',
+      'supplier_required',
+    ];
+    if (reason && (known as string[]).includes(reason)) return reason as RfqLinkErrorReason;
+  }
+  return 'generic';
+}
+
 @Injectable({
   providedIn: 'root',
 })
@@ -290,6 +342,30 @@ export class RfqApi {
 
   updateGuardrail(id: string, payload: Partial<RfqGuardrailPayload>): Observable<RfqGuardrail> {
     return this.http.patch<RfqGuardrail>(`${this.baseUrl}/guardrails/${id}`, payload);
+  }
+
+  /** Spec 026: RFQs a quote from this supplier can be linked to. */
+  listLinkable(supplierId: string): Observable<{ items: LinkableRfq[] }> {
+    const params = new HttpParams().set('supplier_id', supplierId);
+    return this.http.get<{ items: LinkableRfq[] }>(`${this.baseUrl}/linkable`, { params });
+  }
+
+  /** Spec 026: link a quotation to an RFQ, or move its link. Linking twice changes nothing. */
+  linkQuotation(quotationId: string, rfqId: string, idempotencyKey?: string): Observable<RfqLink> {
+    const headers = new HttpHeaders({ 'Idempotency-Key': idempotencyKey ?? crypto.randomUUID() });
+    return this.http.put<RfqLink>(
+      `${environment.apiBaseUrl}/quotations/${quotationId}/rfq-link`,
+      { rfq_id: rfqId },
+      { headers },
+    );
+  }
+
+  /** Spec 026: remove a quotation's member link before it is authorized. */
+  unlinkQuotation(quotationId: string, idempotencyKey?: string): Observable<void> {
+    const headers = new HttpHeaders({ 'Idempotency-Key': idempotencyKey ?? crypto.randomUUID() });
+    return this.http.delete<void>(`${environment.apiBaseUrl}/quotations/${quotationId}/rfq-link`, {
+      headers,
+    });
   }
 }
 

@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
+import { ComponentFixture, TestBed, discardPeriodicTasks, fakeAsync, tick } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { ActivatedRoute, ParamMap, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { TranslateService, provideTranslateService } from '@ngx-translate/core';
@@ -7,7 +7,8 @@ import { BehaviorSubject, of, throwError } from 'rxjs';
 
 import enCatalog from '../../../../../../../packages/i18n/en.json';
 import { ApiService } from '../../../core/api/api.service';
-import type { Job, PresignResponse, Quotation, Role } from '../../../core/api/models';
+import type { Job, PresignResponse, Quotation, Role, Supplier } from '../../../core/api/models';
+import { LinkableRfq, RfqApi, RfqLink } from '../../rfq/rfq-api';
 import { SessionService } from '../../../core/auth/session.service';
 import { QuotationUploadComponent } from './quotation-upload.component';
 
@@ -17,6 +18,28 @@ describe('QuotationUploadComponent (T036)', () => {
   let apiService: jasmine.SpyObj<ApiService>;
   let queryParamMapSubject: BehaviorSubject<ParamMap>;
   let router: Router;
+  let rfqApi: jasmine.SpyObj<RfqApi>;
+
+  const dhahabi = { id: 'sup-dhahabi', name: 'الذهبي للتموين', status: 'active' } as Supplier;
+  const linkable: LinkableRfq = {
+    rfq_id: 'rfq-12',
+    reference_number: 12,
+    sent_at: '2026-11-30T09:00:00Z',
+    needed_by_date: '2026-12-08',
+    effective_status: 'sent',
+    item_summary: { first_items: ['أرز بسمتي'], item_count: 1 },
+    supplier_is_recipient: true,
+    supplier_has_reply: false,
+    suggested: true,
+  };
+  const link: RfqLink = {
+    rfq_id: 'rfq-12',
+    reference_number: 12,
+    sent_at: '2026-11-30T09:00:00Z',
+    source: 'member_link',
+    editable: true,
+    recipient_added: false,
+  };
 
   const mockPresignResponse: PresignResponse = {
     document_id: 'doc-123',
@@ -55,7 +78,11 @@ describe('QuotationUploadComponent (T036)', () => {
       'createQuotation',
       'extractQuotation',
       'getJob',
+      'suppliers',
     ]);
+    apiService.suppliers.and.returnValue(of({ items: [dhahabi], next_cursor: null }));
+    rfqApi = jasmine.createSpyObj('RfqApi', ['listLinkable', 'linkQuotation']);
+    rfqApi.listLinkable.and.returnValue(of({ items: [linkable] }));
 
     const mockSession = {
       hasRole: jasmine.createSpy('hasRole').and.returnValue(true),
@@ -74,6 +101,7 @@ describe('QuotationUploadComponent (T036)', () => {
         provideTranslateService(),
         provideRouter([]),
         { provide: ApiService, useValue: apiService },
+        { provide: RfqApi, useValue: rfqApi },
         { provide: SessionService, useValue: mockSession },
         {
           provide: ActivatedRoute,
@@ -394,5 +422,81 @@ describe('QuotationUploadComponent (T036)', () => {
       expect(recordedMetaDefaultPrevented).toBeFalse();
       expect(recordedShiftDefaultPrevented).toBeFalse();
     });
+  });
+
+  describe('Link to an RFQ (spec 026, PPS-246)', () => {
+    const upload = (): void => {
+      apiService.presignDocument.and.returnValue(of(mockPresignResponse));
+      apiService.uploadFileToStorage.and.returnValue(of(undefined));
+      apiService.createQuotation.and.returnValue(of(mockQuotation));
+      apiService.extractQuotation.and.returnValue(of(mockJobQueued));
+      spyOn(
+        component as unknown as { computeContentHash: (file: File) => Promise<string> },
+        'computeContentHash',
+      ).and.returnValue(Promise.resolve('abc123hash'));
+      const photo = new File(['jpeg'], 'IMG-20261203-WA0012.jpg', { type: 'image/jpeg' });
+      component.onFileSelected({ target: { files: [photo] } } as unknown as Event);
+    };
+
+    it('offers the suppliers, and the RFQ picker only once one is chosen', () => {
+      expect(apiService.suppliers).toHaveBeenCalled();
+      expect(component.suppliers()).toEqual([dhahabi]);
+      expect(rfqApi.listLinkable).not.toHaveBeenCalled();
+      const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+      expect(text).toContain(enCatalog.quotations.rfqLink.supplierHint);
+
+      component.supplierId.set(dhahabi.id);
+      fixture.detectChanges();
+      expect(rfqApi.listLinkable).toHaveBeenCalledOnceWith(dhahabi.id);
+      expect(component.rfqId()).toBe('rfq-12');
+    });
+
+    it('uploads with the supplier, links the RFQ, then extracts', fakeAsync(() => {
+      rfqApi.linkQuotation.and.returnValue(of(link));
+      component.supplierId.set(dhahabi.id);
+      fixture.detectChanges();
+      upload();
+      tick();
+      expect(apiService.createQuotation).toHaveBeenCalledWith({
+        document_id: mockPresignResponse.document_id,
+        supplier_id: dhahabi.id,
+      });
+      expect(rfqApi.linkQuotation).toHaveBeenCalledWith(mockQuotation.id, 'rfq-12', jasmine.any(String));
+      expect(apiService.extractQuotation).toHaveBeenCalledWith(mockQuotation.id);
+      expect(component.linkedRfq()).toEqual(link);
+      expect(component.linkError()).toBeNull();
+      discardPeriodicTasks();
+    }));
+
+    it('doesn’t link when no RFQ is chosen', fakeAsync(() => {
+      component.supplierId.set(dhahabi.id);
+      fixture.detectChanges();
+      component.rfqId.set(null);
+      upload();
+      tick();
+      expect(rfqApi.linkQuotation).not.toHaveBeenCalled();
+      expect(apiService.extractQuotation).toHaveBeenCalledWith(mockQuotation.id);
+      discardPeriodicTasks();
+    }));
+
+    it('keeps the upload when the link fails, and says why', fakeAsync(() => {
+      rfqApi.linkQuotation.and.returnValue(
+        throwError(
+          () =>
+            new HttpErrorResponse({
+              status: 409,
+              error: { code: 'conflict', details: { reason: 'rfq_not_linkable', status: 'converted' } },
+            }),
+        ),
+      );
+      component.supplierId.set(dhahabi.id);
+      fixture.detectChanges();
+      upload();
+      tick();
+      expect(apiService.extractQuotation).toHaveBeenCalledWith(mockQuotation.id);
+      expect(component.uploadState()).toBe('processing');
+      expect(component.linkError()).toContain(enCatalog.quotations.rfqLink.errors.rfq_not_linkable);
+      discardPeriodicTasks();
+    }));
   });
 });
