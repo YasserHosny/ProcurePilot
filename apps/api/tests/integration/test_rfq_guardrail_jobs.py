@@ -1,8 +1,8 @@
-"""Spec 026: a guardrail evaluation can be queued for an RFQ, not only for a quotation (PPS-246).
+"""Spec 026: the worker evaluates a guardrail job that names an RFQ (PPS-246).
 
 After a link is removed or moved, no rfq_response is left to find the RFQ from, yet the RFQ the
-link left may now be able to fire (a pending reply is gone). The job carries the RFQ instead; the
-worker trusts it only for the job's own tenant.
+link left may now be able to fire (a pending reply is gone). unlink_quotation_from_rfq and a move
+queue a job carrying the RFQ; the worker trusts it only for the job's own tenant.
 """
 
 from __future__ import annotations
@@ -18,7 +18,6 @@ import pytest
 from integration.catalogue_helpers import delete_committed_workspaces
 from integration.fixtures.rfq_link import LinkWorkspace, build_link_workspace
 from procurepilot_api.config import get_settings
-from procurepilot_api.modules.ingestion.guardrail_jobs import enqueue_guardrail_evaluation_for_rfq
 from procurepilot_api.workers import email_ingestion_worker
 from procurepilot_api.workers.email_ingestion_worker import _process_job
 
@@ -41,18 +40,6 @@ def two_tenants() -> Iterator[tuple[LinkWorkspace, LinkWorkspace]]:
         yield alpha, beta
     finally:
         delete_committed_workspaces([alpha.tenant_id, beta.tenant_id])
-
-
-def _jobs(tenant_id: UUID) -> list[dict]:
-    with psycopg.connect(TEST_DATABASE_URL or "", prepare_threshold=None) as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                "select id, tenant_id, job_type, status, payload, attempts, max_attempts "
-                "from ingestion_jobs where tenant_id = %s and job_type = 'guardrail_eval'",
-                (tenant_id,),
-            )
-            names = [column.name for column in cur.description]
-            return [dict(zip(names, row, strict=True)) for row in cur.fetchall()]
 
 
 def _job(tenant_id: UUID, payload: dict) -> dict:
@@ -79,17 +66,6 @@ def evaluated(monkeypatch: pytest.MonkeyPatch) -> list[UUID]:
 
     monkeypatch.setattr(email_ingestion_worker, "_evaluate_guardrails_for_rfq", _record)
     return calls
-
-
-def test_an_evaluation_is_queued_for_an_rfq(
-    two_tenants: tuple[LinkWorkspace, LinkWorkspace],
-) -> None:
-    alpha, _beta = two_tenants
-    enqueue_guardrail_evaluation_for_rfq(
-        get_settings(), tenant_id=alpha.tenant_id, rfq_id=alpha.rfq_id
-    )
-    jobs = _jobs(alpha.tenant_id)
-    assert [job["payload"] for job in jobs] == [{"rfq_id": str(alpha.rfq_id)}]
 
 
 def test_the_worker_evaluates_the_queued_rfq(

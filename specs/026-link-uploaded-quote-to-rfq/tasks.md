@@ -82,10 +82,17 @@ are under `apps/api/src/procurepilot_api/`.
   `rfq.response_linked`, `rfq.response_unlinked` and, when a recipient is added, `rfq.recipient_added_manually`
   in the same transaction (a forced audit failure rolls the link back); unlink and move enqueue the guardrail
   for the RFQ that was left; `Idempotency-Key` replays return the first result.
+  Covered so far: a repeated link to the same RFQ is a no-op that writes nothing. Keyed replay of the
+  first response (including `recipient_added = true` after a recipient was created) is not covered and
+  moves to T015, where the endpoint takes the key.
 - [x] T011 [in-house] Implement `modules/rfq/link_service.py` (connection via `procurepilot_api.db.connect` with
   the member's claims; no service_role) and the schemas `RfqLink`, `LinkableRfq` in `modules/rfq/schemas.py`.
   T010 goes green.
-  17 service tests; unit + contract suites 1811 passed; committing files run twice back to back, no leftovers.
+  After the local debate review (9 findings): the functions write the audit events and the guardrail job
+  themselves and lock the quotation, then the RFQ (advisory + row); client guards keep a recipient's
+  RFQ/supplier fixed and forbid deleting a recipient or RFQ with a reply. Race tests for a duplicate link,
+  confirmation and a direct cancel_rfq; each protection sabotage-checked. 16 service tests; unit +
+  contract 1811 passed.
 
 **Checkpoint**: merge Phase 2 on its own PR (migration applied to hosted after merge with `pnpm db:migrate`,
 duplicate pre-check run on hosted first). Everything after it reads or calls this path.

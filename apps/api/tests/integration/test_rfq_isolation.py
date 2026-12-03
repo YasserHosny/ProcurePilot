@@ -810,6 +810,67 @@ def test_a_member_cannot_change_or_delete_a_manual_recipient(
         assert cur.rowcount == 1
 
 
+def _draft_rfq(cur: psycopg.Cursor, workspace: RfqWorkspace) -> UUID:
+    rfq_id = uuid4()
+    cur.execute("reset role")
+    cur.execute(
+        "insert into rfq (id,tenant_id,created_by_membership_id,status,needed_by_date,"
+        "idempotency_key) values (%s,%s,%s,'draft',current_date + 7,%s)",
+        (rfq_id, workspace.tenant_id, workspace.membership_id, uuid4()),
+    )
+    return rfq_id
+
+
+@pytest.mark.parametrize("column", ["rfq_id", "supplier_id"])
+def test_a_member_cannot_repoint_a_recipient(
+    rfq_workspaces: tuple[psycopg.Connection, RfqWorkspace, RfqWorkspace], column: str
+) -> None:
+    """Re-pointing a recipient would move its reply, and any request made from it, elsewhere."""
+    conn, alpha, _beta = rfq_workspaces
+    with conn.cursor() as cur:
+        target = _draft_rfq(cur, alpha) if column == "rfq_id" else _extra_supplier(cur, alpha)
+        _act_as(cur, alpha, role="owner")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(
+                f"update rfq_recipient set {column} = %s where id = %s",
+                (target, alpha.rfq_recipient_id),
+            )
+
+
+def test_a_recipient_or_rfq_with_a_reply_cannot_be_deleted(
+    rfq_workspaces: tuple[psycopg.Connection, RfqWorkspace, RfqWorkspace],
+) -> None:
+    """Either delete would cascade to the reply (emailed or linked) without unlink's checks."""
+    conn, alpha, _beta = rfq_workspaces
+    with conn.cursor() as cur:
+        _act_as(cur, alpha, role="owner")
+        cur.execute("savepoint recipient_delete")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute("delete from rfq_recipient where id = %s", (alpha.rfq_recipient_id,))
+        cur.execute("rollback to savepoint recipient_delete")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute("delete from rfq where id = %s", (alpha.rfq_id,))
+
+
+def test_a_draft_recipient_without_a_reply_can_still_be_deleted(
+    rfq_workspaces: tuple[psycopg.Connection, RfqWorkspace, RfqWorkspace],
+) -> None:
+    conn, alpha, _beta = rfq_workspaces
+    with conn.cursor() as cur:
+        rfq_id = _draft_rfq(cur, alpha)
+        cur.execute(
+            "insert into rfq_recipient (tenant_id,rfq_id,supplier_id,status) "
+            "values (%s,%s,%s,'draft') returning id",
+            (alpha.tenant_id, rfq_id, alpha.supplier_id),
+        )
+        recipient_id = cur.fetchone()[0]
+        _act_as(cur, alpha, role="owner")
+        cur.execute("delete from rfq_recipient where id = %s", (recipient_id,))
+        assert cur.rowcount == 1
+        cur.execute("delete from rfq where id = %s", (rfq_id,))
+        assert cur.rowcount == 1
+
+
 def test_another_tenants_manual_recipients_are_invisible(
     rfq_workspaces: tuple[psycopg.Connection, RfqWorkspace, RfqWorkspace],
 ) -> None:

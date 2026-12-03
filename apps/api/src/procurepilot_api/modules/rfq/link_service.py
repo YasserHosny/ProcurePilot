@@ -1,13 +1,12 @@
-"""Link a quotation to the RFQ it answers (spec 026, PPS-246).
+"""Link a quotation to the RFQ it answers (spec 026, PPS-246, ADR-028).
 
 The writes go through the SECURITY DEFINER functions link_quotation_to_rfq and
 unlink_quotation_from_rfq (migration 20261203100000), called as the member. They do the reply, the
-recipient and the RFQ status under the RFQ's preparation lock; this service maps their errors to
-the API's, records the audit events in the same transaction, and re-queues the guardrail for an
-RFQ a link left.
+recipient, the RFQ status, the audit events and the guardrail re-evaluation job in one transaction,
+under the quotation's and the RFQ's locks; this service maps their refusals to the API's errors and
+reads the link back.
 """
 
-import json
 import uuid
 
 import psycopg
@@ -22,11 +21,8 @@ from procurepilot_api.errors import (
     PermissionDeniedError,
     UnprocessableEntityError,
 )
-from procurepilot_api.modules.ingestion.guardrail_jobs import enqueue_guardrail_evaluation_for_rfq
 from procurepilot_api.modules.rfq.schemas import LinkableRfq, RfqLink
 from procurepilot_api.modules.rfq.service import _EFFECTIVE_STATUS_SQL, _authenticated_db
-
-_AUDIT_SQL = "select record_audit_event(%s, 'success'::audit_outcome, %s, %s, %s, %s::jsonb, null)"
 
 _EDITABLE_QUOTATION_STATUSES = ("pending", "extracting", "extracted", "in_review")
 
@@ -102,13 +98,6 @@ def _call(cur: psycopg.Cursor, query: str, args: tuple) -> dict | None:
     return row["result"] if row else None
 
 
-def _audit(cur: psycopg.Cursor, member: CurrentMember, action: str, target: dict) -> None:
-    cur.execute(
-        _AUDIT_SQL,
-        (action, member.tenant_id, member.membership_id, member.email, json.dumps(target)),
-    )
-
-
 def _read_link(cur: psycopg.Cursor, quotation_id: uuid.UUID) -> RfqLink | None:
     cur.execute(_LINK_SQL, (quotation_id,))
     row = cur.fetchone()
@@ -135,57 +124,17 @@ class RfqLinkService:
                 result = _call(
                     cur, "select link_quotation_to_rfq(%s, %s) as result", (quotation_id, rfq_id)
                 )
-                assert result is not None
-                if result["changed"]:
-                    cur.execute("select supplier_id from quotation where id = %s", (quotation_id,))
-                    supplier_id = cur.fetchone()["supplier_id"]
-                    target = {
-                        "rfq_id": str(rfq_id),
-                        "rfq_recipient_id": result["rfq_recipient_id"],
-                        "quotation_id": str(quotation_id),
-                        "supplier_id": str(supplier_id),
-                    }
-                    if result["recipient_added"]:
-                        _audit(cur, member, "rfq.recipient_added_manually", target)
-                    if result["moved_from_rfq_id"]:
-                        target["from_rfq_id"] = result["moved_from_rfq_id"]
-                    _audit(cur, member, "rfq.response_linked", target)
                 link = _read_link(cur, quotation_id)
                 conn.commit()
-        assert link is not None
-        if result["changed"] and result["moved_from_rfq_id"]:
-            enqueue_guardrail_evaluation_for_rfq(
-                self.settings,
-                tenant_id=member.tenant_id,
-                rfq_id=uuid.UUID(result["moved_from_rfq_id"]),
-            )
+        assert result is not None and link is not None
         return link.model_copy(update={"recipient_added": bool(result["recipient_added"])})
 
     def unlink(self, *, member: CurrentMember, quotation_id: uuid.UUID) -> None:
         """Remove the quotation's member link. A quotation with no link is left as it is."""
         with _authenticated_db(self.settings, member) as conn:
             with conn.cursor(row_factory=dict_row) as cur:
-                result = _call(
-                    cur, "select unlink_quotation_from_rfq(%s) as result", (quotation_id,)
-                )
-                if result is not None:
-                    _audit(
-                        cur,
-                        member,
-                        "rfq.response_unlinked",
-                        {
-                            "rfq_id": result["rfq_id"],
-                            "rfq_recipient_id": result["rfq_recipient_id"],
-                            "quotation_id": str(quotation_id),
-                            "recipient_removed": result["recipient_removed"],
-                        },
-                    )
+                _call(cur, "select unlink_quotation_from_rfq(%s) as result", (quotation_id,))
                 conn.commit()
-        if result is not None:
-            # A pending reply is gone: the RFQ it left may now satisfy a guardrail.
-            enqueue_guardrail_evaluation_for_rfq(
-                self.settings, tenant_id=member.tenant_id, rfq_id=uuid.UUID(result["rfq_id"])
-            )
 
     def quotation_link(self, *, member: CurrentMember, quotation_id: uuid.UUID) -> RfqLink | None:
         with _authenticated_db(self.settings, member) as conn:

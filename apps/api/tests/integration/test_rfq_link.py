@@ -275,6 +275,63 @@ def test_unlinking_a_quotation_without_a_link_returns_null(ws: Ws) -> None:
     assert _unlink(cur, w.dhahabi_upload_id) is None
 
 
+def _events(cur: psycopg.Cursor, w: LinkWorkspace) -> list[tuple[str, UUID, dict]]:
+    as_table_owner(cur)
+    cur.execute(
+        "select action, actor_membership_id, target from audit_event "
+        "where tenant_id = %s and action like 'rfq.%%' order by id",
+        (w.tenant_id,),
+    )
+    return cur.fetchall()
+
+
+def _jobs(cur: psycopg.Cursor, w: LinkWorkspace) -> list[dict]:
+    as_table_owner(cur)
+    cur.execute(
+        "select payload from ingestion_jobs where tenant_id = %s and job_type = 'guardrail_eval' "
+        "order by created_at, id",
+        (w.tenant_id,),
+    )
+    return [payload for (payload,) in cur.fetchall()]
+
+
+def test_a_direct_call_writes_its_own_audit_events(ws: Ws) -> None:
+    # The functions are exposed to members; calling one directly must skip nothing (FR-010).
+    cur, w = ws
+    act_as(cur, w)
+    _link(cur, w.qassim_upload_id, w.rfq_id)
+    events = _events(cur, w)
+    assert [(action, actor) for action, actor, _ in events] == [
+        ("rfq.recipient_added_manually", w.owner_membership_id),
+        ("rfq.response_linked", w.owner_membership_id),
+    ]
+    assert events[1][2]["quotation_id"] == str(w.qassim_upload_id)
+    assert events[1][2]["supplier_id"] == str(w.qassim_id)
+    act_as(cur, w)
+    _link(cur, w.qassim_upload_id, w.rfq_id)  # no change: no event
+    assert len(_events(cur, w)) == 2
+
+
+def test_a_reply_leaving_an_rfq_queues_its_guardrail_with_the_change(ws: Ws) -> None:
+    cur, w = ws
+    act_as(cur, w)
+    _link(cur, w.dhahabi_upload_id, w.other_rfq_id)
+    assert _jobs(cur, w) == []  # a new pending reply only holds the guardrail back
+    act_as(cur, w)
+    _link(cur, w.dhahabi_upload_id, w.rfq_id)
+    assert _jobs(cur, w) == [{"rfq_id": str(w.other_rfq_id)}]
+    assert _events(cur, w)[-1][2]["from_rfq_id"] == str(w.other_rfq_id)
+    act_as(cur, w)
+    _unlink(cur, w.dhahabi_upload_id)
+    # One transaction: both jobs share created_at, so compare without order.
+    assert sorted(job["rfq_id"] for job in _jobs(cur, w)) == sorted(
+        [str(w.other_rfq_id), str(w.rfq_id)]
+    )
+    action, _actor, target = _events(cur, w)[-1]
+    assert action == "rfq.response_unlinked"
+    assert target["recipient_removed"] is False
+
+
 # --- refusals (T004) -----------------------------------------------------------------------------
 
 

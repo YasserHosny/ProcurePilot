@@ -1,7 +1,7 @@
 """Spec 026: RfqLinkService — link, unlink, the RFQ picker and the quotation's link (PPS-246).
 
-The service calls the definer functions as the member, maps their errors to the API's, records the
-audit events in the same transaction, and re-queues the guardrail for an RFQ a link left.
+The service calls the definer functions as the member and maps their refusals to the API's errors.
+The functions themselves write the audit events and re-queue the guardrail for an RFQ a link left.
 """
 
 from __future__ import annotations
@@ -27,11 +27,9 @@ from procurepilot_api.errors import (
     ConflictError,
     NotFoundError,
     PermissionDeniedError,
-    ServiceUnavailableError,
     UnprocessableEntityError,
 )
 from procurepilot_api.modules.auth.jwt import MemberRole
-from procurepilot_api.modules.rfq import link_service
 from procurepilot_api.modules.rfq.link_service import RfqLinkService
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
@@ -53,17 +51,6 @@ def committed() -> Iterator[LinkWorkspace]:
         yield workspaces[0]
     finally:
         delete_committed_workspaces([w.tenant_id for w in workspaces])
-
-
-@pytest.fixture
-def requeued(monkeypatch: pytest.MonkeyPatch) -> list[UUID]:
-    calls: list[UUID] = []
-
-    def _record(_settings: object, *, tenant_id: UUID, rfq_id: UUID) -> None:
-        calls.append(rfq_id)
-
-    monkeypatch.setattr(link_service, "enqueue_guardrail_evaluation_for_rfq", _record)
-    return calls
 
 
 def _owner(w: LinkWorkspace) -> CurrentMember:
@@ -98,6 +85,17 @@ def _sql(query: str, args: tuple = ()) -> list[tuple]:
             rows = cur.fetchall() if cur.description else []
         conn.commit()
     return rows
+
+
+def _requeued(w: LinkWorkspace) -> list[UUID]:
+    return [
+        UUID(payload["rfq_id"])
+        for (payload,) in _sql(
+            "select payload from ingestion_jobs "
+            "where tenant_id = %s and job_type = 'guardrail_eval' order by created_at, id",
+            (w.tenant_id,),
+        )
+    ]
 
 
 def _audit(w: LinkWorkspace) -> list[tuple[str, dict]]:
@@ -166,7 +164,7 @@ def test_a_repeated_link_writes_no_second_event(
 
 
 def test_moving_a_link_records_where_from_and_requeues_the_old_rfq(
-    committed: LinkWorkspace, service: RfqLinkService, requeued: list[UUID]
+    committed: LinkWorkspace, service: RfqLinkService
 ) -> None:
     w = committed
     service.link(member=_owner(w), quotation_id=w.dhahabi_upload_id, rfq_id=w.other_rfq_id)
@@ -174,14 +172,14 @@ def test_moving_a_link_records_where_from_and_requeues_the_old_rfq(
     action, target = _audit(w)[-1]
     assert action == "rfq.response_linked"
     assert target["from_rfq_id"] == str(w.other_rfq_id)
-    assert requeued == [w.other_rfq_id]
+    assert _requeued(w) == [w.other_rfq_id]
 
 
 # --- unlink --------------------------------------------------------------------------------------
 
 
 def test_unlink_records_it_and_requeues_the_rfq(
-    committed: LinkWorkspace, service: RfqLinkService, requeued: list[UUID]
+    committed: LinkWorkspace, service: RfqLinkService
 ) -> None:
     w = committed
     service.link(member=_owner(w), quotation_id=w.qassim_upload_id, rfq_id=w.rfq_id)
@@ -194,11 +192,11 @@ def test_unlink_records_it_and_requeues_the_rfq(
         "quotation_id": str(w.qassim_upload_id),
         "recipient_removed": True,
     }
-    assert requeued == [w.rfq_id]
+    assert _requeued(w) == [w.rfq_id]
     events = len(_audit(w))
     service.unlink(member=_owner(w), quotation_id=w.qassim_upload_id)  # nothing to remove
     assert len(_audit(w)) == events
-    assert requeued == [w.rfq_id]
+    assert _requeued(w) == [w.rfq_id]
 
 
 # --- errors --------------------------------------------------------------------------------------
@@ -255,18 +253,6 @@ def test_a_viewer_is_refused(committed: LinkWorkspace, service: RfqLinkService) 
     w = committed
     with pytest.raises(PermissionDeniedError):
         service.link(member=_member(w, "viewer"), quotation_id=w.dhahabi_upload_id, rfq_id=w.rfq_id)
-
-
-def test_a_failed_audit_write_rolls_the_link_back(
-    committed: LinkWorkspace, service: RfqLinkService, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    w = committed
-    monkeypatch.setattr(link_service, "_AUDIT_SQL", "select 1 / 0, %s, %s, %s, %s, %s")
-    with pytest.raises(ServiceUnavailableError):
-        service.link(member=_owner(w), quotation_id=w.dhahabi_upload_id, rfq_id=w.rfq_id)
-    assert _sql(
-        "select count(*) from rfq_response where quotation_id = %s", (w.dhahabi_upload_id,)
-    ) == [(0,)]
 
 
 # --- the RFQ picker ------------------------------------------------------------------------------

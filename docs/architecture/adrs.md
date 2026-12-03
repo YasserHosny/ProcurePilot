@@ -701,10 +701,18 @@
     The client recipient policies refuse to create, change or remove a `manual` row; unlinking the
     last reply removes it.
   - **One RFQ per quotation:** unique `(tenant_id, quotation_id)` on `rfq_response`.
-  - The API writes `rfq.response_linked`, `rfq.response_unlinked` and `rfq.recipient_added_manually`
-    in the same transaction as the call; a repeated link to the same RFQ changes nothing and writes
-    nothing. Removing or moving a link re-queues the guardrail for the RFQ it left (the job carries
-    the RFQ, checked against the job's tenant).
+  - **The functions write their own side effects**, in the same transaction:
+    `rfq.response_linked`, `rfq.response_unlinked` and `rfq.recipient_added_manually`, and, when a
+    reply leaves an RFQ, a guardrail re-evaluation job for it (the job carries the RFQ; the worker
+    checks it against the job's tenant). They are exposed to members, so a direct call skips
+    nothing, and nothing is left to do after commit. A repeated link to the same RFQ changes and
+    writes nothing.
+  - **Ordering:** each function locks the quotation row first, then the RFQ's preparation lock and
+    row lock, so it runs after (and sees) another link of the same quotation, the quotation's
+    confirmation, a prepare, a split or `cancel_rfq`.
+  - **Client guards on what a reply hangs on:** a recipient's tenant, RFQ and supplier can't be
+    changed, and a recipient or an RFQ with a reply can't be deleted, by a client role. This also
+    closes the same gap for emailed replies, which a creator could delete or re-point before.
 - **Consequences:** a linked reply behaves like an emailed one everywhere downstream with no reader
   changes. `rfq_recipient.status` has a fourth value that RFQ screens must show («Added manually»).
   The functions bypass RLS like every definer here (20260915000005), so their tenant pinning is

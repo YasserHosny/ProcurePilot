@@ -1,5 +1,5 @@
--- 20261203100000_rfq_response_member_link.sql — spec 026, PPS-246: a member links a quotation to the
--- RFQ it answers (a WhatsApp photo or a PDF received outside the RFQ's email thread).
+-- 20261203100000_rfq_response_member_link.sql — spec 026, PPS-246, ADR-028: a member links a
+-- quotation to the RFQ it answers (a WhatsApp photo or a PDF received outside the RFQ's email thread).
 --
 -- Until now only the ingestion worker created an RFQ reply (rfq_response), as service_role, when an
 -- inbound email threaded onto an RFQ recipient's message. Client writes on rfq_response were revoked
@@ -16,15 +16,26 @@
 -- 4. link_quotation_to_rfq / unlink_quotation_from_rfq, SECURITY DEFINER with a pinned search_path,
 --    like cancel_rfq (20261104000300). They are the only way a member creates, moves or removes a
 --    reply or a manual recipient. Who may call: an active owner, or the buyer who created the RFQ
---    (ADR-026). Each takes the RFQ's preparation lock (the advisory key of
---    rfq/service.py lock_rfq_for_preparation), so a link can't interleave with prepare, split or
---    cancel. Errors carry a stable message the API maps to its error codes.
+--    (ADR-026). Each one, in its own transaction:
+--      * locks the quotation row first, so two calls for one quotation, or a call and the quotation's
+--        confirmation, run one after the other;
+--      * takes the RFQ's preparation lock (the advisory key of rfq/service.py
+--        lock_rfq_for_preparation) and the RFQ row lock, so a link can't interleave with prepare,
+--        split, or cancel_rfq called directly;
+--      * writes its own audit events and, when a reply leaves an RFQ, the guardrail re-evaluation
+--        job. Calling a function directly (it is exposed to members) therefore skips nothing, and
+--        nothing is left to do after commit.
+--    Errors carry a stable message the API maps to its error codes. A repeated link to the same RFQ
+--    changes nothing, writes nothing and returns changed = false.
 -- 5. The client rfq_recipient insert/update/delete policies keep their rules and gain
 --    status <> 'manual', so a manual row can only be made, kept or removed by the functions.
+-- 6. Client-role guards (the pattern of rfq_guard_client_update, 20261104000700): a recipient's
+--    tenant, RFQ and supplier can't be changed, and neither a recipient nor an RFQ can be deleted
+--    while it has a reply. Before, a creator using the database directly could delete or re-point a
+--    recipient and so remove or move a reply (emailed or linked) without the checks above.
 --
 -- Definer functions bypass RLS (see 20260915000005), so every table read here is pinned to the
--- caller's tenant explicitly. link_quotation_to_rfq returns changed = false when the quotation
--- was already linked to that RFQ, so a retried request writes no second audit event. Forward-only.
+-- caller's tenant explicitly. Forward-only.
 
 -- 0. Pre-check: a quotation must not already answer two RFQs -------------------------------------
 
@@ -116,18 +127,40 @@ $$;
 
 revoke all on function rfq_link_cleanup(uuid, uuid, uuid) from public, anon, authenticated;
 
--- The same key as rfq/service.py lock_rfq_for_preparation.
+-- The RFQ's preparation lock (the key of rfq/service.py lock_rfq_for_preparation), then its row
+-- lock, which cancel_rfq's update also needs. Returns the stored status.
 create or replace function rfq_link_lock(p_tenant uuid, p_rfq_id uuid)
+returns text
+language plpgsql
+set search_path = pg_catalog, public, pg_temp
+as $$
+declare
+  v_status text;
+begin
+  perform pg_advisory_xact_lock(
+    hashtextextended('rfq-prepare:' || p_tenant::text || ':' || p_rfq_id::text, 0)
+  );
+  select r.status into v_status
+  from public.rfq r
+  where r.tenant_id = p_tenant and r.id = p_rfq_id
+  for update;
+  return v_status;
+end;
+$$;
+
+revoke all on function rfq_link_lock(uuid, uuid) from public, anon, authenticated;
+
+-- A reply left an RFQ: a pending reply may have been what held a guardrail back (ADR-019).
+create or replace function rfq_link_requeue_guardrail(p_tenant uuid, p_rfq_id uuid)
 returns void
 language sql
 set search_path = pg_catalog, public, pg_temp
 as $$
-  select pg_advisory_xact_lock(
-    hashtextextended('rfq-prepare:' || p_tenant::text || ':' || p_rfq_id::text, 0)
-  );
+  insert into public.ingestion_jobs (tenant_id, job_type, payload)
+  values (p_tenant, 'guardrail_eval', jsonb_build_object('rfq_id', p_rfq_id));
 $$;
 
-revoke all on function rfq_link_lock(uuid, uuid) from public, anon, authenticated;
+revoke all on function rfq_link_requeue_guardrail(uuid, uuid) from public, anon, authenticated;
 
 create or replace function link_quotation_to_rfq(p_quotation_id uuid, p_rfq_id uuid)
 returns jsonb
@@ -139,6 +172,7 @@ declare
   v_tenant uuid := public.current_tenant_id();
   v_role text := public.current_membership_role();
   v_member uuid := public.current_membership_id();
+  v_email text;
   v_rfq record;
   v_quote record;
   v_old record;
@@ -146,6 +180,7 @@ declare
   v_recipient uuid;
   v_added boolean := false;
   v_response uuid;
+  v_target jsonb;
 begin
   if v_tenant is null or v_member is null or coalesce(v_role, '') not in ('owner', 'buyer') then
     raise exception 'not_authorized' using errcode = '42501';
@@ -158,9 +193,12 @@ begin
     raise exception 'rfq_not_found' using errcode = 'P0002';
   end if;
 
+  -- The quotation's row lock first: everything below reads a state no other link, unlink or
+  -- confirmation of this quotation can change until we commit.
   select q.id, q.supplier_id, q.status into v_quote
   from public.quotation q
-  where q.tenant_id = v_tenant and q.id = p_quotation_id and q.deleted_at is null;
+  where q.tenant_id = v_tenant and q.id = p_quotation_id and q.deleted_at is null
+  for update;
   if not found then
     raise exception 'quotation_not_found' using errcode = 'P0002';
   end if;
@@ -207,18 +245,20 @@ begin
     raise exception 'supplier_required' using errcode = 'P0001';
   end if;
 
-  -- Lock both RFQs on a move, in a fixed order, so two moves can't deadlock.
-  if v_old.rfq_id is not null then
-    perform public.rfq_link_lock(v_tenant, least(v_old.rfq_id, p_rfq_id));
-    perform public.rfq_link_lock(v_tenant, greatest(v_old.rfq_id, p_rfq_id));
+  -- Lock both RFQs on a move, in a fixed order, so two moves can't deadlock. The status is read
+  -- under the locks: a prepare or a cancel may have just finished.
+  if v_old.rfq_id is not null and v_old.rfq_id < p_rfq_id then
+    perform public.rfq_link_lock(v_tenant, v_old.rfq_id);
+    v_status := public.rfq_link_lock(v_tenant, p_rfq_id);
+  elsif v_old.rfq_id is not null then
+    v_status := public.rfq_link_lock(v_tenant, p_rfq_id);
+    perform public.rfq_link_lock(v_tenant, v_old.rfq_id);
   else
-    perform public.rfq_link_lock(v_tenant, p_rfq_id);
+    v_status := public.rfq_link_lock(v_tenant, p_rfq_id);
   end if;
-
-  -- Read the status again under the lock: a prepare or cancel may have just finished.
-  select r.status into v_status
-  from public.rfq r
-  where r.tenant_id = v_tenant and r.id = p_rfq_id;
+  if v_status is null then
+    raise exception 'rfq_not_found' using errcode = 'P0002';
+  end if;
   if v_status not in ('sent', 'responded') then
     raise exception 'rfq_not_linkable' using errcode = 'P0001', detail = v_status;
   end if;
@@ -253,7 +293,29 @@ begin
 
   if v_old.id is not null then
     perform public.rfq_link_cleanup(v_tenant, v_old.rfq_id, v_old.recipient_id);
+    perform public.rfq_link_requeue_guardrail(v_tenant, v_old.rfq_id);
   end if;
+
+  select m.email into v_email from public.membership m where m.tenant_id = v_tenant and m.id = v_member;
+  v_target := jsonb_build_object(
+    'rfq_id', p_rfq_id,
+    'rfq_recipient_id', v_recipient,
+    'quotation_id', p_quotation_id,
+    'supplier_id', v_quote.supplier_id
+  );
+  if v_added then
+    perform public.record_audit_event(
+      'rfq.recipient_added_manually', 'success'::public.audit_outcome, v_tenant, v_member, v_email,
+      v_target, null
+    );
+  end if;
+  if v_old.id is not null then
+    v_target := v_target || jsonb_build_object('from_rfq_id', v_old.rfq_id);
+  end if;
+  perform public.record_audit_event(
+    'rfq.response_linked', 'success'::public.audit_outcome, v_tenant, v_member, v_email,
+    v_target, null
+  );
 
   return jsonb_build_object(
     'rfq_response_id', v_response,
@@ -275,6 +337,7 @@ declare
   v_tenant uuid := public.current_tenant_id();
   v_role text := public.current_membership_role();
   v_member uuid := public.current_membership_id();
+  v_email text;
   v_quote record;
   v_old record;
   v_removed boolean;
@@ -285,7 +348,8 @@ begin
 
   select q.id, q.status into v_quote
   from public.quotation q
-  where q.tenant_id = v_tenant and q.id = p_quotation_id and q.deleted_at is null;
+  where q.tenant_id = v_tenant and q.id = p_quotation_id and q.deleted_at is null
+  for update;
   if not found then
     raise exception 'quotation_not_found' using errcode = 'P0002';
   end if;
@@ -322,6 +386,19 @@ begin
   perform public.rfq_link_lock(v_tenant, v_old.rfq_id);
   delete from public.rfq_response resp where resp.tenant_id = v_tenant and resp.id = v_old.id;
   v_removed := public.rfq_link_cleanup(v_tenant, v_old.rfq_id, v_old.recipient_id);
+  perform public.rfq_link_requeue_guardrail(v_tenant, v_old.rfq_id);
+
+  select m.email into v_email from public.membership m where m.tenant_id = v_tenant and m.id = v_member;
+  perform public.record_audit_event(
+    'rfq.response_unlinked', 'success'::public.audit_outcome, v_tenant, v_member, v_email,
+    jsonb_build_object(
+      'rfq_id', v_old.rfq_id,
+      'rfq_recipient_id', v_old.recipient_id,
+      'quotation_id', p_quotation_id,
+      'recipient_removed', v_removed
+    ),
+    null
+  );
 
   return jsonb_build_object(
     'rfq_id', v_old.rfq_id,
@@ -396,3 +473,73 @@ create policy rfq_recipient_delete on rfq_recipient
         and r.created_by_membership_id = current_membership_id()
     )
   );
+
+-- 6. Client-role guards: a reply can't be removed or moved by deleting or re-pointing what it hangs on
+
+create or replace function rfq_recipient_guard_client_write()
+returns trigger
+language plpgsql
+set search_path = pg_catalog, public, pg_temp
+as $$
+begin
+  if current_user not in ('authenticated', 'anon') then
+    return coalesce(new, old);
+  end if;
+
+  if tg_op = 'UPDATE' then
+    if new.tenant_id <> old.tenant_id or new.rfq_id <> old.rfq_id
+       or new.supplier_id <> old.supplier_id then
+      raise exception 'a recipient''s RFQ and supplier can''t be changed' using errcode = '42501';
+    end if;
+    return new;
+  end if;
+
+  if exists (
+    select 1 from public.rfq_response resp
+    where resp.tenant_id = old.tenant_id and resp.rfq_recipient_id = old.id
+  ) then
+    raise exception 'a recipient with a reply can''t be deleted' using errcode = '42501';
+  end if;
+  return old;
+end;
+$$;
+
+comment on function rfq_recipient_guard_client_write() is
+  'BEFORE UPDATE OR DELETE guard on rfq_recipient for client roles (authenticated, anon): the
+   tenant, RFQ and supplier are fixed, and a recipient with a reply is never deleted. Replies are
+   moved or removed only by unlink_quotation_from_rfq / link_quotation_to_rfq. 20261203100000.';
+
+create trigger rfq_recipient_guard_client_write
+  before update or delete on rfq_recipient
+  for each row
+  execute function rfq_recipient_guard_client_write();
+
+-- Deleting an RFQ cascades to its recipients and replies as the table owner, past the guard above,
+-- so the RFQ delete is guarded too.
+create or replace function rfq_guard_client_delete()
+returns trigger
+language plpgsql
+set search_path = pg_catalog, public, pg_temp
+as $$
+begin
+  if current_user in ('authenticated', 'anon') and exists (
+    select 1
+    from public.rfq_response resp
+    join public.rfq_recipient rec
+      on rec.tenant_id = resp.tenant_id and rec.id = resp.rfq_recipient_id
+    where rec.tenant_id = old.tenant_id and rec.rfq_id = old.id
+  ) then
+    raise exception 'an RFQ with a reply can''t be deleted' using errcode = '42501';
+  end if;
+  return old;
+end;
+$$;
+
+comment on function rfq_guard_client_delete() is
+  'BEFORE DELETE guard on rfq for client roles (authenticated, anon): an RFQ with a reply is never
+   deleted, since the delete would cascade to its replies. 20261203100000.';
+
+create trigger rfq_guard_client_delete
+  before delete on rfq
+  for each row
+  execute function rfq_guard_client_delete();
