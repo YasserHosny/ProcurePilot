@@ -14,6 +14,10 @@ R15 and R16 (Basket Split) are fixed under PPS-126 and PPS-127 and were checked 
 R6 (RFQ email language) is fixed under PPS-134 ([#372](https://github.com/YasserHosny/ProcurePilot/pull/372)) and was checked live on 2026-10-31 in
 [`fixes-pps-134/`](fixes-pps-134/README.md).
 
+Savings are recorded when an order is submitted (round-1 audit R1-M12, PPS-247,
+[#637](https://github.com/YasserHosny/ProcurePilot/pull/637), ADR-029); checked live on 2026-12-03 in
+[`fixes-pps-247/`](fixes-pps-247/README.md).
+
 ## Flow at a glance
 
 The flow as it works on `main` today, not as it was recorded: matching reads the RFQ (spec 023), a split becomes
