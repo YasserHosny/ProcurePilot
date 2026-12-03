@@ -45,6 +45,8 @@ export class RfqLinkPickerComponent {
   /** Preselect the suggested RFQ when nothing is chosen yet. */
   readonly preselect = input(true);
   readonly disabled = input(false);
+  /** The RFQ the quote is already linked to: its reply there is this quote, not an earlier one. */
+  readonly linkedRfqId = input<string | null>(null);
   readonly rfqId = model<string | null>(null);
 
   readonly items = signal<LinkableRfq[]>([]);

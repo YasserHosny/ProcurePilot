@@ -101,6 +101,16 @@ describe('RfqLinkPickerComponent (spec 026, PPS-246)', () => {
     expect(text()).toContain(enCatalog.quotations.rfqLink.replied);
   });
 
+  it('doesn’t warn «already replied» for the RFQ this quote is linked to: that reply is this quote', () => {
+    listLinkable.and.returnValue(
+      of({ items: [rfq({ rfq_id: 'linked', supplier_has_reply: true })] }),
+    );
+    fixture.componentRef.setInput('linkedRfqId', 'linked');
+    fixture.componentRef.setInput('rfqId', 'linked');
+    choose('qassim');
+    expect(text()).not.toContain(enCatalog.quotations.rfqLink.replied);
+  });
+
   it('describes each RFQ by its items so two RFQs can be told apart', () => {
     listLinkable.and.returnValue(
       of({
