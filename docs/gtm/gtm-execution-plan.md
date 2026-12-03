@@ -173,7 +173,7 @@ since the 2026-10-24 move; the old `PP` key is in brackets.
 | P-230 | PPS-257 | | | | |
 | P-231 | PPS-258 | P-232 | PPS-259 | P-233 | PPS-260 |
 | P-234 | PPS-261 | | | | |
-| P-237 | PPS-264 | | | | |
+| P-237 | PPS-264 | P-239 | PPS-266 | | |
 | P-160 | PPS-184 | P-161 | PPS-185 | P-162 | PPS-186 |
 | P-163 | PPS-187 | P-164 | PPS-188 | P-165 | PPS-189 |
 | P-166 | PPS-190 | P-167 | PPS-191 | P-168 | PPS-192 |
@@ -441,6 +441,7 @@ PR → CI → merge → link PR on the PPS task. Refs are in the GTM plan's curr
 | [x] P-219 | — | An uploaded quotation (WhatsApp photo, forwarded PDF) can't be linked to the RFQ it answers: only email ingestion creates an `rfq_response`, so the quote is left out of RFQ Responses, RFQ-aware matching (023), the guardrail and the split (024). «Link to RFQ» on upload and in review; the `rfq_response` insert is service_role-only today, so the buyer path needs an RLS insert policy or a security-definer function (in-house). Short spec first (owner, 2026-12-03): refuse once converted or cancelled, adding a non-recipient supplier, undoing a wrong link, suggesting the link. Medium | — | — | **done 2026-12-03: spec 026 shipped — #633 spec, #635 Phase 2, #638 US1, #639 US2, #641 US3, #642 US4, #644 polish, #646 live run (RFQ-000028 on «مطاعم رواق»); migrations 20261203100000 and 20261203130000 applied to hosted; PPS-246 Done** |
 | [x] P-230 | — | Quotation review previews an image quote (a WhatsApp photo) in an iframe, where the browser's own image page has an `<img>` with no alt text (axe image-alt, critical); found by the spec 026 a11y spec, which excluded the preview meanwhile. Low | — | — | **done 2026-12-03: #649 merged and deployed; checked on hosted with الذهبي's WhatsApp quote (alt «Supplier quotation: IMG-20261203-WA0031.jpg»); PPS-257 Done** |
 | [x] P-237 | — | Quotation review fits a photo quote (WhatsApp JPEG) to the 600 px panel since PPS-257, so its line items and prices are too small to check, and the browser viewer's click-to-zoom went with the iframe. Open it full size (dialog, zoom/fit, keyboard and RTL, axe-clean) without leaving review. Low | — | — | **done 2026-12-03: #657 merged and deployed; checked on hosted with الذهبي's WhatsApp quote (opens with Enter, 100% readable, Esc returns focus); PPS-264 Done** |
+| [ ] P-239 | — | «Record outcome» toast says «1 purchase outcomes recorded.» for one line (PPS-250 live check 2026-12-03); P-187 fixed only the save button. Singular key in en + ar, Karma test in both languages. Small, web | — | — | To Do (PPS-266) |
 
 ### E — Pilot environment
 
