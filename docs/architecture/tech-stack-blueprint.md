@@ -3,7 +3,7 @@
 > Reference for the technologies, versions, and structure that make up ProcurePilot, and how to
 > replicate this architecture in a new project. Business logic is out of scope — this is the stack.
 >
-> Last reviewed against the codebase: 19 Nov 2026 (`main` after spec 025). If a version here
+> Last reviewed against the codebase: 3 Dec 2026 (`main` after spec 026). If a version here
 > disagrees with a `pyproject.toml` / `package.json` / `pubspec.yaml`, the manifest wins — update
 > this file.
 
@@ -24,7 +24,7 @@ ProcurePilot/
 ├── packages/
 │   ├── domain-types/   Shared TypeScript domain types
 │   ├── i18n/           en.json + ar.json translation catalogues (+ index.ts)
-│   ├── ui/             Shared Angular UI primitives
+│   ├── ui/             Shared design tokens (`src/tokens.scss`)
 │   └── py-logging/     `procurepilot-logging` — structured JSON logging (editable install)
 ├── services/
 │   ├── extraction-worker/   RQ worker — quotation extraction (AWS Bedrock + Azure DI + structured parse)
@@ -32,16 +32,18 @@ ProcurePilot/
 │   └── matching-worker/     README only — matching runs synchronously inside apps/api
 ├── ml/
 │   ├── evals/          run_eval.py harnesses for product matching + quotation extraction
-│   └── benchmarks/     benchmark formats for both; no labelled held-out set yet
+│   ├── benchmarks/     benchmark formats for both; no labelled held-out set yet
+│   └── notebooks/      exploratory notebooks
 ├── supabase/
-│   ├── migrations/     197 forward-only versioned SQL files
+│   ├── migrations/     forward-only versioned SQL files (203 on 3 Dec 2026)
 │   └── config.toml     local dev stack (Supabase CLI) configuration
 ├── infra/
 │   ├── docker/         api / web / extraction-worker / email-ingestion-worker / optimiser /
 │   │                   feedback-worker Dockerfiles, kong.yml, initdb/
 │   ├── nginx/          nginx.conf template (envsubst BACKEND_HOST)
+│   ├── scripts/        operational helper scripts
 │   └── terraform/      bunny.net (bunnynet provider) — container app, image registry, DNS
-├── specs/              Speckit feature specs (001-platform-foundation … 025-user-feedback)
+├── specs/              Speckit feature specs (001-platform-foundation … 026-link-uploaded-quote-to-rfq)
 ├── docs/               product · architecture · roadmap · quality · operations · user · gtm
 ├── docker-compose.yml               local whole-stack (api + workers + redis + web)
 ├── docker-compose.remote.yml        override: point workers at hosted Supabase
@@ -128,7 +130,8 @@ apps/api/
 
 - Base path `/api/v1`. `Authorization: Bearer <supabase_jwt>`; tenancy resolved **server-side from
   the verified token**, never from a path/query/header.
-- Cursor pagination, `limit` capped at 100. `Idempotency-Key` on mutations.
+- Cursor pagination, `limit` capped at 100. `Idempotency-Key` on most domain mutations (members, tenants,
+  webhooks, accounting, POS and forecasting endpoints don't take it).
 - Error envelope: `{code, message, details, trace_id}`.
 - Every Postgres connection opens through `procurepilot_api.db.connect` (Supabase's transaction-mode
   pooler rejects prepared statements).
@@ -244,14 +247,17 @@ digest) cannot run twice. The cap is app-wide.
 | **Auth** | Supabase Auth — email/password, MFA (TOTP), invitation-gated sign-up. A **custom access-token hook** (`[auth.hook.custom_access_token]` in `config.toml`) stamps `tenant_id` and `member_role`, and a `platform_operator` UI-hint claim (spec 025). Without the hook every tenant-scoped query returns zero rows. |
 | **Storage** | Supabase Storage. Private, tenant-prefixed buckets; files served via short-lived signed URLs, no public buckets. |
 | **Realtime** | Enabled. |
-| **Row-Level Security** | **Every tenant-scoped table** has `ENABLE` + `FORCE` RLS with policies supplying **both** `USING` and `WITH CHECK`. Policies read the JWT `tenant_id` claim — never an application-layer `WHERE`. A cross-tenant read returns *not found*, never *forbidden*. Column-level grants hide internal columns where RLS (rows only) cannot (e.g. feedback operator labels). |
-| **Append-only / supersession** | `audit_event` is append-only for every role. Match decisions and landed costs are corrected by supersession, never updated (`current_match_decision`, `current_landed_cost`). |
+| **Row-Level Security** | **Every tenant-scoped table** has `ENABLE` + `FORCE` RLS with policies supplying **both** `USING` and `WITH CHECK`. Policies read the JWT `tenant_id` claim; an application-layer `WHERE tenant_id` is defence in depth only. Newer owner/buyer checks read the live membership (`current_membership_role()`), not the token's `member_role`. A cross-tenant read returns *not found*, never *forbidden*. Column-level grants hide internal columns where RLS (rows only) cannot (e.g. feedback operator labels). |
+| **Append-only / supersession** | `audit_event` is append-only for every role. Match decisions and landed costs are corrected by supersession, never updated (`current_match_decision`, `current_landed_cost`). Savings are reversed, never deleted: an append-only `saving_reversal` row, read through `current_saving_record` / `current_purchase_record` (ADR-029). |
+| **API-only database roles** | `feedback_app` (feedback tables, ADR-027) and `ingestion_app` (`tenant_email_config` inserts): members of `authenticated`, never granted to `authenticator`, so PostgREST can't reach them. The API switches with `set local role` for those writes. Linking a quotation to an RFQ goes through `SECURITY DEFINER` functions (ADR-028). |
 | **Cross-tenant exception** | Platform operators (spec 025, ADR-027): a narrow, audited, RLS-enforced read and status/label update on the feedback tables only, through `is_platform_operator()` and a few `SECURITY DEFINER` functions. Never `service_role` on a request path. |
 | **Backend access** | supabase-py `2.11.0` for PostgREST/Storage/Auth; psycopg v3 (via `db.connect`) for direct SQL. |
 
 ### Migrations
 
-- **197 forward-only** versioned SQL files in `supabase/migrations/`, `YYYYMMDDHHMMSS_name.sql`.
+- **Forward-only** versioned SQL files in `supabase/migrations/` (203 on 3 Dec 2026), `YYYYMMDDHHMMSS_name.sql`.
+  Concurrent branches can pick the same version: a duplicate is silently skipped by `migration up`, so
+  check `origin/main` and `supabase migration list` before pushing.
   Never edited after merge. Every new tenant-scoped table ships its RLS policy in the same file.
 - Applied with the Supabase CLI: `pnpm db:migrate` → `supabase migration up --db-url "$DATABASE_URL"`,
   then `pnpm db:check-privileges` (read-only grant/RLS check). Against hosted, use the session
@@ -267,7 +273,7 @@ digest) cannot run twice. The cap is app-wide.
 
 | File | Purpose |
 |---|---|
-| `infra/docker/api.Dockerfile` | `python:3.12-slim` + the `uv` binary (`ghcr.io/astral-sh/uv:0.6.2`), `libmagic1`. Non-root `appuser` (uid 1001). Source laid out under `/workspace/apps/api` **with `packages/py-logging` two levels up**, so `[tool.uv.sources]`'s relative path resolves as in a plain checkout. `uv pip install -e .`. Healthcheck `curl /api/v1/health`. `uvicorn procurepilot_api.main:app` on `8000`, `APP_VERSION` build arg. Also the image for compose-only API workers (different `command`). |
+| `infra/docker/api.Dockerfile` | `python:3.12-slim` + the `uv` binary (`ghcr.io/astral-sh/uv:0.6.2`), `libmagic1`. Non-root `appuser` (uid 1001). Source laid out under `/workspace/apps/api` **with `packages/py-logging` two levels up**, so `[tool.uv.sources]`'s relative path resolves as in a plain checkout. `uv pip install -e .`. Also copies `packages/i18n` (email templates). Healthcheck `curl /api/v1/health`. `uvicorn procurepilot_api.main:app` on `8000`, `APP_VERSION` build arg. Also the image for compose-only API workers (different `command`). |
 | `infra/docker/web.Dockerfile` | Multi-stage. **Build:** `node:24-alpine` + `corepack` `pnpm@9.15.4` → install → `pnpm run build`. **Serve:** `nginx:1.27-alpine`, renders `nginx.conf` via `envsubst '${BACKEND_HOST}'` at start. Healthcheck `wget /`. |
 | `infra/docker/extraction-worker.Dockerfile` | Same `/workspace` pattern; `python -m procurepilot_extraction_worker`. |
 | `infra/docker/optimiser.Dockerfile` | Same pattern; the OR-Tools basket-split worker. |
@@ -314,14 +320,14 @@ In compose, Nginx's `BACKEND_HOST` defaults to `api` (the service name). In prod
 | Job | What it runs |
 |---|---|
 | **changes** | Path filter that decides which jobs a PR needs. |
-| **api-image-i18n** | Builds the email-ingestion and feedback-worker images and checks the Arabic email catalogues are inside. |
+| **api-image-i18n** | Builds the API, email-ingestion and feedback-worker images and checks the Arabic email catalogues are inside. |
 | **secrets** | gitleaks over full history — a committed secret blocks the PR. |
 | **lint** | `ruff check apps/api` + `pnpm lint` (angular-eslint + the i18n key check) in `apps/web`. |
 | **backend-tests** | `pgvector/pgvector:pg17` service; applies **all migrations** to a bare Postgres with hand-built Supabase stand-ins (`auth.users`, the client roles, a `storage` schema with forced RLS). `pytest apps/api` with `TEST_DATABASE_URL` set, so DB-backed tests **fail** rather than skip. Then the product-matching eval smoke gate (must report `not_validated_no_held_out_benchmark`). |
 | **dependency-audit** | `pip-audit` over `apps/api` and the worker packages (allowlist: `docs/operations/dependency-audit-allowlist.txt`) and `pnpm audit --prod`. |
 | **tenant-isolation** | Its own job — migrations + `test_tenant_isolation.py` alone, so a cross-tenant leak is unambiguous. |
 | **web-unit-tests** | `pnpm install` (own lockfile) → Karma/Jasmine in ChromeHeadless → production `ng build`. |
-| **e2e** (5 shards + aggregate) | `supabase start` → seed → API + extraction worker + web → Playwright, including the `@a11y` axe-core specs (WCAG 2.1 AA, zero violations). |
+| **e2e** (5 shards + aggregate) | `supabase start` → seed → Redis + API + extraction and optimiser workers + web → Playwright, including the `@a11y` axe-core specs (WCAG 2.1 AA, zero violations). |
 
 `main` also requires **"Regenerate and diff"** from `docs-screenshots.yml`: it recaptures the user-doc
 screenshots and fails if any image drifts past 1 % of pixels (`scripts/docs_screenshots_diff.py`);
@@ -456,8 +462,8 @@ The distinctive choices, in the order they matter:
    `supabase/config.toml`), which honours the access-token hook. Migrations are forward-only SQL
    applied by the CLI, never by a deploy.
 3. **Tenancy through a JWT claim + forced RLS.** The access-token hook stamps `tenant_id`; every
-   tenant table forces RLS with `USING` + `WITH CHECK`; the API never filters by tenant in
-   application code and never reveals cross-tenant existence. Any cross-tenant need is a narrow,
+   tenant table forces RLS with `USING` + `WITH CHECK`; any application `tenant_id` filter is
+   defence in depth only, and the API never reveals cross-tenant existence. Any cross-tenant need is a narrow,
    audited, RLS-enforced exception recorded as an ADR.
 4. **FastAPI modular monolith.** One deployable. `src/<pkg>/modules/<domain>/{router,schemas,service}.py`;
    cross-module calls go through interfaces, not shared state. `uv` for install/run; Hatchling build.

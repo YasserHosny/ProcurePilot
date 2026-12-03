@@ -1,6 +1,6 @@
 # ProcurePilot — API Specification
 
-> OpenAPI 3.1-style contract for the API surface, Phase 1 (spec `001`) through in-app feedback (spec `025`).
+> OpenAPI 3.1-style contract for the API surface, Phase 1 (spec `001`) through linking a quotation to an RFQ (spec `026`).
 
 ---
 
@@ -24,10 +24,10 @@ The following endpoints are delivered for chunk 4.1 and mirror
 ### `POST /auth/signup`
 
 - Public.
-- Accepts `Idempotency-Key`.
 - Creates a workspace and first owner from a valid platform invitation token.
 - Request fields: `invitation_token`, `email`, `password`, `business_name`, `region`,
-  `currency`, `tax_model`, optional `default_locale`.
+  `currency`, `tax_model`, optional `default_locale`, optional `display_name` (the owner's name
+  shown to colleagues).
 - Returns `201` with a `Session`.
 - Returns `403` when the platform invitation is missing, expired, spent, or revoked.
 
@@ -38,6 +38,17 @@ The following endpoints are delivered for chunk 4.1 and mirror
 - Returns `200` with a `Session`.
 - Invalid credentials return `401` without distinguishing an unknown account from a wrong
   password.
+- Rate limited.
+
+### `POST /auth/refresh`
+
+- Public: the access token has usually expired when this is called.
+- Request field: `refresh_token`.
+- Returns `200` with a new `Session`. The workspace is not chosen here: the access-token hook
+  re-reads the caller's persisted active workspace, so the new token carries the same `tenant_id`
+  claim as before (or none, if that membership has since been removed).
+- Returns `401` with `details.reason = "session_refresh_failed"` when Supabase rejects the refresh
+  token, and `503` when Supabase Auth is unreachable.
 - Rate limited.
 
 ### `POST /auth/logout`
@@ -55,16 +66,27 @@ The following endpoints are delivered for chunk 4.1 and mirror
 - Always returns `202` to avoid account enumeration.
 - Rate limited.
 
+### `POST /auth/password-update`
+
+- Public: the recovery session's tokens arrive in the body, taken from the emailed recovery link.
+- Request fields: `access_token`, `refresh_token`, `password` (at least 12 characters).
+- Sets the new password and records `auth.password_reset_completed`. Returns `204`.
+- Returns `401` with `details.reason = "recovery_link_invalid"` when the link is invalid or expired,
+  `422` with Supabase's reason (default `password_refused`) when the password is refused, and `503`
+  when Supabase Auth is unreachable.
+- Rate limited.
+
 ### `GET /me`
 
 - Requires bearer auth.
-- Returns the caller's id, email, role, MFA status, preferred locale, and active `Tenant`.
+- Returns the caller's `id`, `membership_id`, `email`, `display_name`, `role`, MFA status,
+  preferred locale, and active `Tenant`.
 
 ### `PATCH /me`
 
 - Requires bearer auth.
 - Updates caller profile preferences.
-- Request field: optional `preferred_locale` (`en` or `ar`).
+- Request fields: optional `preferred_locale` (`en` or `ar`), optional `display_name`.
 - Returns the updated `Me` resource.
 
 ### `GET /me/workspaces`
@@ -96,20 +118,26 @@ The following endpoints are delivered for chunk 4.1 and mirror
   `details.currency = "unsupported"`. The change and its `tenant.currency_changed` audit event are
   written in one transaction (`set_tenant_currency`), and are skipped when the value is unchanged.
   The home currency is only a default for new forms; it never rewrites existing records.
+- `default_locale` is changed the same way (`set_tenant_default_locale`, which writes
+  `tenant.default_locale_changed`): an unsupported value returns `422` with
+  `details.default_locale = "unsupported"`; a caller the function does not find to be an owner gets
+  `403` with `details.role = "owner_required"`.
 - `region` and `tax_model` are immutable after creation.
 
 ### `GET /members`
 
-- Requires bearer auth.
+- Requires bearer auth and owner role.
 - Lists members of the active workspace.
 - Query parameters: optional `cursor`, optional `limit` capped at 100 and defaulting to 50.
 
 ### `PATCH /members/{member_id}`
 
 - Requires bearer auth and owner role.
-- Request field: `role`.
-- Changes a member's role.
-- Returns `409` when the change would leave the workspace without an active owner.
+- Request fields: optional `role`, optional `display_name`; at least one is required (`422`
+  otherwise).
+- Changes a member's role, name, or both.
+- Returns `409` with `details.reason = "last_owner"` when the change would leave the workspace
+  without an active owner.
 
 ### `DELETE /members/{member_id}`
 
@@ -119,28 +147,54 @@ The following endpoints are delivered for chunk 4.1 and mirror
 
 ### `GET /invitations`
 
-- Requires bearer auth.
+- Requires bearer auth and owner role.
 - Lists pending member invitations for the active workspace.
 
 ### `POST /invitations`
 
-- Requires bearer auth and owner role; accepts `Idempotency-Key`.
-- Request fields: `email`, `role`.
-- Creates a member invitation that expires after 7 days.
-- Returns `201` with the invitation and the plaintext invitation token.
-- The plaintext token is returned once because this chunk has no email delivery; after creation it
-  is stored only as a hash and is not retrievable from listings.
-- Returns `409` when an invitation is already pending for that address.
+- Requires bearer auth and owner role.
+- Request fields: `email`, `role`, optional `display_name`.
+- Creates a member invitation that expires after `MEMBER_INVITATION_TTL_DAYS` days and emails the
+  invitation link.
+- Returns `201` with the invitation, the plaintext invitation token, and `email_delivery` (`sent`,
+  `not_configured`, or `failed`).
+- The plaintext token is returned once so the owner can share the link when email is not delivered;
+  after creation it is stored only as a hash and is not retrievable from listings.
+- Returns `409` with `details.reason = "pending_invitation_exists"` when an invitation is already
+  pending for that address.
+
+### `POST /invitations/preview`
+
+- Public, like `/invitations/accept`: whoever holds the token may see the address it was sent to,
+  so an existing account knows which password to enter.
+- Request field: `token`.
+- Returns `200` with `email`.
+- Returns `403` for a token that `/invitations/accept` would refuse (not found, revoked, or
+  expired).
+
+### `POST /invitations/{invitation_id}/resend`
+
+- Requires bearer auth and owner role.
+- Rotates the token on the same invitation (the old link stops working at once), resets the expiry
+  to `MEMBER_INVITATION_TTL_DAYS` from now, records `member.invitation_resent`, and emails the new
+  link.
+- Returns `200` with the invitation, the new plaintext token, and `email_delivery`.
+- Returns `409` with `details.reason = "resent_recently"` and `details.retry_after_seconds` within
+  the cooldown (`MEMBER_INVITATION_RESEND_COOLDOWN_SECONDS`, default 60) after the invite or a
+  previous resend.
+- Returns `404` when no pending invitation has that id.
 
 ### `DELETE /invitations/{invitation_id}`
 
-- Requires bearer auth.
+- Requires bearer auth and owner role.
 - Revokes a pending invitation.
 
 ### `POST /invitations/accept`
 
 - Public.
-- Request field: `token`; `password` is required only when the invitee has no account yet.
+- Request fields: `token`, `password`. `password` is always required: it creates the account for
+  a new invitee and signs in an existing one. Without it the endpoint returns `422` with
+  `details.password = "required_to_issue_session"`.
 - Idempotent: accepting the same invitation again returns the existing membership rather than
   creating a duplicate.
 - Returns `200` with a `Session`.
@@ -176,7 +230,7 @@ viewer are read-only.
   `variant`, `gtin`, `preferred_supplier_id`.
 - `pack` fields: `pack_count`, `unit_size`; `base_quantity` is database-derived and returned
   read-only.
-- Returns `201` with a `Product`.
+- Returns `201` (or `200` on an idempotent replay) with a `Product`.
 - Returns `403` when the caller's role may not create products.
 - Returns `422` when validation fails.
 
@@ -228,10 +282,10 @@ viewer are read-only.
 - Requires bearer auth and owner or buyer role; accepts `Idempotency-Key`.
 - Creates a supplier in the active workspace.
 - Request fields: `name`; optional `payment_terms`, `lead_time_days`, `minimum_order_value`,
-  `delivery_fee`.
+  `delivery_fee`, `contact_email`, `preferred_locale` (`en` or `ar`).
 - Monetary fields are objects with `amount` as a decimal string and explicit `currency`; the API
   has no bare money numbers.
-- Returns `201` with a `Supplier`.
+- Returns `201` (or `200` on an idempotent replay) with a `Supplier`.
 - Returns `403` when the caller's role may not create suppliers.
 - Returns `422` when validation fails.
 
@@ -248,8 +302,9 @@ viewer are read-only.
 - Requires bearer auth and owner or buyer role.
 - Updates a supplier, including its status.
 - Request fields: optional `name`, optional `payment_terms`, optional `lead_time_days`, optional
-  `minimum_order_value`, optional `delivery_fee`, optional `status` (`active`, `preferred`,
-  `blocked`, or `archived`).
+  `minimum_order_value`, optional `delivery_fee`, optional `contact_email`, optional
+  `preferred_locale` (`en` or `ar`), optional `status` (`active`, `preferred`, `blocked`, or
+  `archived`).
 - Returns `200` with the updated `Supplier`.
 - Returns `403` when the caller's role may not update suppliers.
 
@@ -322,7 +377,7 @@ Every monetary value is a `Money` object with `amount` as a decimal string and e
 
 ### `POST /documents/presign`
 
-- Requires bearer auth and owner or buyer role; accepts `Idempotency-Key`.
+- Requires bearer auth and owner or buyer role; accepts `Idempotency-Key` but does not use it.
 - Creates a tenant-scoped document row and returns a short-lived Supabase Storage upload target.
 - File bytes go directly from the client to Storage.
 - Request fields: `filename`, `mime_type`, `size_bytes`, optional `content_hash`.
@@ -330,20 +385,32 @@ Every monetary value is a `Money` object with `amount` as a decimal string and e
   `application/vnd.ms-excel`, and
   `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`.
 - Returns `201` with `document_id`, `storage_bucket`, `storage_path`, `upload_url`, optional
-  `upload_fields`, and `expires_at`.
+  `upload_fields`, `expires_at`, and `potential_duplicates` (up to five non-refused quotations whose
+  document has the same `content_hash`: `quotation_id`, `document_id`, `created_at`, optional
+  `supplier_name`, optional stated total amount and currency; empty without `content_hash`).
 - Returns `403` when the caller's role may not request an upload target.
-- Returns `415` when the file type is refused before extraction.
-- Returns `422` when validation fails.
+- Returns `422` when validation fails, including a `mime_type` outside the accepted list.
 
 ### `GET /documents/{document_id}`
 
 - Requires bearer auth.
 - Reads document metadata and processing status in the active workspace.
 - Returns `200` with `id`, `storage_bucket`, `storage_path`, `mime_type`, optional
-  `content_hash`, `source_channel`, `status`, `created_at`, and `created_by`.
-- `source_channel` is `upload`; `status` is `uploaded` or `failed_to_read`.
+  `content_hash`, `source_channel`, `status`, `created_at`, `created_by`, and optional
+  `original_filename`.
+- `source_channel` is `upload`, `email`, `capture`, or `catalogue_import`; `status` is `uploaded`
+  or `failed_to_read`.
 - Returns `404` when the document is not in the caller's workspace; this is deliberately
   indistinguishable from a document that exists in another workspace.
+
+### `GET /documents/{document_id}/download`
+
+- Requires bearer auth.
+- Query parameter: optional `disposition` (`inline` or `attachment`), default `inline`.
+- Returns `200` with `download_url`, a signed Storage URL valid for 300 seconds. With
+  `attachment` the URL asks the browser to save the file under its original filename.
+- Returns `404` when the document is not in the caller's workspace, and `503` when Storage cannot
+  sign the URL.
 
 ### `POST /quotations`
 
@@ -351,7 +418,7 @@ Every monetary value is a `Money` object with `amount` as a decimal string and e
 - Creates a quotation lifecycle record for an uploaded document after direct upload completes.
 - Request fields: `document_id`, optional `supplier_id`.
 - `supplier_id` is optional because the reviewer may confirm it later.
-- Returns `201` with a `Quotation`.
+- Returns `201` (or `200` on an idempotent replay) with a `Quotation`.
 - Returns `403` when the caller's role may not create quotations.
 - Returns `404` when the document is not in the caller's workspace.
 - Returns `409` when the document already has an active quotation or cannot be used.
@@ -368,6 +435,9 @@ Every monetary value is a `Money` object with `amount` as a decimal string and e
   optional `stated_total`, optional `arithmetic_status`, `prices_include_vat` (boolean; true when
   the document's printed prices include VAT, ADR-021), `created_at`, optional `reviewed_by`, and
   optional `reviewed_at`.
+- `rfq_link` (spec 026) names the RFQ the quotation answers, or is null: `rfq_id`,
+  `reference_number`, optional `sent_at`, `source` (`email_thread` or `member_link`), and `editable`
+  (a member link on a quotation not yet authorized).
 - Line fields include `id`, `line_number`, `original_text`, optional decimal-string `quantity`,
   optional `pack`, optional `unit_price`, optional decimal-string `vat_rate`, optional
   `delivery_fee`, and optional `discount`.
@@ -379,12 +449,18 @@ Every monetary value is a `Money` object with `amount` as a decimal string and e
 
 ### `PATCH /quotations/{quotation_id}`
 
-- Requires bearer auth and owner or buyer role; accepts `Idempotency-Key`.
+- Requires bearer auth and owner or buyer role; accepts `Idempotency-Key` but does not use it.
 - Corrects extracted fields and confirms supplier.
-- Request fields: optional `supplier_id`, optional `corrections`, optional `prices_include_vat`
-  (default `false`; the reviewer confirms or changes the basis extraction found, ADR-021) and
-  optional `vat_rate`.
-- Each correction has `field_extraction_id` and `corrected_value`.
+- Request fields: optional `supplier_id`, optional `currency`, optional `reviewer_notes`, optional
+  `corrections`, optional `add_lines`, optional `remove_line_ids` (at most 50), optional
+  `prices_include_vat` (default `false`; the reviewer confirms or changes the basis extraction
+  found, ADR-021) and optional `vat_rate` (decimal, at least 0 and below 1).
+- Each correction has `field_extraction_id` and `corrected_value`. Each added line has
+  `original_text` and optional `quantity`, `unit_price_amount`, `unit_price_currency`.
+- Changing `supplier_id` on a quotation with a member RFQ link removes that link (spec 026). It is
+  refused with `409` (`supplier_fixed_by_rfq_reply`, `link_in_use`, `link_not_yours`, or
+  `quotation_not_editable`) when the reply came in the RFQ's email thread, a request was prepared
+  from the link, or the caller may not act on the RFQ.
 - Corrections are recorded as human decisions on field provenance records; original extracted
   values are retained.
 - Returns `200` with the updated `QuotationDetail`.
@@ -393,11 +469,80 @@ Every monetary value is a `Money` object with `amount` as a decimal string and e
 - Returns `409` when the quotation is not editable in its current state.
 - Returns `422` when validation fails.
 
+### `PUT /quotations/{quotation_id}/rfq-link`
+
+- Spec 026, ADR-028. Requires bearer auth and owner or buyer role; accepts `Idempotency-Key`.
+- Request field: `rfq_id`.
+- Links the quotation to the RFQ it answers, or moves its member link to another RFQ, until the
+  quotation is authorized. A supplier the RFQ did not email is added as a `manual` recipient. The
+  database function `link_quotation_to_rfq` writes the reply, recipient, RFQ status, audit events,
+  and guardrail re-evaluation in one transaction. Linking to the RFQ already linked changes nothing.
+- Only an owner, or the buyer who created the RFQ, may link; the RFQ must be `sent` or `responded`.
+- Returns `200` with `RfqLink` (`rfq_id`, `reference_number`, optional `sent_at`, `source`,
+  `editable`, `recipient_added`). A replayed key returns the first call's link and changes nothing.
+- Returns `403` (`not_authorized`) for a role that may not link, `404` for an unknown quotation or
+  RFQ (including an RFQ the buyer did not create), `409` with `details.reason` `rfq_not_linkable`
+  (with `details.status`), `quotation_not_editable`, `link_from_email_thread`, `link_in_use` (a
+  request was prepared from the current link), or `idempotency_key_reused`, and `422`
+  `supplier_required` when the quotation has no supplier.
+
+### `DELETE /quotations/{quotation_id}/rfq-link`
+
+- Spec 026. Requires bearer auth and owner or buyer role; accepts `Idempotency-Key`.
+- Removes a member link before authorize, with any `manual` recipient it added. A quotation with no
+  link is left as it is. Returns `204`; a replayed key changes nothing.
+- Errors as for `PUT`, except `supplier_required` and `rfq_not_linkable`.
+
+### `GET /quotations/{quotation_id}/audit-trail`
+
+- Requires bearer auth.
+- Returns `200` with `items`: up to 100 audit events whose target names the quotation, newest first.
+  Each has `id`, `action`, optional `actor_email`, `outcome`, optional `target` (with line and
+  product display names added), optional `trace_id`, and `occurred_at`.
+
+### `POST /quotations/{quotation_id}/retry-extraction`
+
+- Requires bearer auth and owner or buyer role; accepts `Idempotency-Key`.
+- Queues a new extraction job for the same document, sets the quotation to `extracting`, and records
+  `quotation.extraction_retried`. Returns `200` with the `Quotation`; a replayed key returns the
+  quotation without a new job.
+- Returns `409` with `quotation_extraction_already_active` (quotation `pending` or `extracting`) or
+  `extraction_already_running`.
+
+### `POST /quotations/{quotation_id}/replace-document`
+
+- Requires bearer auth and owner or buyer role; accepts `Idempotency-Key`.
+- Request field: `document_id` (an uploaded document in the workspace).
+- Points the quotation at the new document, queues extraction, and records
+  `quotation.document_replaced`. Returns `200` with the `Quotation`. A replayed key returns the
+  quotation unchanged, unless that key's job failed, in which case it is re-queued.
+- Returns `404` for an unknown document, and `409` as for retry-extraction.
+
+### `GET /quotations/{quotation_id}/export`
+
+- Requires bearer auth.
+- Query parameter: optional `format`, only `csv`.
+- Returns `200` with a CSV attachment (`quotation-{id}.csv`): header rows (supplier name, issue date,
+  status, stated total, currency) then one row per line. Records `quotation.exported`.
+
+### `POST /quotations/{quotation_id}/refuse`
+
+- Requires bearer auth and owner or buyer role.
+- Optional request field: `reason`.
+- Sets the quotation to `refused`, resolves its open review tasks, and records `quotation.refused`.
+  Returns `200` with the `Quotation`.
+- Returns `409` with `details.reason = "quotation_not_refusable"` unless the quotation is
+  `extracted` or `in_review`.
+
 ### `POST /quotations/{quotation_id}/archive`
 
 - Owner or buyer only; tenant scope comes from the verified JWT. Other tenants' quotations return `404`.
-- Sets `deleted_at` and `archive_idempotency_key`, and resolves open/in-progress review tasks
-  with `resolved_at` equal to the archive timestamp. Returns the quotation (`200`).
+- Sets `deleted_at`, and `archive_idempotency_key` when the header is sent, and resolves
+  open/in-progress review tasks with `resolved_at` equal to the archive timestamp. Returns the
+  quotation (`200`).
+- Archiving an already archived quotation without a key returns it unchanged (`200`); with the key
+  that archived it, also `200`; with a different key, `409` with
+  `details.reason = "quotation_already_archived"`.
 - The quotation review page's archive confirmation offers Undo for eight seconds through the restore endpoint (archiving from the queue offers none).
 
 ### `POST /quotations/{quotation_id}/restore`
@@ -415,7 +560,7 @@ Every monetary value is a `Money` object with `amount` as a decimal string and e
 
 - Requires bearer auth and owner or buyer role; accepts `Idempotency-Key`.
 - Enqueues asynchronous extraction for a quotation.
-- Returns `202` with the pollable `Job` resource.
+- Returns `202` (or `200` on an idempotent replay) with the pollable `Job` resource.
 - `Job` fields include `id`, `quotation_id`, `status`, optional `attempted_provider`, optional
   `error`, optional `result_url`, `created_at`, optional `started_at`, and optional
   `completed_at`.
@@ -425,16 +570,18 @@ Every monetary value is a `Money` object with `amount` as a decimal string and e
 
 ### `POST /quotations/{quotation_id}/confirm`
 
-- Requires bearer auth and owner or buyer role; accepts `Idempotency-Key`.
+- Requires bearer auth and owner or buyer role; accepts `Idempotency-Key` but does not use it.
 - Confirms a reviewed quotation as the human authorization step.
-- Optional request field: `previous_quotation_id` to link this quotation to an earlier supplier
-  re-quote.
+- Optional request fields: `previous_quotation_id` to link this quotation to an earlier supplier
+  re-quote; `acknowledge_mismatch` (default `false`) to confirm despite an arithmetic mismatch.
 - Returns `200` with a `Quotation`.
 - A quotation is not trusted commercial data until this endpoint succeeds.
 - Returns `403` when the caller's role may not confirm quotations.
 - Returns `404` when the quotation is not in the caller's workspace.
-- Returns `409` when supplier confirmation, required corrections, or arithmetic mismatch remain
-  unresolved.
+- Returns `409` with `details.reason`: `quotation_not_confirmable` (not `extracted` or
+  `in_review`), `supplier_not_confirmed`, `arithmetic_mismatch_unresolved` (mismatch without
+  `acknowledge_mismatch`), `currency_unresolved`, `low_confidence_unresolved` (with
+  `details.fields`), or `previous_quotation_self_reference`.
 
 ### `GET /review-tasks`
 
@@ -458,6 +605,13 @@ Every monetary value is a `Money` object with `amount` as a decimal string and e
 - Returns `200` with `items` containing `ReviewTask` resources and nullable `next_cursor`.
 - Review task fields include `id`, `quotation_id`, `status`, `priority`, `reason`, `created_at`,
   and optional `resolved_at`.
+
+### `PATCH /review-tasks/{task_id}/priority`
+
+- Requires bearer auth and owner or buyer role.
+- Request field: `priority` (`low`, `normal`, or `high`).
+- Returns `200` with the updated `ReviewTask` and records `review_task.priority_changed`.
+- Returns `404` when the task is not in the caller's workspace.
 
 ### `GET /jobs/{job_id}`
 
@@ -543,14 +697,16 @@ Every monetary value is a `Money` object with `amount` as a decimal string and e
   (default `true`).
 - Returns `200` with `decision` (the new current decision), `superseded_decision_id`,
   `lines_matched_through_old_wording` (lines that had been matched through the superseded
-  decision's wording) and optional `lines_matched_by_same_wording`. The correction also computes
+  decision's wording), optional `lines_matched_by_same_wording`, and optional
+  `alias_conflict_product_id` (the product the line's wording is already an alias of, when the
+  correction could not learn the alias because of it). The correction also computes
   landed cost for the new decision, enqueues guardrail evaluation (ADR-019) and audits
   `matching.decision_corrected`.
 - Returns `404` when the line is not in the caller's workspace.
 - Returns `409` with `details.reason` of `line_on_purchase_request` (with
   `details.purchase_request_id`: a live purchase request is priced from the decision, so it must be
-  withdrawn first), `decision_changed` (`expected_current_decision_id` is not the head) or
-  `no_decision`.
+  withdrawn first), `decision_changed` (`expected_current_decision_id` is not the head),
+  `no_decision`, `same_product_as_current`, or `idempotency_key_reused`.
 
 `POST /quotation-lines/{line_id}/match` and `POST /match-tasks/confirm-exact` also return
 `lines_matched_by_same_wording` (open lines that one confirmation of a wording cleared; spec 023
@@ -561,16 +717,50 @@ FR-011) next to their existing result.
 - Requires bearer auth.
 - Lists outstanding match-resolution work in the active workspace.
 - Query parameters: optional `cursor`, optional `limit` capped at 100 and defaulting to 50,
-  optional `status` (`open`, `in_progress`, `resolved`, or `all`) defaulting to `open`, optional
-  `priority` (`low`, `normal`, or `high`), optional `reason` (`low_confidence`,
-  `close_candidates`, `fuzzy_match_review`, `no_candidate`, or `alias_conflict`), and optional `quotation_id`.
-- Returns `200` with lightweight `MatchQueueItem` resources and nullable `next_cursor`.
+  optional `status` (`open`, `in_progress`, `resolved`, `auto_accepted`, or `all`) defaulting to
+  `open`, optional `priority` (`low`, `normal`, or `high`), optional `reason` (`low_confidence`,
+  `close_candidates`, `fuzzy_match_review`, `no_candidate`, `alias_conflict`, `auto_accepted`,
+  `corrected`, or `human_decided`), optional `quotation_id`, optional `search` (at most 200
+  characters), optional `date_from` and `date_to`, optional `sort_by` (`created_at`, `priority`,
+  or `status`; default `created_at`), and optional `sort_order` (`asc` or `desc`; default `desc`).
+- Returns `200` with lightweight `MatchQueueItem` resources, nullable `next_cursor`, optional
+  `total`, and optional `rfq_id` (the RFQ the filtered quotation answers).
 - Queue items preserve the fields rendered by the queue: quotation header, line number and text,
   quoted exposure, reason, status, priority, top candidate name and score, timestamps, and grouping
   counts. The list response does not include the full candidate list, extraction overlay, product
   metadata, or decision/audit detail.
 - The full `MatchTask` shape remains available from `GET /quotation-lines/{line_id}/match-task` and
   is loaded by the Resolve Match/View Details flow.
+
+### `GET /match-tasks/next`
+
+- Requires bearer auth.
+- Query parameters: optional `exclude_task_id`, optional `quotation_id`.
+- Returns `200` with `next_task_id` and `next_quotation_line_id` (both nullable): the newest open
+  task among the first 100, skipping `exclude_task_id`. Used to move to the next line after a
+  decision.
+
+### `GET /quotation-lines/{line_id}/match-task`
+
+- Requires bearer auth.
+- Returns `200` with the full `MatchTask` for the line: quotation and line summaries, `status`,
+  `priority`, `reason`, `candidates`, optional `decision`, optional `matched_product`, timestamps,
+  and optional `supplier_name`.
+- Returns `404` when the line has no match task in the caller's workspace.
+
+### `GET /match-tasks/exact-matches`
+
+- Requires bearer auth and owner or buyer role.
+- Returns `200` with `count`: open or in-progress tasks whose rank-1 candidate is an exact
+  normalised-name match (at most 100 per batch, from the oldest 1,000 open tasks).
+
+### `POST /match-tasks/confirm-exact`
+
+- Requires bearer auth and owner or buyer role; accepts `Idempotency-Key`.
+- Confirms that batch of exact matches; each line gets an ordinary human decision and alias.
+- With a key, the first call stores its batch, and a retry replays the same batch: lines already
+  decided count as confirmed, the rest are completed, and the queue is not selected again.
+- Returns `200` with `confirmed`, `skipped`, and optional `lines_matched_by_same_wording`.
 
 ### `POST /quotation-lines/{line_id}/match`
 
@@ -579,8 +769,10 @@ FR-011) next to their existing result.
 - Request fields: `outcome`, optional `selected_match_candidate_id`, optional `create_product`.
 - `outcome` is one of `same_product`, `different_pack`, `different_variant`,
   `compatible_alternative`, or `no_match_new_product`.
-- `selected_match_candidate_id` is required unless `outcome` is `no_match_new_product`.
-- `create_product` is required when `outcome` is `no_match_new_product` and uses the same shape as
+- `selected_match_candidate_id` is required unless `outcome` is `no_match_new_product`; without it
+  the request returns `409` with `details.reason = "candidate_required"`.
+- `create_product` is required when `outcome` is `no_match_new_product` (`409`
+  `create_product_required` otherwise) and uses the same shape as
   chunk 4.2 product creation: `tenant_name`, `base_unit`, `pack`; optional `brand`,
   `canonical_name`, `variant`, `gtin`, and `preferred_supplier_id`.
 - `pack` fields are `pack_count` and decimal-string `unit_size`; `base_quantity` is returned
@@ -612,8 +804,10 @@ FR-011) next to their existing result.
   `valid_from`, optional `valid_to`, `recorded_at`, and `created_at`.
 - `unit_price`, `vat_amount`, `delivery_fee`, `discount`, `other_charges`, and `total` are all
   `Money { amount, currency }`; `amount` is a decimal string.
-- `vat_amount` is derived from `unit_price_amount * quantity * vat_rate`. `other_charges` is
-  always zero in chunk 4.4 because quotation lines do not model other charges yet.
+- `vat_amount` is derived from `unit_price_amount * quantity * vat_rate` and added to `total`.
+  Under `landed-cost-v2` with `prices_include_vat` (ADR-021) the printed price already contains VAT:
+  `vat_amount = unit_price_amount * quantity * vat_rate / (1 + vat_rate)` and is not added to
+  `total`. `other_charges` is always zero because quotation lines do not model other charges yet.
 - `raw_inputs` is the complete replay snapshot used by the pinned `rule_version`; recomputation
   uses these stored inputs rather than live quotation, supplier, or catalogue state.
 - Returns `404` when the line is not in the caller's workspace; this is deliberately
@@ -653,7 +847,9 @@ data. They are not new persisted sources of price or match truth.
   `quotation_line_id`, `match_decision_id`, `landed_cost`, `normalised_unit_price`,
   decimal-string `requested_quantity`, `base_unit`, optional `lead_time_days`, optional
   decimal-string `reliability_score`, nullable `stock_signal`, decimal-string
-  `match_confidence`, `valid_from`, optional `valid_to`, `is_expired`, `rule_version`, and
+  `match_confidence`, `match_verified` (true for a human `same_product`, `different_pack`, or
+  `different_variant` decision, whose `match_confidence` is then `1.0`), `valid_from`, optional
+  `valid_to`, `is_expired`, `rule_version`, and
   `recorded_at`, plus additive `freshness_score`, `freshness_age_days`, `freshness_status`, and
   nullable `freshness_due_at` fields. Freshness is measured against the configured 14-day target
   by default; it is advisory metadata and does not remove or rewrite an offer.
@@ -706,8 +902,8 @@ Example:
   recommendation when at least one eligible non-expired offer exists.
 - Query parameters: required `product_id`, required decimal-string `quantity`, denominated in the
   product's normalised base unit — see the equivalent note on `GET /offers` above.
-- Returns `200` with `product`, decimal-string `requested_quantity`, `offers`, and nullable
-  `recommendation`.
+- Returns `200` with `product`, decimal-string `requested_quantity`, `offers`, `offers_truncated`
+  (true when more offers exist than the comparison shows), and nullable `recommendation`.
 - `product` includes `id` and `tenant_name`.
 - `recommendation` fields include `recommended_offer_id`, decimal-string `score`, `confidence`
   (`high`, `medium`, or `low`), `valid_from`, optional `valid_to`, `risk_notes`, and structured
@@ -735,6 +931,9 @@ Example:
 
 ### `POST /baskets/optimise`
 
+> Chunk 4.5's original contract, kept as history. The current body (2–10 suppliers, urgency, weights)
+> is in the R2.4 section below; the two-supplier body shown here is still accepted as a legacy form.
+
 - Requires bearer auth and owner or buyer role; accepts `Idempotency-Key`.
 - Submits an asynchronous two-supplier basket split. This chunk accepts exactly two named
   suppliers and optimises only for minimum total landed cost.
@@ -744,7 +943,7 @@ Example:
 - Each item has `workspace_product_id` and decimal-string `quantity`, denominated in the product's
   normalised base unit — same convention as `quantity` on `GET /offers` and `GET /offers/compare`,
   never a count of the supplier's original pack/case.
-- Returns `202` with a `BasketSplitJob` resource.
+- Returns `202` (or `200` on an idempotent replay) with a `BasketSplitJob` resource.
 - Returns `403` when the caller's role may not submit basket splits.
 - Returns `404` when a product, supplier, or job reference is not in the caller's workspace.
 - Returns `409` when an equivalent basket split is already queued or running.
@@ -807,6 +1006,44 @@ Response:
   structured `infeasible_items`; `status = "failed"` is reserved for worker, database, queue, or
   unexpected solver failures and carries `error`.
 - Returns `404` when the job is not in the caller's workspace.
+
+### `GET /baskets`
+
+- Requires bearer auth.
+- Lists earlier basket splits, newest first.
+- Query parameters: optional `limit` from 1 to 50 defaulting to 20, optional `cursor`.
+- Returns `200` with `items`, nullable `next_cursor`, and optional `total`. Each item has `id`,
+  `status`, `created_at`, `supplier_ids`, `supplier_names`, `item_count`, optional `rfq_id`, and
+  optional `total_landed_cost`.
+
+### `GET /refresh-schedules`
+
+- Requires bearer auth.
+- Query parameters: optional `cursor`, optional `limit` from 1 to 100 defaulting to 50.
+- Returns `200` with `items` of `RefreshSchedule` (`id`, `workspace_product_id`, `supplier_id`,
+  `cadence_days`, `status` of `active`, `paused`, or `due`, `next_refresh_at`, optional
+  `last_observed_at`, `last_requested_at`, `last_error`, `source_import_id`, `created_at`,
+  `updated_at`) and nullable `next_cursor`.
+
+### `POST /refresh-schedules`
+
+- Requires bearer auth and owner or buyer role; accepts `Idempotency-Key`; rate limited.
+- Request fields: `workspace_product_id`, `supplier_id`, optional `cadence_days` (1 to 365, default
+  14).
+- Schedules a periodic offer refresh for one product and supplier and records
+  `offers.refresh_schedule_created`.
+- Returns `201` (or `200` on an idempotent replay) with the `RefreshSchedule`.
+- Returns `404` for an unknown product or supplier, and `409` with
+  `details.reason = "refresh_schedule_exists"` when the pair already has a schedule.
+
+### `PATCH /refresh-schedules/{schedule_id}`
+
+- Requires bearer auth and owner or buyer role; accepts `Idempotency-Key` but does not use it; rate
+  limited.
+- Request fields: optional `cadence_days`, optional `status`, optional `source_import_id`; an
+  empty body returns `422` with `details.reason = "refresh_schedule_update_empty"`.
+- Returns `200` with the updated `RefreshSchedule` and records `offers.refresh_schedule_updated`.
+- Returns `404` for an unknown schedule or catalogue import.
 
 Completed feasible result:
 
@@ -905,15 +1142,37 @@ later changes only `status`, `verified_at`, and `verified_by`.
 - Records an actual purchase outcome and creates its paired pending saving record.
 - Request fields: `workspace_product_id`, decimal-string `quantity`, `base_unit`, `unit_price`,
   `total_paid`, and `delivery_result`; optional `supplier_id`, `quotation_line_id`,
-  `match_decision_id`, `landed_cost_id`, `ordered_at`, `delivered_at`, and `notes`.
+  `match_decision_id`, `landed_cost_id`, `purchase_order_line_id`, `ordered_at`, `delivered_at`,
+  and `notes`.
+- With `purchase_order_line_id` the outcome is recorded from a purchase order line (submitted or
+  later), the supplier defaults to the order's, and the baseline excludes that purchase order.
 - `unit_price` and `total_paid` are `Money { amount, currency }`; both currencies must match.
 - `delivery_result` is `ordered`, `partially_delivered`, `delivered`, `cancelled`, or `disputed`.
-- Returns `201` with `purchase_record` and `saving_record`.
+- Returns `201` (or `200` on an idempotent replay) with `purchase_record` and `saving_record`.
 - Returns `403` when the caller's role may not record outcomes.
-- Returns `404` when any referenced product, supplier, quotation line, match decision, or landed
-  cost is not in the caller's workspace.
-- Returns `409` for idempotency or state conflicts.
-- Returns `422` when validation fails.
+- Returns `404` when any referenced product, supplier, quotation line, match decision, landed
+  cost, or purchase order line is not in the caller's workspace.
+- Returns `409` with `details.reason` `purchase_order_line_already_recorded` or
+  `purchase_order_not_recordable` (the order is not submitted or later).
+- Returns `422` when validation fails, including `details.currency =
+  "unit_price_total_paid_mismatch"` and `details.purchase_order_line_id` of `product_mismatch`,
+  `base_unit_mismatch`, or `supplier_mismatch`.
+
+### `GET /purchases/prefill`
+
+- Requires bearer auth and owner or buyer role.
+- Query parameter: required `purchase_order_id`.
+- Converts each line of a purchase order (status `submitted`, `confirmed`, `partially_received`,
+  `received`, or `closed`) into an outcome line in base units with a per-base-unit price
+  (ADR-020), so the client can record outcomes from the order.
+- Returns `200` with `purchase_order_id`, `order_number`, `status`, `supplier_id`, `order_date`,
+  `delivery_result` (derived from the order status), and `lines`. Each line has
+  `purchase_order_line_id`, `line_number`, `description`, optional `workspace_product_id`,
+  `ordered_packs`, optional `pack_base_quantity`, `quantity`, `base_unit`, `unit_price`,
+  `total_paid`, `tax`, `recordable`, optional `reason` (`no_product`, `zero_quantity`,
+  `quantity_out_of_range`, or `already_recorded`), and optional `recorded_saving_id`.
+- Returns `404` for an unknown order and `409` with `details.reason = "purchase_order_not_recordable"`
+  for an order in another status.
 
 Request:
 
@@ -995,11 +1254,11 @@ Response:
 - Query parameters: optional `status` (`pending` or `verified`), optional `period_start`, optional
   `period_end`, optional `supplier_id`, optional `branch_id`, optional `cursor`, optional `limit`
   capped at 100 and defaulting to 50.
-- `branch_id` is accepted for future-compatible filtering. `Branch` now exists as a real entity
+- `branch_id` is reserved for future filtering. `Branch` now exists as a real entity
   (chunk R2.0, `007-organisation-model`), but `SavingRecord` itself carries no `branch_id` column
-  yet — wiring savings to branch scoping is separate, later work, not delivered by this chunk; the
-  only meaningful current value is null or omitted.
+  yet, so any non-null `branch_id` returns `422` with `details.branch_id = "unsupported_in_phase_1"`.
 - Returns `200` with `items` containing `SavingRecord` resources and nullable `next_cursor`.
+  Savings reversed by a cancelled or withdrawn order (ADR-029) are left out.
 - Returns `422` when validation fails.
 
 ### `GET /savings/{id}`
@@ -1007,8 +1266,8 @@ Response:
 - Requires bearer auth.
 - Returns one saving record in the active workspace.
 - `SavingRecord` fields include `id`, `purchase_record_id`, `workspace_product_id`, optional
-  `supplier_id`, `status`, `baseline_policy`, `baseline_source_landed_cost_ids`, nullable
-  `baseline_unit_price`, nullable `baseline_value`, `actual_value`, nullable `delta`,
+  `supplier_id`, `status`, `baseline_policy`, `baseline_source_landed_cost_ids`, optional
+  `baseline_source_po_line_ids` (for a `last_po_price` baseline), nullable `baseline_unit_price`, nullable `baseline_value`, `actual_value`, nullable `delta`,
   `calculation_version`, `calculation_inputs`, `recorded_by`, `recorded_at`, nullable
   `verified_by`, and nullable `verified_at`.
 - `baseline_policy` is `last_po_price`, `last_paid`, `rolling_average_6m`, or `none_available`, tried
@@ -1089,14 +1348,15 @@ Response:
 
 ### `POST /savings/{id}/verify`
 
-- Requires bearer auth and owner or buyer role; accepts `Idempotency-Key`.
+- Requires bearer auth and owner or buyer role; accepts `Idempotency-Key` but does not use it.
 - Explicitly verifies a pending saving. The recording buyer may self-verify.
 - Verification changes only `status`, `verified_at`, and `verified_by`; it never recomputes
   baseline, actual, delta, or evidence.
 - Returns `200` with the verified `SavingRecord`.
 - Returns `403` when the caller's role may not verify savings.
 - Returns `404` when the saving record is not in the caller's workspace.
-- Returns `409` when the saving is already verified or cannot be verified in its current state.
+- Returns `409` with `details.reason`: `saving_already_verified`, `saving_reversed` (the saving's
+  order was cancelled or withdrawn, ADR-029), or `saving_not_verifiable`.
 
 ### `POST /exports`
 
@@ -1117,7 +1377,7 @@ Response:
   conditions at generation time, not the requested period (consistent with R2.4's dismissal-only
   alert model — the period/branch filters are accepted but do not narrow this one kind; see
   `docs/quality/r2.5-security-review-record.md` §3).
-- Returns `202` with an `ExportJob`.
+- Returns `202` (or `200` on an idempotent replay) with an `ExportJob`.
 - Returns `403` when the caller's role may not request exports.
 - Returns `422` when validation fails, including an unknown kind/format combination, a branch or
   supplier the caller cannot see, an invalid period, or the row cap exceeded.
@@ -1168,10 +1428,8 @@ Response:
   },
   "status": "completed",
   "row_count": 1,
-  "schedule_id": null,
   "locale": "en",
   "download_url": "/api/v1/exports/00000000-0000-4000-8000-000000000100/download",
-  "expires_at": "2026-11-21T09:01:00Z",
   "error": null,
   "created_at": "2026-08-21T09:00:00Z",
   "started_at": "2026-08-21T09:00:05Z",
@@ -1179,9 +1437,8 @@ Response:
 }
 ```
 
-`schedule_id` is present (non-null) for artifacts generated by a scheduled run — see
-`POST /reports/schedules` below — and null for on-demand exports created directly through this
-endpoint.
+The `ExportJob` response has no `schedule_id` or `expires_at`; the `export_job` row stores both
+(scheduled runs and retention), but the API does not return them.
 
 ### `GET /exports/{id}/download`
 
@@ -1189,7 +1446,8 @@ endpoint.
 - Mints a short-lived signed Supabase Storage URL for a completed export artifact in the active
   workspace, from the private `exports` Storage bucket (chunk R2.5:
   `docs/quality/r2.5-security-review-record.md` §4). The URL lifetime is bounded by
-  `EXPORT_DOWNLOAD_URL_TTL_SECONDS` (default 300 seconds, clamped to 60–3600).
+  `EXPORT_DOWNLOAD_URL_TTL_SECONDS` (default 300 seconds; must be 60–3600, or the API does not
+  start).
 - Appends a `reports.artifact_downloaded` audit event with the job id, kind, format, and row
   count.
 - Returns `200` with `{ "download_url": "<signed storage url>" }`.
@@ -1289,7 +1547,7 @@ entities; an owner sees everything; a same-tenant, different-branch reference re
 
 - Requires bearer auth and owner role; accepts `Idempotency-Key`.
 - Request fields: required `name`, optional `address`, optional `region`.
-- Returns `201` with the created `Branch`.
+- Returns `201` (or `200` on an idempotent replay) with the created `Branch`.
 - Returns `403` when the caller's role is not owner.
 - Returns `422` when validation fails.
 
@@ -1327,7 +1585,7 @@ Request (deactivating with dependents already confirmed):
 - Requires bearer auth and owner role; accepts `Idempotency-Key`.
 - Request fields: required `name`, required `code`, optional `budget_owner_membership_id`,
   optional `branch_id` (omit for an organisation-wide cost centre).
-- Returns `201` with the created `CostCentre`.
+- Returns `201` (or `200` on an idempotent replay) with the created `CostCentre`.
 - Returns `403` when the caller's role is not owner.
 - Returns `409` when `code` is already in use elsewhere in the tenant (FR-003).
 - Returns `422` when validation fails.
@@ -1366,7 +1624,8 @@ Request (deactivating with dependents already confirmed):
 - Multiple budgets may coexist for the same scope with overlapping periods (spec.md User Story 3,
   Acceptance Scenario 3); an overlap with any existing budget for the same scope/target is
   reported via `overlap_warning`, never rejected.
-- Returns `201` with the created `Budget` plus `overlap_warning: boolean`.
+- Returns `201` (or `200` on an idempotent replay) with the created `Budget` plus
+  `overlap_warning: boolean`.
 - Returns `403` when the caller's role is not owner.
 - Returns `404` when the referenced branch or cost centre is not in the caller's workspace.
 - Returns `422` when validation fails (including the `budget_scope_target` database constraint on
@@ -1405,7 +1664,8 @@ No `PATCH`/`DELETE` route exists for budgets in this chunk — list and create o
 
 ### `POST /organisation/branch-role-assignments`
 
-- Requires bearer auth and owner role; accepts `Idempotency-Key`.
+- Served by the members module (`members/router.py`), under the `/organisation` path.
+- Requires bearer auth and owner role.
 - Assigns a member's branch-scoped role (`branch_manager` or `approver`) to a specific branch —
   this endpoint adds branch scope on top of an existing role, it does not itself change what role
   the member holds.
@@ -1421,6 +1681,7 @@ No `PATCH`/`DELETE` route exists for budgets in this chunk — list and create o
 
 ### `DELETE /organisation/branch-role-assignments/{assignment_id}`
 
+- Served by the members module, like `POST`.
 - Requires bearer auth and owner role.
 - Removing the last assignment for a member returns them to unscoped (tenant-wide) visibility,
   per research.md R1 — there is no separate "unassign" state, only the presence or absence of
@@ -1451,7 +1712,8 @@ compared only against a same-currency request total. Full contract:
 - Request fields: required `branch_id`, optional `cost_centre_id`, required `required_by_date`,
   required `lines` (at least one; each `workspace_product_id`, `quantity` decimal string,
   optional `note`).
-- Returns `201` with the `PurchaseRequest` — `lines[]` with a live `estimated_unit_price`
+- Returns `201` (or `200` on an idempotent replay) with the `PurchaseRequest` — `lines[]` with a
+  live `estimated_unit_price`
   (nullable `Money`) each, `estimated_total` (nullable `Money`, null when lines span more than
   one currency), `has_incomplete_estimate`, `status: "draft"`.
 - Returns `422` when `lines` is empty or a field fails validation.
@@ -1472,12 +1734,17 @@ Request:
 
 - Requires bearer auth. Branch-scoped visibility as above.
 - Query parameters: optional `status`, optional `branch_id`, optional `cursor`, optional `limit`
-  capped at 100 and defaulting to 50.
+  capped at 100 and defaulting to 50, optional `sort` (`created_desc` default, `created_asc`,
+  `required_by_asc`, `required_by_desc`, `total_desc`, `total_asc`), optional `q` (1 to 100
+  characters; matches the source supplier's name, a line's product name, or a line note), optional
+  `mine` (only the caller's own requests), optional `eligible_for_order` (approved or ordered
+  requests with quantity left to order).
 - `has_quantity_to_order`: nullable boolean; for visible requests with an approved approval
   step and status `approved` or `ordered`, indicates whether any line has quantity remaining
   to order. Non-cancelled orders allocate ordered quantity; cancelled orders allocate only
   received quantity. Other rows, or calls without member context, return `null`.
-- Returns `200` with `items` of `PurchaseRequest` and nullable `next_cursor`. Each request
+- Returns `200` with `items` of `PurchaseRequest`, nullable `next_cursor`, and optional `total`
+  (the matching count across pages, when the query can compute it). Each request
   carries `request_group` (spec 024): a `RequestGroupSummary` (`id`, `rfq_id`, `position`,
   `size`, `combined_total`, `best_single_total`, `saving`, `sibling_request_ids`) when the
   request belongs to an RFQ split, `null` for an ordinary request.
@@ -1510,6 +1777,8 @@ Request:
   the fallback when nothing resolves. `requests.approval_step_escalated` is audited when the
   source is `owner_fallback`.
 - Returns `200` with the `PurchaseRequest` (`status: "submitted"`, `approval_step` populated).
+- A retry with the `Idempotency-Key` of a submit that succeeded returns the request and its routed
+  step as stored, without submitting again.
 - Returns `409` (`not_draft`) if the request is not in `draft`.
 - Returns `409` (`part_of_split`, `details.request_group_id`) when the request belongs to a
   split group — grouped requests are submitted together via
@@ -1580,7 +1849,9 @@ steps the recorded decider is the requester. A requester decision's audit target
 
 - Requires bearer auth. The caller must be the step's `assigned_membership_id` or an owner
   (FR-007).
-- Request fields: optional `comment`.
+- A JSON body is required (send `{}` for an approval without a comment). Request field: optional
+  `comment`, at most 2000 characters (`422` `comment_too_long`). A rejection needs a non-blank
+  comment (`422` `comment_required`).
 - Records a human decision — sets `status`, `decided_by_membership_id`, and `decided_at`
   together on the step (FR-006, enforced by the `approval_step` check constraint), and audits
   `requests.approval_step_approved` / `requests.approval_step_rejected` recording that human
@@ -1613,7 +1884,7 @@ Request:
 
 ### `POST /approvals/threshold-rules`
 
-- Requires bearer auth and owner role; accepts `Idempotency-Key`.
+- Requires bearer auth and owner role; accepts `Idempotency-Key` but does not use it.
 - Request fields: optional `branch_id` (null = tenant-wide default), required decimal-string
   `min_amount`, optional decimal-string `max_amount` (null = top tier), required `currency`,
   required `approver_membership_id`.
@@ -1633,13 +1904,14 @@ Request:
 ### `GET /approvals/delegations`
 
 - Requires bearer auth.
-- Query parameter: optional `membership_id` to filter to one delegator.
+- Query parameter: optional `membership_id` to filter to one delegator; defaults to the caller.
 - Returns `200` with `items` of `ApprovalDelegation`.
+- Returns `403` (`not_delegator_or_owner`) when a non-owner names another member.
 
 ### `POST /approvals/delegations`
 
-- Requires bearer auth; accepts `Idempotency-Key`. The caller may create a delegation for
-  themselves; an owner may create one for anyone.
+- Requires bearer auth; accepts `Idempotency-Key` but does not use it. The caller may create a
+  delegation for themselves; an owner may create one for anyone.
 - Request fields: optional `delegator_membership_id` (defaults to the caller), required
   `delegate_membership_id`, required `starts_on`, required `ends_on`.
 - Returns `201` with the created `ApprovalDelegation`.
@@ -1658,10 +1930,15 @@ Request:
   budget for the request's scope — cost centre beats branch beats organisation, and within a
   tier the tightest period wins (shortest period, then latest start) — then compares the
   request's estimated total against that budget's remaining amount for its own period window.
-- Present only when an applicable same-currency budget exists (FR-012); otherwise the field is
-  omitted entirely rather than shown as a misleading zero.
-- Shape: `{ "remaining_amount": { "amount": "...", "currency": "..." }, "exceeds": true }`. It
-  is informational only — an `exceeds: true` request still submits and can still be approved
+- Shape: `{ "remaining_amount": { "amount": "...", "currency": "..." }, "exceeds": true,
+  "status": "over", "reason_code": null }`. `status` is `within`, `near` (committed spend plus this
+  request reaches 80% of the budget), `over`, or `no_budget`.
+- When no applicable same-currency budget exists (FR-012) the field is
+  `{ "status": "no_budget", "reason_code": "no_budget_for_branch" }` (or
+  `"no_budget_at_cost_centre_level"` when the cost centre has budgets, none applicable), with no
+  `remaining_amount`, rather than a misleading zero. It is omitted only when the request has no
+  single-currency estimated total.
+- It is informational only — an `exceeds: true` request still submits and can still be approved
   (FR-011); nothing about the budget blocks a decision.
 
 ---
@@ -1739,14 +2016,13 @@ Request:
   currently always reports failure rather than a fabricated success (FR-008 is still satisfied:
   zero registrations correctly reports `sent`, since there was nothing to attempt).
 
-**Note on `Idempotency-Key` enforcement across this API**: as of this chunk, real
-database-level enforcement exists for `POST /requests`; `POST /requests/{request_id}/submit`
-is documented above as accepting the header but does not yet enforce it server-side (a client
-retrying a submit whose response was lost gets `409 not_draft`, not the original success — the
-mobile offline-queue client handles this narrow case itself by treating that specific conflict as
-success once the request has actually moved past `draft`, rather than looping forever); and
-`POST /low-stock-reports` enforces it per the endpoint above. Do not assume every endpoint that
-accepts the header actually enforces it — check the specific endpoint's own section.
+**Note on `Idempotency-Key` enforcement across this API**: `POST /requests` and
+`POST /low-stock-reports` enforce the key in the database. `POST /requests/{request_id}/submit`
+now enforces it too: a retry with the key of a submit that succeeded returns the stored result
+(the request and its routed step) instead of `409 not_draft`. Without the key, a retried submit
+still gets `409 not_draft`, which the mobile offline-queue client treats as success once the
+request has moved past `draft`. Do not assume every endpoint that accepts the header enforces
+it — check the specific endpoint's own section.
 
 ---
 
@@ -1781,6 +2057,8 @@ surface, only what happens after a decision (research.md R2). Full contract:
   (the standard not-found-vs-forbidden convention, CLAUDE.md non-negotiable #3) — this includes a
   branch-scoped member assigned to a different branch than the request.
 - Returns `409` (`not_ordered`) when the request is not currently `ordered`.
+- Returns `422` (`duplicate_line`) when a line appears twice, or (`line_not_in_request`) when a
+  line belongs to another request.
 
 Request:
 ```json
@@ -1836,15 +2114,23 @@ Contract: `specs/011-optimisation-supplier-iq/contracts/optimisation-supplier-iq
 
 ### `POST /baskets/optimise`
 
-- Requires bearer auth (owner or buyer role; viewer/branch_manager return `403`).
+- Requires bearer auth and owner or buyer role; every other role returns `403`.
 - Accepts `Idempotency-Key`.
 - Submits an advisory multi-supplier basket optimisation job across 2 to 10 suppliers.
-- Request fields:
-  - `supplier_ids`: array of 2 to 10 supplier UUIDs.
+- Request fields (strict; unknown fields return `422`):
+  - `supplier_ids`: array of 2 to 10 unique supplier UUIDs.
   - `items`: array of 1 to 50 basket items (`{workspace_product_id, quantity}`).
-  - `hard_constraints`: optional `{supplier_minimum_order_values, supplier_free_delivery_thresholds, supplier_delivery_fees, quantity_tiers, supplier_exclusions, urgency}`.
-  - `soft_weights`: optional `{price, preferred_supplier, risk, lead_time, quality}`.
-- Returns `202` with a `BasketSplitJob` resource (`queued` status).
+  - `risk_tolerance`: `low`, `medium`, or `high`.
+  - `urgency`: `normal` or `urgent`.
+  - `weights`: `{price, preferred_supplier, risk, lead_time, quality}`, each from 0 to 1.
+  - `excluded_supplier_ids`: optional, unique, a subset of `supplier_ids`; at least one supplier
+    must remain.
+- Commercial terms (MOV, delivery fees, quantity tiers) are read from the suppliers' stored
+  commercial terms, not sent in the request.
+- The chunk 4.5 body (`supplier_ids` with exactly two unique suppliers, and `items`) is still
+  accepted.
+- Returns `202` (or `200` on an idempotent replay) with a `BasketSplitJob` resource (`queued`
+  status).
 - Returns `422` when fewer than 2 or more than 10 suppliers are provided, items exceed 50, or mixed currencies cannot be reconciled.
 - Advisory only: strictly creates no purchase orders, payments, or supplier communications.
 
@@ -1878,8 +2164,8 @@ Contract: `specs/011-optimisation-supplier-iq/contracts/optimisation-supplier-iq
   - `minimum_order_value`: optional `{amount, currency}`.
   - `delivery_fee`: optional `{amount, currency}`.
   - `free_delivery_threshold`: optional `{amount, currency}`.
-  - `quantity_tiers`: optional array of `{workspace_product_id, min_quantity, unit_price: {amount, currency}}`.
-- Returns `201` with created `SupplierCommercialTerm`.
+  - `quantity_tiers`: optional array of `{workspace_product_id (optional), min_quantity, unit_price: {amount, currency}}`.
+- Returns `201` (or `200` on an idempotent replay) with created `SupplierCommercialTerm`.
 - Returns `422` on invalid money pairings or invalid date bounds.
 
 ### `GET /suppliers/{supplier_id}/scorecard`
@@ -1887,13 +2173,14 @@ Contract: `specs/011-optimisation-supplier-iq/contracts/optimisation-supplier-iq
 - Requires bearer auth (all active tenant members).
 - Query parameter: optional `window_months` (integer, 1-24, default 6).
 - Returns `200` with `SupplierScorecard`:
-  - `supplier`: supplier summary.
+  - `supplier_id`: the supplier evaluated.
   - `window_start` & `window_end`: date range evaluated.
-  - `metrics`: performance metrics (`fulfilment_rate`, `on_time_delivery`, `quality_score`, `price_competitiveness`, `spend_exposure`, `dispute_rate`).
+  - `metrics`: performance metrics (`fulfilment_rate`, `quality_score`, `price_competitiveness`, `spend_exposure`, `freshness_score`, `savings_contribution`). Fulfilment and quality count only purchases with a known delivery outcome (an `ordered` purchase recorded at order submission is not scored, ADR-029); `savings_contribution` counts verified savings only.
   - `risk_score`: deterministic risk evaluation (`total`, `rule_version`, sub-score breakdown).
   - `source_counts`: counts of quotations, deliveries, and quality issues analysed.
   - `confidence`: confidence rating (`high`, `medium`, `low`).
   - `insufficient_evidence`: boolean flag indicating whether transaction history was sparse.
+  - `computed_at` and `rule_version`.
 - Audits `supplier_iq.scorecard.viewed`.
 - Returns `404` if supplier is not found in caller's tenant.
 
@@ -1924,9 +2211,9 @@ rate. Cross-tenant and unauthorised-branch references resolve `404`, never `403`
 
 - Requires bearer auth. List: any tenant member (team visibility by design — see
   `docs/quality/r2.5-security-review-record.md` §1); cursor-paginated, newest first.
-- Create: owner or buyer role; accepts `Idempotency-Key`. One schedule per member per
-  kind/format/filters combination — a duplicate create is refused `409` with the filters digest
-  named in the response, not silently accepted as a second schedule. A named `branch_id` the
+- Create: owner or buyer role; accepts `Idempotency-Key` but does not use it. One schedule per
+  member per kind/format/filters combination — a duplicate create is refused `409` with the
+  filters digest named in the response, not silently accepted as a second schedule. A named `branch_id` the
   caller cannot see resolves `404`.
 - Request fields: `kind`, `format`, `filters` (`{supplier_id?, branch_id?}` — the period is
   **not** stored; scheduled windows derive at run time from `weekday` and the workspace's
@@ -1965,10 +2252,15 @@ Response (`ReportSchedule`):
 }
 ```
 
+### `GET /reports/schedules/{schedule_id}`
+
+- Requires bearer auth; any tenant member.
+- Returns `200` with the `ReportSchedule`; `404` for a cross-tenant or nonexistent id.
+
 ### `PATCH /reports/schedules/{schedule_id}` · `DELETE /reports/schedules/{schedule_id}`
 
 - Owner or buyer role — any owner/buyer in the tenant, not only the schedule's own creator (team
-  visibility/control by design). Accepts `Idempotency-Key`.
+  visibility/control by design). Accepts `Idempotency-Key` but does not use it.
 - `PATCH`: `format`, `filters`, `weekday`, `locale`, and `status` (`active`/`paused`) are
   editable. Pausing keeps the schedule's position but the scheduler skips it; resuming
   recomputes `next_run_at` from `weekday`. The schedule survives its creator's own deactivation —
@@ -2001,7 +2293,7 @@ Response (`ReportSchedule`):
   (`digests.subscription_provisioned`) on accept; this endpoint exists for re-subscribing after
   deletion or for an additional branch-filtered subscription.
 - Request fields: `filters` (`{branch_id?}`), `locale`, `channel` (`in_app` or `email`).
-- Returns `201` with a `DigestSubscription`.
+- Returns `201` (or `200` on an idempotent replay) with a `DigestSubscription`.
 
 Response (`DigestSubscription`):
 
@@ -2029,8 +2321,8 @@ not per-subscription — it explains why a `channel: email` subscription's deliv
 ### `PATCH /digests/subscriptions/{subscription_id}` · `DELETE /digests/subscriptions/{subscription_id}`
 
 - The owning member only — unlike schedules, an owner cannot modify another member's digest
-  subscription (visibility is shared; control is not). `403` for any other member, including
-  owners, attempting to mutate someone else's subscription.
+  subscription (visibility is shared; control is not). Another member's subscription, including
+  for owners, returns `404` (`details.resource = "digest_subscription"`).
 - `PATCH` fields: `filters`, `locale`, `channel`, `status`. Returns `200` with the updated
   `DigestSubscription`.
 - `DELETE` returns `204`.
@@ -2340,6 +2632,14 @@ Role-based access control is evaluated individually per endpoint:
     terminal extraction jobs (`status not in ('queued', 'running')`) strictly for automated-ingestion quotations
     (`source in ('email', 'capture')`). Excludes non-ingestion manual uploads and in-flight jobs; returns 0.0 when no
     terminal ingestion extraction jobs exist.
+  - `active_quotation_count`: quotations not archived.
+  - `integration_sourced_quotation_count` and `integration_sourced_share`: of those, the ones whose
+    document did not come from a manual upload (`source_channel <> 'upload'`), as a count and a
+    share (0.0 to 1.0).
+  - `purchase_history_days`: days between the workspace's earliest and latest purchase order date;
+    `g3_history_ready` is true at 180 days or more.
+  - `active_refresh_schedule_count`, `linked_refresh_schedule_count` (active schedules with a
+    source import), and `refresh_pilot_ready` (at least one linked schedule).
 - Returns `200` with `IngestionStats`:
 
 ```json
@@ -2350,9 +2650,54 @@ Role-based access control is evaluated individually per endpoint:
   "capture_uploads_total": 34,
   "catalogue_imports_total": 8,
   "supplier_match_rate": 0.88,
-  "extraction_success_rate": 0.95
+  "extraction_success_rate": 0.95,
+  "active_quotation_count": 60,
+  "integration_sourced_quotation_count": 42,
+  "integration_sourced_share": 0.7,
+  "purchase_history_days": 95,
+  "g3_history_ready": false,
+  "active_refresh_schedule_count": 3,
+  "linked_refresh_schedule_count": 1,
+  "refresh_pilot_ready": true
 }
 ```
+
+### `GET /catalogue-refresh-reviews`
+
+- Requires bearer auth; any member.
+- Lists supplier catalogue refreshes held for review before they change offers.
+- Query parameters: optional `status` (`pending_review` default, `processing`, `approved`,
+  `rejected`; another value returns `422`), optional `cursor`, optional `limit` from 1 to 100
+  defaulting to 50.
+- Returns `200` with `items` of `CatalogueRefreshReview` (`id`, `refresh_schedule_id`,
+  `source_import_id`, `supplier_id`, `status`, `normalized_rows`, `errors`, `row_count`,
+  `error_count`, `created_at`, optional `reviewed_at`, optional `reviewed_by`,
+  `source_file_name`, `source_file_format` of `csv` or `xlsx`) and nullable `next_cursor`.
+
+### `GET /catalogue-refresh-reviews/{review_id}`
+
+- Requires bearer auth; any member.
+- Returns `200` with the `CatalogueRefreshReview`; `404` when it is not in the caller's workspace.
+
+### `POST /catalogue-refresh-reviews/{review_id}/approve`
+
+- Requires bearer auth and owner or buyer role; rate limited.
+- Imports the reviewed rows as a supplier catalogue import, re-activates the refresh schedule on
+  that import, and records `catalogue_refresh_review_approved`.
+- Returns `201` with `review_id`, `status: "approved"`, `catalogue_import_id`, `supplier_id`,
+  `imported_rows`, and `error_rows`.
+- Returns `404` for an unknown review; `409` with `details.reason` of
+  `catalogue_refresh_review_not_pending` (with `details.status`) or
+  `catalogue_refresh_import_failed` (nothing imported; the review returns to `pending_review`);
+  `422` with `catalogue_refresh_has_no_rows` or `invalid_preview_row` (with `details.row`).
+
+### `POST /catalogue-refresh-reviews/{review_id}/reject`
+
+- Requires bearer auth and owner or buyer role; rate limited.
+- Marks the review `rejected` without importing anything and records
+  `catalogue_refresh_review_rejected`.
+- Returns `200` with `review_id` and `status: "rejected"`; `404` for an unknown review; `409`
+  `catalogue_refresh_review_not_pending` when it is not pending.
 
 ---
 
@@ -2399,7 +2744,8 @@ Role-based access control is evaluated individually per endpoint:
 
 - Public endpoint called by browser redirection from the QuickBooks OAuth consent screen; **no Bearer auth**.
 - Query parameters:
-  - `state` (required string): signed CSRF state token generated by `POST /accounting/connect`.
+  - `state` (optional string): signed CSRF state token generated by `POST /accounting/connect`. A
+    missing or invalid state redirects to the failure URL with `error=authorization_failed`.
   - `code` (optional string): OAuth authorization code issued by Intuit.
   - `realmId` (aliased in Python as `realm_id`, optional string): QuickBooks company/realm identifier.
   - `error` (optional string): error code returned if the user declined consent or authorization failed (e.g. `access_denied`).
@@ -2408,6 +2754,7 @@ Role-based access control is evaluated individually per endpoint:
 - Redirect behavior: Always returns `302 Found` (`RedirectResponse`) to the web frontend at `/accounting`:
   - On success: `{web_base_url}/accounting?accounting_code={code}&accounting_state={state}[&realm_id={realmId}]`
   - On failure or user decline: `{web_base_url}/accounting?accounting_connected=failed&error={error_code}`
+    (the provider's `error`, or `authorization_failed` when `code` or `state` is missing or invalid)
 - Completion is now done by the signed-in owner from the app via `POST /accounting/connect/complete`.
 
 ### `POST /accounting/connect/complete`
@@ -2417,7 +2764,11 @@ Role-based access control is evaluated individually per endpoint:
 - State verification: Validates state signature and freshness (`max_age_seconds=600`). Requires that the state's
   `tenant_id` and `membership_id` match the authenticated caller; on mismatch, raises `404 Not Found`
   (`details: {resource: "oauth_state"}`).
-- Active connection check: Verifies no active connection already exists (raises `409 Conflict` if present).
+- Active connection check: Verifies no active connection already exists (raises `409 Conflict`,
+  `details.reason = "connection_already_exists"`, if present).
+- Other refusals return `422` with `details.reason`: `invalid_state` (bad signature or expired),
+  `provider_mismatch`, `missing_realm_id`, `authorization_failed` (code exchange failed), or
+  `company_info_failed`.
 - Token exchange and connection creation: Exchanges authorization code for OAuth access and refresh tokens
   (`connector.exchange_code_for_tokens()`), retrieves company metadata (`connector.company_info()`) to extract `display_name`,
   and inserts an `accounting_connection` row with `status = 'active'`, `provider = 'quickbooks'`, `realm_id`, and initial credentials.
@@ -2636,7 +2987,8 @@ Role-based access control is evaluated individually per endpoint:
 
 - Public endpoint called by browser redirection from the POS provider; **no Bearer auth**.
 - Query parameters:
-  - `state` (required string): signed CSRF state token generated by `POST /pos/connect`.
+  - `state` (optional string): signed CSRF state token generated by `POST /pos/connect`. A missing
+    or invalid state redirects to the failure URL with `error=authorization_failed`.
   - `code` (optional string): OAuth authorization code.
   - `error` (optional string): provider error code when consent is declined or authorization fails.
 - State verification: Validates signature and verifies token freshness (`max_age_seconds=600`).
@@ -2652,7 +3004,9 @@ Role-based access control is evaluated individually per endpoint:
 - State verification: Validates state signature and freshness (`max_age_seconds=600`). Requires that the state's
   `tenant_id` and `membership_id` match the authenticated caller; on mismatch, raises `404 Not Found`
   (`details: {resource: "oauth_state"}`).
-- Active connection check: Verifies no active connection already exists (raises `409 Conflict` if present).
+- Active connection check: Verifies no active connection already exists (raises `409 Conflict`,
+  `details.reason = "connection_already_exists"`, if present).
+- Other refusals return `422` with `details.reason` `invalid_state` or `authorization_failed`.
 - Token exchange and connection creation: Exchanges authorization code for OAuth access and refresh tokens,
   retrieves account metadata to extract `display_name`, and inserts a `pos_connection` row with
   `status = 'active'`, `provider = 'square'`, and initial credentials.
@@ -2701,9 +3055,7 @@ Role-based access control is evaluated individually per endpoint:
   7. Updates `pos_connection.last_synced_at` and records `pos.sync_completed` with `signals_synced` and
      `matches_created`; failures record `pos.sync_failed`.
 - The persisted provisional-window field `velocity_window_days_observed` supports FR-013: a partial history window can
-  be disclosed differently from a full 30-day figure. The current `SyncedProductSignal` FastAPI response model does
-  **not** expose this field even though frontend templates branch on it when present; see the open question in T038's
-  report.
+  be disclosed differently from a full 30-day figure. `SyncedProductSignal` exposes it (nullable).
 
 ### `GET /pos/signals`
 
@@ -2716,7 +3068,8 @@ Role-based access control is evaluated individually per endpoint:
   - `workspace_product_id`: optional UUID filter, matching through `pos_product_match.workspace_product_id`.
 - Response fields are exactly the current `SyncedProductSignal` schema: `id`, `external_item_name`, `matched`,
   `matched_workspace_product_id`, `stock_on_hand` (decimal string or null), `stock_synced_at`,
-  `sales_velocity_per_day` (decimal string or null), `velocity_window_days`, and `velocity_computed_at`.
+  `sales_velocity_per_day` (decimal string or null), `velocity_window_days`, nullable
+  `velocity_window_days_observed`, and `velocity_computed_at`.
 
 ### `POST /pos/signals/{signal_id}/match`
 
@@ -2740,15 +3093,53 @@ Owner and buyer may mutate; other roles are read-only where a read route exists.
 order, request, or request-line references return `404` or a tenant-pinned FK failure, never a
 different response that confirms existence.
 
+### `GET /orders/next-number`
+
+- Requires bearer auth.
+- Returns `200` with `order_number`: the next `PO-nnnnnn` number after the highest one in the
+  workspace. It reserves nothing; `POST /orders` still refuses a number in use.
+
+### `GET /orders/request-prefill?source_request_id={uuid}`
+
+- Requires bearer auth.
+- Returns `200` with `source_request_id` and nullable `supplier` (`id`, `name`): the supplier of the
+  RFQ reply the request was prepared from, if any.
+- Returns `404` for an invisible request and `422` (`request_not_approved`) when the request is not
+  approved and orderable.
+
+### `GET /orders`
+
+- Requires bearer auth.
+- Query parameters: optional `cursor`, optional `limit` from 1 to 100 defaulting to 50, optional `q`
+  (at most 100 characters; matches order number or supplier name), optional `status`
+  (comma-separated statuses, or `all`), optional `supplier_id`, optional `date_from` and `date_to`
+  (order date), optional `sort` (`created_at` default, `order_date`, `total`, `order_number`), and
+  optional `dir` (`asc` or `desc`, default `desc`).
+- Returns `200` with `items` of `PurchaseOrder`, nullable `next_cursor`, and optional `total`.
+- Returns `422` for an unknown sort, direction, or status.
+
+### `GET /orders/{order_id}`
+
+- Requires bearer auth.
+- Returns `200` with `OrderEvidenceProjection`: `order`, nullable `confirmation`, `receipts`,
+  `lifecycle` (per-line ordered, confirmed and received evidence with remaining and over-received
+  quantities), and nullable `source_split_job_id` (the basket split the order's request came from).
+- Returns `404` when the order is not in the caller's workspace.
+
 ### `POST /orders`
 
 - Requires owner or buyer role and `Idempotency-Key`.
 - Creates or replays a `draft` internal purchase order. It never submits, sends, authorizes, or
   writes to an external provider.
-- Request fields include `supplier_id`, `order_date`, optional `expected_delivery_date`, explicit
-  `total` and `tax` money objects, `source_reference`, optional `source_request_id`, and one or
-  more lines. Every line includes buyer-entered `unit_price`, `tax`, `line_total`, quantity, unit,
-  and optional `source_request_line_id`.
+- Request fields: required `order_number`, `supplier_id`, `order_date`, optional
+  `expected_delivery_date`, explicit `total` and `tax` money objects, optional `source_kind`
+  (`manual` default, `import`, `provider`), `source_reference`, optional `source_hash`, optional
+  `source_request_id`, and one or more lines. Every line has `line_number`, `description`,
+  `ordered_quantity`, `base_unit`, buyer-entered `unit_price`, `tax`, and `line_total`, and optional
+  `workspace_product_id` and `source_request_line_id`.
+- Validation (`422`): `total` equals the sum of line totals; each line total equals quantity × unit
+  price + tax (within 0.01); the order `tax` equals the sum of line taxes; line numbers are unique;
+  line totals use the order currency; `expected_delivery_date` is not before `order_date`.
 - When `source_request_id` is present, every line must carry a `source_request_line_id` from that
   same approved request. The request must have a recorded human-approved `approval_step`; legacy
   `purchase_request.status = 'ordered'` alone is rejected.
@@ -2773,15 +3164,20 @@ different response that confirms existence.
   are not cancellable.
 - Preserves confirmations and receipt evidence. Allocation projections continue to count received
   quantities and release only the unreceived portion.
+- Cancelling reverses the order's recorded savings (a database trigger, ADR-029) and records
+  `savings.order_savings_reversed` when any were reversed.
 - Records `orders.purchase_order_cancelled`. Idempotent replay with the same key returns the
-  cancelled order; a different key on an already-cancelled order returns a conflict.
+  cancelled order; a different key on an already-cancelled order returns `409`
+  `order_already_cancelled`. A `received` or `closed` order returns `409` `order_not_cancellable`.
 
 ### `POST /orders/{order_id}/withdraw`
 
 - Requires owner or buyer role and `Idempotency-Key`.
 - Takes a `submitted` order back to `draft` while no supplier confirmation, delivery receipt or
   purchase outcome is recorded. Any other status returns `409` with `order_not_submitted`; recorded evidence returns
-  `409` with `order_has_evidence`. A database guard enforces the same rule.
+  `409` with `order_has_evidence`. A database guard enforces the same rule. The pending savings
+  recorded automatically at submit are not evidence: withdrawing reverses them and records
+  `savings.order_savings_reversed`.
 - Records `orders.purchase_order_withdrawn`. A retry with the same key returns the order as it is
   now and does not withdraw it again, even after a re-submit. A retry of the original submit key
   after a withdraw returns the draft and does not submit again.
@@ -2799,6 +3195,38 @@ different response that confirms existence.
 - Requires owner or buyer role and `Idempotency-Key`.
 - Changes internal status from `draft` to `submitted` and records
   `orders.purchase_order_submitted`. It does not send or write to a provider.
+- Records a pending saving for each recordable order line (ADR-029) and, when any were recorded,
+  `savings.order_savings_recorded`.
+- A retry with the same key returns the order; a non-draft order otherwise returns `409`
+  `order_not_draft`.
+
+### `POST /orders/{order_id}/confirmations`
+
+- Requires owner or buyer role and `Idempotency-Key`; rate limited.
+- Request fields: `supplier_reference`, `confirmed_at` (with time zone), optional
+  `expected_delivery_date`, optional `source_kind`, `source_reference`, optional `source_hash`, and
+  one or more `lines` (`purchase_order_line_id`, `confirmed_quantity`, optional
+  `confirmed_unit_price`).
+- Records the supplier's confirmation and `orders.supplier_confirmation_recorded`; a `submitted`
+  order becomes `confirmed`.
+- Returns `200` with the `OrderEvidenceProjection`; a retry with the same key returns it without a
+  second confirmation.
+- Returns `409` `order_not_open_for_evidence` for a `draft`, `cancelled`, or `closed` order, or
+  `confirmation_idempotency_conflict`; `422` `invalid_confirmation`.
+
+### `POST /orders/{order_id}/receipts`
+
+- Requires owner or buyer role and `Idempotency-Key`; rate limited.
+- Request fields: `receipt_reference`, `receipt_date`, optional `source_kind`, `source_reference`,
+  optional `source_hash`, and one or more `lines` (`purchase_order_line_id`, `received_quantity`,
+  optional `note`); at least one line must receive a quantity above zero.
+- Records the delivery receipt and `orders.delivery_receipt_recorded`. The order becomes
+  `received` when every line is received in full, otherwise `partially_received`
+  (`orders.purchase_order_status_changed`).
+- Returns `200` with the `OrderEvidenceProjection`; a retry with the same key returns it without a
+  second receipt.
+- Returns `409` `order_not_open_for_evidence` or `receipt_idempotency_conflict`; `422`
+  `invalid_receipt`.
 
 ### `GET /orders/allocations?source_request_id={uuid}`
 
@@ -2882,7 +3310,9 @@ Delivery requests contain `X-ProcurePilot-Event-Id`, `X-ProcurePilot-Event-Type`
 ### `GET /health`
 
 Public. `app_version` is the `APP_VERSION` build identifier (`dev` locally), the same value stamped
-on each feedback submission (spec 025).
+on each feedback submission (spec 025). The endpoint reads one row of `supported_region` with the
+anon key; if that database probe fails it returns `503` (`service_unavailable`,
+`details.dependency = "database"`).
 
 Response:
 ```json
@@ -3033,11 +3463,15 @@ Constitution Principle III (see `test_rfq_guardrail_boundary.py`'s executable pr
 
 - Accepts `Idempotency-Key` (required). A retry with the same key returns the original RFQ, never
   a duplicate.
-- Request fields: one or more `lines` (`workspace_product_id`, `quantity`), one or more
-  `recipient_supplier_ids`, `needed_by_date`, optional `tenant_terms`.
+- Request fields: 1 to 200 `lines` (`workspace_product_id`, `quantity`), up to 100
+  `recipient_supplier_ids` (no minimum: a draft may have none yet), `needed_by_date`, optional
+  `tenant_terms` (at most 4000 characters).
 - Any owner or buyer may call this endpoint.
-- A recipient supplier with no on-file contact email is silently excluded from the created RFQ
-  and reported back in `rejected_recipients`, rather than failing the whole request.
+- Returns `422` with `details.reason` `needed_by_in_past` or `duplicate_product` (one product on
+  two lines).
+- A recipient supplier with no on-file contact email (`reason: missing_contact_email`) or that
+  does not exist in the workspace (`reason: not_found`) is excluded from the created RFQ and
+  reported back in `rejected_recipients`, rather than failing the whole request.
 - Returns `201` with the created `Rfq` (including `reference_number`, assigned by trigger and formatted by clients as `RFQ-000123`), its `RfqLine`s, its `RfqRecipient`s, and
   `rejected_recipients`.
 
@@ -3049,9 +3483,13 @@ Constitution Principle III (see `test_rfq_guardrail_boundary.py`'s executable pr
   (`RfqDetail`), so a saved draft can be reopened
   for editing.
 - Each recipient includes `response_count` (integer, default `0`): the number of `rfq_response`
-  rows with that recipient's `rfq_recipient_id` and `tenant_id`. Recipient send record fields
+  rows with that recipient's `rfq_recipient_id` and `tenant_id`. Recipient `status` is `draft`,
+  `sent`, `failed`, or `manual` (spec 026: added by linking the supplier's quote; never emailed or
+  reminded). Recipient send record fields
   track delivery state: `failure_reason` (`delivery_error`, `missing_contact_email`, or `null`),
-  `send_attempts` (integer >= 0), and `last_attempt_at` (nullable timestamptz).
+  `send_attempts` (integer >= 0), and `last_attempt_at` (nullable timestamptz). Reminder fields:
+  `reminder_count`, nullable `last_reminder_at`, `can_remind`, and nullable `remind_blocked_reason`
+  (see the reminder endpoints below).
 - Also carries `converted_purchase_request_ids` (every purchase request prepared from this RFQ —
   one per supplier in a split) and `request_group_id` (the split's group, once prepared)
   (spec 024; rolling out).
@@ -3070,8 +3508,11 @@ Constitution Principle III (see `test_rfq_guardrail_boundary.py`'s executable pr
 ### `POST /rfq/{rfq_id}/send`
 
 - Accepts `Idempotency-Key` (required).
-- An active owner or the RFQ's creator may send or retry sending the RFQ (PPS-179); any other member
-  receives `403` (`details: {"resource": "rfq", "reason": "not_creator"}`).
+- The route first requires the owner or buyer role (`403` otherwise). Then an active owner or the
+  RFQ's creator may send or retry sending the RFQ (PPS-179); any other buyer receives `403`
+  (`details: {"resource": "rfq", "reason": "not_creator"}`).
+- Returns `409` (`not_sendable`) unless the RFQ is `draft`, `sent`, or `responded`, and `422` with
+  `details.reason` `needed_by_in_past` or `nothing_to_send` (no lines).
 - Dispatches the RFQ by email (via Mailgun — ADR-018) to every recipient still in `draft` or `failed` status;
   a recipient already `sent` from a prior call is left untouched, making a retry naturally
   idempotent without needing the idempotency key for this specific case.
@@ -3082,6 +3523,41 @@ Constitution Principle III (see `test_rfq_guardrail_boundary.py`'s executable pr
   (attempts unchanged).
 - The RFQ's own `status` moves to `sent` as soon as at least one recipient succeeds.
 - Returns `200` with the updated `Rfq` (including `reference_number`) and all its `RfqRecipient`s with their send records.
+
+### `GET /rfq/linkable`
+
+- Spec 026. Requires owner or buyer role.
+- Query parameter: required `supplier_id`.
+- Lists the RFQs a quotation from this supplier can be linked to (the upload and review pickers):
+  RFQs in `sent` or `responded` status that the caller may act on (any for an owner, their own for
+  a buyer), newest sent first.
+- Returns `200` with `items`, each with `rfq_id`, `reference_number`, nullable `sent_at`,
+  `needed_by_date`, `effective_status` (`sent`, `responded`, or `expired`), `item_summary`
+  (`first_items`, up to three product names, and `item_count`), `supplier_is_recipient`,
+  `supplier_has_reply`, and `suggested` (true on the one RFQ where the supplier is a recipient with
+  no reply yet, when there is exactly one).
+- Returns `404` for a supplier not in the workspace.
+
+### `GET /rfq/{rfq_id}/recipients/{recipient_id}/reminder-preview`
+
+- Requires owner or buyer role.
+- Returns `200` with the reminder email as it would be sent (`subject`, `body_text`, `locale`),
+  `allowed`, and nullable `blocked_reason`.
+- `blocked_reason` is one of `not_permitted` (a buyer who did not create the RFQ), `rfq_not_open`
+  (not `sent`/`responded`, or past `needed_by_date`), `not_delivered`, `replied`, `too_early`
+  (within 24 hours of the send), `cooldown` (within 24 hours of the last reminder), or
+  `limit_reached` (two reminders already sent).
+
+### `POST /rfq/{rfq_id}/recipients/{recipient_id}/reminder`
+
+- Requires owner or buyer role and `Idempotency-Key` (`422` without it); rate limited with send.
+- Emails the recipient a reminder in the RFQ's email thread, increments `reminder_count`, sets
+  `last_reminder_at`, and records `rfq.reminder_sent`.
+- Returns `200` with the updated `RfqRecipient`. A retry with the same key returns the recipient
+  without sending again; the key used for another recipient returns `409`
+  `idempotency_key_reused`.
+- Returns `422` with `details.reason` set to the `blocked_reason` above when a reminder is not
+  allowed, and `503` (`reminder_delivery_failed`) when the mailer fails.
 
 ### `POST /rfq/{rfq_id}/cancel`
 
@@ -3115,6 +3591,12 @@ Constitution Principle III (see `test_rfq_guardrail_boundary.py`'s executable pr
   independent of and possibly lagging RFQ response capture) and quoted quantity/price.
 - Each `RfqResponseComparison` includes required `quotation_status` (the linked quotation's
   current status: `pending`, `extracting`, `extracted`, `in_review`, `reviewed`, or `refused`).
+- Each also carries `source` (`email_thread` or `member_link`, spec 026), nullable
+  `linked_by_name` (who linked a member link), nullable `quote_expiry_date`, `quote_expired` (a
+  landed cost on this reply has lapsed, so the comparison and the split leave it out),
+  `supplier_terms_apply` (the supplier has a delivery fee, minimum order, or quantity tiers that
+  only the split prices), `guardrail_evaluations` (`guardrail_id`, `fired`, `reason`, nullable
+  `purchase_request_id`), and `rfq_landed_costs`.
   Refused responses remain visible for the audit trail, including replies with no readable lines;
   the compare view labels them refused and offers no Prepare Request action.
 - Scoped per FR-016: the RFQ's creator, or any owner/buyer, may read it.
@@ -3128,13 +3610,18 @@ Constitution Principle III (see `test_rfq_guardrail_boundary.py`'s executable pr
 - Request fields: `rfq_response_id` (the chosen response), `branch_id`, optional
   `cost_centre_id`, `required_by_date`.
 - Refuses (`422`) a response with any unmatched line, or one with no quotation lines at all — a
-  request is only ever prepared from a fully-priced response.
+  request is only ever prepared from a fully-priced response. `422` reasons: `rfq_cancelled`,
+  `rfq_expired`, `quotation_archived`, `quotation_refused`, `no_quotation_lines`,
+  `pending_matches`, `no_matched_lines`, `no_pricing_for_rfq_products`, and `mixed_currencies`
+  (with `details.currencies`).
+- Returns `404` (`rfq_response`) for a response not on this RFQ, and `409`
+  (`rfq_already_converted`) when a request was already prepared from the RFQ.
 - Creates a real `purchase_request`/`purchase_request_line` via the same
   `RequestsService.create_request()` a manually-typed request uses, then overrides each new
   line's `estimated_unit_price` with the response's actual quoted price (not a landed-cost
   estimate), and sets `purchase_request.source_rfq_response_id` so the draft cites which response
   it came from (FR-008). The RFQ's own `status` moves to `converted`.
-- Returns `201` with a `PrepareRequestResponse` (`purchase_request_id`).
+- Returns `201` with a `PrepareRequestResponse` (`purchase_request_id`, `status`, always `draft`).
 
 ### `GET /rfq`
 
@@ -3171,9 +3658,9 @@ Constitution Principle III (see `test_rfq_guardrail_boundary.py`'s executable pr
 - Owner-only (FR-010) — enforced by both RLS and an explicit application-layer check.
 - Request fields: `max_order_value_amount`, `max_order_value_currency`, optional
   `supplier_allowlist`/`category_allowlist`, `min_response_count` (default `1`),
-  `max_price_variance_pct`, `default_branch_id` (required — an automatic firing has no human to
-  pick a branch, so the owner must configure one explicitly), optional `enabled` (default
-  `true`).
+  `max_price_variance_pct` (required; a fraction from 0 to 1, so `0.1` is 10%), `default_branch_id`
+  (required — an automatic firing has no human to pick a branch, so the owner must configure one
+  explicitly), optional `default_cost_centre_id`, optional `enabled` (default `true`).
 - Refuses (`422`, FR-013) a `max_order_value_amount` of zero or negative.
 - Records an `rfq.guardrail_changed` audit event.
 - Returns `201` with the created `AutoPreparationGuardrail`.
@@ -3228,6 +3715,8 @@ contract: `specs/024-rfq-basket-split/contracts/rfq-split.openapi.yaml`.
   `rfq_id`).
 - Returns `409` with `details.reason` one of: `rfq_already_converted`, `not_enough_replies`
   (`details.eligible`, `details.unmatched_quotation_ids`), `mixed_currency`.
+- Returns `422` with `details.reason` one of: `rfq_cancelled`, `rfq_expired`,
+  `pack_definition_required` (an RFQ product has no pack definition).
 
 ### `POST /baskets/{basket_id}/prepare-requests` (spec 024; rolling out)
 
@@ -3240,7 +3729,9 @@ contract: `specs/024-rfq-basket-split/contracts/rfq-split.openapi.yaml`.
   returns `200` with the same body.
 - Returns `409` with `details.reason` one of: `not_rfq_split`, `split_not_completed`,
   `split_stale`, `rfq_already_converted` (`details.purchase_request_ids`),
-  `allocation_not_whole_packs`, `expired_quotation_unconfirmed` (`details.quotation_ids`, and `details.expired_quotations`: `[{quotation_id, supplier_id}]` so the client can name each supplier).
+  `allocation_not_whole_packs`, `idempotency_key_reused` (the key prepared another split),
+  `expired_quotation_unconfirmed` (`details.quotation_ids`, and `details.expired_quotations`: `[{quotation_id, supplier_id}]` so the client can name each supplier).
+- Returns `422` with `details.reason` `rfq_cancelled` or `rfq_expired`.
 
 ### `POST /request-groups/{group_id}/submit` (spec 024; rolling out)
 
@@ -3248,27 +3739,30 @@ contract: `specs/024-rfq-basket-split/contracts/rfq-split.openapi.yaml`.
 - Submits every request of the split at once and routes them to the approver for the group's
   combined total (`approval_step.source = group_threshold_match`).
 - Returns `200` with the group's requests (a `PurchaseRequest` list, each with `request_group`).
-- Returns `409` (`not_draft`).
+- Returns `409` (`not_draft` or `invalid_group`).
 
 ### `POST /request-groups/{group_id}/approve` (spec 024; rolling out)
 
 - Accepts `Idempotency-Key` (required). Request fields: optional `comment`.
 - Approves every request of the split at once.
 - Returns `200` with the group's requests, all approved.
-- Returns `403` when the caller is not the assigned approver (or owner).
-- Returns `409` (`not_submitted`).
+- Returns `403` (`not_assigned_approver`) when the caller is not the assigned approver (or owner).
+- Returns `409` (`not_submitted` or `invalid_group`).
 
 ### `POST /request-groups/{group_id}/reject` (spec 024; rolling out)
 
 - Accepts `Idempotency-Key` (required). Request fields: required `comment`.
 - Rejects every request of the split with one reason.
 - Returns `200` with the group's requests, all rejected.
+- Errors as for approve; a blank comment returns `422` (`comment_required`).
 
 ### `POST /request-groups/{group_id}/withdraw` (spec 024; rolling out)
 
 - Accepts `Idempotency-Key` (required).
 - Withdraws every request of the split.
 - Returns `200` with the group's requests, all withdrawn.
+- Returns `409` with `already_decided_or_withdrawn`, `invalid_group`, or `purchase_order_exists`
+  (a live purchase order references one of the requests).
 
 Approval steps include nullable `decided_name` and `decided_email`, resolved from the recorded
 decider membership in the same contact batch as the requester and assignee. Pending steps

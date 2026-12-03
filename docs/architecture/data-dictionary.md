@@ -25,8 +25,11 @@ Entities for later chunks are marked as planned and are not present in the curre
 | `is_demo` | boolean | Spec 025 (`20261118000100`). Required, default `false`. True for hosted demo workspaces. Set by an ops step (`docs/gtm/demo-tenant/README.md`), never by a member: it is outside `authenticated`'s column-level `UPDATE` grant on `tenant`. Copied onto `feedback_submission.is_demo` at submit time, so changing it later does not rewrite history |
 | `created_at` | timestamptz | Audit field |
 
-`Tenant` is protected by RLS, but it is not keyed by `tenant_id`; its policy compares `id` to the
-verified JWT tenant claim.
+`Tenant` is protected by RLS, but it is not keyed by `tenant_id`; its policies compare `id` to the
+verified JWT tenant claim. Since `20261018000012`, `tenant_select` lets a member read their own
+workspace and `tenant_update` lets only an owner (live membership, `current_membership_role()`)
+update it. `authenticated` has no INSERT or DELETE and a column UPDATE grant on `name`,
+`default_locale`, `reporting_timezone` and `currency` only.
 
 ## `User` / `Membership`
 
@@ -51,6 +54,11 @@ Constraints:
   person.
 - Multiple owners are allowed. The database trigger refuses updates/deletes that would leave a
   workspace with no active owner.
+- RLS (`20261018000010`): `membership_select` is workspace-wide; `membership_update` admits the
+  caller's own row or, for an owner, any row in the workspace. `authenticated` has no INSERT or
+  DELETE and a column UPDATE grant on `role`, `status`, `is_active_workspace`, `preferred_locale`
+  and (`20261030000000`) `display_name`. The `membership_owner_only_changes` trigger refuses a
+  change to `role`, `status` or `is_active_workspace` unless the caller is an owner.
 
 ## `PlatformInvitation`
 
@@ -104,7 +112,9 @@ Constraints and access:
   role can change an invitation's tenant, address, role or issuer, or delete one.
 - Acceptance and token lookup use security-definer functions because an invitee may not yet hold
   a tenant claim for the target workspace. `accept_member_invitation` creates the membership only
-  while the invitation's issuer is still an active owner of the workspace.
+  while the invitation's issuer is still an active owner of the workspace. Since `20261018000004`
+  EXECUTE on `accept_member_invitation` and `member_invitation_for_token` is revoked from `public`,
+  `anon` and `authenticated`; the API calls them server-side.
 - When an owner is demoted or removed, the `membership_revoke_former_owner_invitations` trigger
   revokes their pending invitations in the same transaction.
 
@@ -125,7 +135,9 @@ Constraints and access:
 `AuditEvent` is append-only. Authenticated users can select and insert tenant-scoped rows through
 RLS; no update or delete policy exists, update/delete privileges are revoked, and the service role
 is granted only select/insert. Pre-authentication or refused events are written through the
-`record_audit_event` security-definer function.
+`record_audit_event` security-definer function. The `audit_event_webhook_delivery` trigger
+(`20260920000002`) runs after insert and queues a `webhook_delivery` row for each active matching
+`webhook_subscription`; it never changes the event.
 
 Indexes:
 
@@ -141,11 +153,14 @@ Indexes:
 | `code` | text | PK; one of `litre`, `millilitre`, `kilogram`, `gram`, or `each` |
 | `label_en` | text | English display name |
 | `label_ar` | text | Arabic display name |
-| `dimension` | enum | `volume`, `mass`, or `count`; only same-dimension units are comparable |
-| `is_enabled` | boolean | Whether the unit is available for product creation |
+| `dimension` | text | Check `volume`, `mass`, or `count`; only same-dimension units are comparable |
+| `is_enabled` | boolean | Whether the unit is available for product creation; default `true` |
+| `created_at` | timestamptz | Audit field |
 
-`supported_base_unit` is global reference data, not tenant-scoped. It is readable by authenticated
-users and writable by the service role only.
+`supported_base_unit` is global reference data, not tenant-scoped. RLS is enabled but not forced;
+the `base_unit_read` policy lets `anon` and `authenticated` read every row. The explicit grants are
+SELECT to `anon`, `authenticated` and (`20260819000016`) `service_role`; there is no write policy,
+and the rows are seeded by migration `20260819000011`.
 
 ## `CanonicalProduct`
 
@@ -182,6 +197,7 @@ wording, aliases, preferences, or any other workspace-specific text.
 | `status` | enum | `active` or `archived`; default `active` |
 | `tenant_name_embedding` | vector(256) | Optional tenant-scoped semantic vector built only from `tenant_name` |
 | `tenant_name_embedding_model` | text | Optional model identifier for `tenant_name_embedding`, for example `stub-hash-v1` |
+| `idempotency_key` | uuid | Optional create key (`20260928000000`); partial unique `(tenant_id, idempotency_key)` where not null |
 | `created_at` | timestamptz | Audit field |
 
 Constraints:
@@ -240,10 +256,13 @@ Constraints:
 | `delivery_fee_currency` | text | Optional FK -> `supported_currency.code`; required exactly when amount is present |
 | `reliability_score` | numeric(4,3) | Optional 0-1 score; computed in a later chunk |
 | `status` | enum | `active`, `preferred`, `blocked`, or `archived` |
+| `contact_email` | text | Optional (`20260924203651`); address RFQ emails are sent to |
+| `idempotency_key` | uuid | Optional create key (`20260928000001`); partial unique `(tenant_id, idempotency_key)` where not null |
 | `created_at` | timestamptz | Audit field |
 
 Money is stored as amount/currency pairs. Check constraints reject an amount without a currency and
-a currency without an amount; no conversion is performed.
+a currency without an amount; no conversion is performed. `email_domains` (R3.0) is listed under
+[Quotation & Supplier Schema Extensions](#quotation--supplier-schema-extensions).
 
 ## `ProductAlias`
 
@@ -270,9 +289,10 @@ workspace. Aliases are tenant-private.
 | `filename` | text | Required uploaded filename |
 | `status` | enum | `validating`, `previewed`, `committed`, or `refused` |
 | `row_count` | integer | Number of rows read |
-| `error_report` | jsonb | `{errors, duplicates, file_error, validated_report}` — see below |
+| `error_report` | jsonb | Required, default `'[]'`; `{errors, duplicates, file_error, validated_report}` — see below |
 | `created_by` | uuid | FK -> Membership |
 | `created_at` | timestamptz | Audit field |
+| `committed_at` | timestamptz | Set exactly when `status = 'committed'` (check `import_job_committed_at_consistent`) |
 
 Import jobs are retained after validation and commit so a bulk catalogue change can be explained
 after the fact, including the line numbers that were refused.
@@ -283,9 +303,11 @@ than in an in-process cache, which would not survive a restart or a second worke
 the commit request. `errors` is the row-level list shaped as `[{line, column, reason}]`; `duplicates`
 and `file_error` are the corresponding pieces of `ImportValidationReport`.
 
-All tenant-scoped catalogue tables have RLS enabled and forced with tenant-claim `USING` and
-`WITH CHECK` policies. Owner and buyer may mutate catalogue data; branch manager, approver, and
-viewer are read-only.
+All tenant-scoped catalogue tables have RLS enabled and forced with a single tenant-claim
+`tenant_isolation` policy (`USING` and `WITH CHECK`), and `authenticated` holds SELECT, INSERT,
+UPDATE and DELETE on them (`20260819000016`, restated in `20261018000005`). Owner and buyer may
+mutate catalogue data; branch manager, approver, and viewer are read-only. That role rule is
+enforced by the API, not by the database.
 
 ## Implemented quotation inbox and extraction entities
 
@@ -296,7 +318,7 @@ viewer are read-only.
 | `id` | uuid | PK |
 | `tenant_id` | uuid | Required FK -> Tenant; RLS key |
 | `storage_bucket` | text | Required Supabase Storage bucket, for example `quotation-documents` |
-| `storage_path` | text | Required tenant-prefixed Supabase Storage path; unique. The leaf filename is an ASCII-safe name derived from the original filename: NFKD/ASCII-folded, other characters replaced with `-`, and a valid extension kept in lowercase. |
+| `storage_path` | text | Required tenant-prefixed Supabase Storage path; unique per tenant. The leaf filename is an ASCII-safe name derived from the original filename: NFKD/ASCII-folded, other characters replaced with `-`, and a valid extension kept in lowercase. |
 | `original_filename` | text | Nullable original Unicode filename (1–255 characters; `document_original_filename_length_check`); shown in the UI and used for downloads. Legacy rows fall back to the storage-key basename. |
 | `mime_type` | text | Required accepted PDF, image, Excel, or CSV MIME type |
 | `content_hash` | text | Optional SHA-256 hash; nullable until upload completes |
@@ -311,7 +333,8 @@ row never implies a public object URL.
 
 Constraints:
 
-- Unique `storage_path`, plus unique `(tenant_id, storage_path)` for defensive lookup.
+- Unique index `(tenant_id, storage_path)` (`document_tenant_storage_path_idx`); there is no
+  standalone unique on `storage_path`.
 - Check `storage_path like 'tenants/%/quotations/%'`; the path is allocated from the verified
   tenant claim, not client input.
 - Duplicate `content_hash` values are allowed in this chunk. Duplicate detection and merging are
@@ -337,6 +360,15 @@ Constraints:
 | `created_at` | timestamptz | Audit field |
 | `reviewed_by` | uuid | Optional FK -> Membership |
 | `reviewed_at` | timestamptz | Optional review timestamp |
+| `deleted_at` | timestamptz | Optional soft-delete (archive) timestamp (`20260904000001`) |
+| `reviewer_notes` | text | Optional reviewer notes (`20260904000002`) |
+| `suggested_supplier_id` | uuid | Optional FK -> Supplier on delete set null (`20260905000003`); supplier suggested by sender matching |
+| `supplier_match_confidence` | numeric(4,3) | Optional; check between 0 and 1 (`20260905000003`) |
+| `idempotency_key` | uuid | Optional create key (`20260928000010`); partial unique `(tenant_id, idempotency_key)` where not null |
+| `archive_idempotency_key` | uuid | Optional archive key (`20260928000014`); no unique index |
+
+`source` and `ingestion_email_id` (R3.0) are listed under
+[Quotation & Supplier Schema Extensions](#quotation--supplier-schema-extensions).
 
 `reviewed` is the only trusted state for downstream commercial data. `extracted` means automation
 completed; it does not mean the quotation may be used for matching, comparison, or savings.
@@ -441,6 +473,7 @@ Constraints:
 | `created_at` | timestamptz | Audit field |
 | `started_at` | timestamptz | Optional start timestamp |
 | `completed_at` | timestamptz | Optional completion timestamp |
+| `idempotency_key` | uuid | Optional (`20260928000012`); partial unique `(tenant_id, idempotency_key)` where not null |
 
 `ExtractionJob` is the persisted job resource behind `/jobs/{job_id}`. Redis may deliver work to
 the worker, but it is not the source of truth for user-visible state.
@@ -460,7 +493,7 @@ Constraints:
 | `quotation_id` | uuid | Required FK -> Quotation |
 | `status` | enum | `open`, `in_progress`, or `resolved` |
 | `priority` | enum | `low`, `normal`, or `high` |
-| `reason` | enum | `low_confidence`, `arithmetic_mismatch`, `read_failure`, or `review_required` |
+| `reason` | enum | `low_confidence`, `arithmetic_mismatch`, `read_failure`, `review_required`, `no_supplier_match` (`20260905000003`), `currency_unresolved` (`20261014000002`), `date_unparsed` (`20261016000003`), `merged_line_items`, `line_count_mismatch`, `total_unverified` (`20261017000001`), or `ready_to_authorise` (`20261019000100`) |
 | `created_at` | timestamptz | Audit field |
 | `resolved_at` | timestamptz | Optional resolution timestamp |
 
@@ -473,11 +506,13 @@ Constraints:
   outstanding task per quotation.
 - `resolved_at` is present only when `status = 'resolved'`.
 
-All tenant-scoped quotation inbox tables have RLS enabled and forced with tenant-claim `USING` and
-`WITH CHECK` policies. Owner and buyer may upload, extract, correct, and confirm; branch manager,
-approver, and viewer are read-only. Cross-tenant reads return not found, never forbidden. `Document`
-also requires private Supabase Storage policies that compare the path tenant segment and related
-document row to the caller's JWT tenant claim.
+All tenant-scoped quotation inbox tables have RLS enabled and forced with a single tenant-claim
+`tenant_isolation` policy (`USING` and `WITH CHECK`), and `authenticated` holds SELECT, INSERT,
+UPDATE and DELETE on them (`20260819000021`, restated in `20261018000005`). Owner and buyer may
+upload, extract, correct, and confirm; branch manager, approver, and viewer are read-only. That
+role rule is enforced by the API, not by the database. Cross-tenant reads return not found, never
+forbidden. `Document` also requires private Supabase Storage policies that compare the path tenant
+segment and related document row to the caller's JWT tenant claim.
 
 ## Implemented matching and normalisation entities
 
@@ -656,8 +691,10 @@ latest row per `match_decision_id` (`recorded_at`, then `id`). Since v2 a decisi
 v2 row; readers that list offers, price history or alert rows read the view so the decision counts once.
 Earlier rows remain in `landed_cost` as evidence.
 
-All tenant-scoped matching and landed-cost tables have RLS enabled and forced with tenant-claim
-`USING` and `WITH CHECK` policies. Owner and buyer may resolve matches and create products from
+All tenant-scoped matching and landed-cost tables have RLS enabled and forced. `match_task` keeps a
+tenant-claim `USING` and `WITH CHECK` policy. `match_candidate`, `match_decision` and `landed_cost`
+are append-only (`20260905000004`): a select policy and an insert policy only, with UPDATE and
+DELETE revoked from `authenticated`. Owner and buyer may resolve matches and create products from
 no-match decisions; branch manager, approver, and viewer are read-only. Cross-tenant reads return
 not found, never forbidden.
 
@@ -675,7 +712,7 @@ truth.
 | `tenant_id` | uuid | Required FK -> Tenant; RLS key |
 | `requested_by` | uuid | Required FK -> Membership that submitted the solve |
 | `rfq_id` | uuid | Optional; composite FK -> Rfq `(tenant_id, id)`; the RFQ a split was started from (spec 024); null for a standalone split |
-| `supplier_ids` | uuid[] | Required exactly two distinct supplier ids |
+| `supplier_ids` | uuid[] | Required 2 to 10 distinct supplier ids (`20260914000004`) |
 | `items` | jsonb | Required request snapshot: array of `{workspace_product_id, quantity}`; `quantity` is denominated in the product's normalised base unit, never a count of the supplier's original pack/case (same convention as `Offer.requested_quantity`) |
 | `status` | enum | `queued`, `running`, `completed`, or `failed`; default `queued` |
 | `result` | jsonb | Optional completed allocation or infeasible result |
@@ -683,11 +720,13 @@ truth.
 | `created_at` | timestamptz | Audit field; default `now()` |
 | `started_at` | timestamptz | Optional worker start timestamp |
 | `completed_at` | timestamptz | Required exactly for terminal `completed` or `failed` jobs |
+| `request_snapshot` | jsonb | Optional replayable optimiser request (`20260914000004`); null on legacy two-supplier jobs |
+| `idempotency_key` | uuid | Optional (`20260928000013`); partial unique `(tenant_id, idempotency_key)` where not null |
 
 Constraints and indexes:
 
-- Check `cardinality(supplier_ids) = 2 and supplier_ids[1] <> supplier_ids[2]`: this chunk is
-  exactly a two-supplier solve, and the two ids must be distinct.
+- Check `basket_split_job_two_to_ten_suppliers` (`20260914000004`): `cardinality(supplier_ids)
+  between 2 and 10` and every id distinct. It replaced the original exactly-two check.
 - Check `(status in ('completed', 'failed')) = (completed_at is not null)`: terminal jobs carry a
   completion timestamp; queued/running jobs do not.
 - Indexes on `tenant_id` and `requested_by`.
@@ -850,6 +889,7 @@ rows behind.
 | `delivered_at` | timestamptz | Optional real-world delivery time |
 | `recorded_at` | timestamptz | Required outcome record time; default `now()` |
 | `notes` | text | Optional internal note; not a substitute for evidence links |
+| `idempotency_key` | uuid | Optional create key (`20260928000011`); partial unique `(tenant_id, idempotency_key)` where not null |
 | `created_at` | timestamptz | Audit field |
 | `updated_at` | timestamptz | Audit field |
 
@@ -962,7 +1002,8 @@ reverses only automatic pending ones, and a manual or verified saving blocks the
 | `expires_at` | timestamptz | Chunk R2.5. Set at completion (`completed_at` + retention window); the purge pass flips `status` to `expired` and clears storage after this instant |
 | `created_at` | timestamptz | Job creation time |
 | `started_at` | timestamptz | Optional worker start time |
-| `completed_at` | timestamptz | Required for completed or failed jobs |
+| `completed_at` | timestamptz | Required exactly for completed, failed or expired jobs (`20260915000005`) |
+| `idempotency_key` | uuid | Optional create key (`20260928000004`); partial unique `(tenant_id, idempotency_key)` where not null |
 
 `ExportJob` is the single durable job-and-artifact record for both on-demand exports and
 scheduled report runs (chunk R2.5 widened it rather than adding a second table — see
@@ -1042,6 +1083,7 @@ abstraction; future provider changes should populate this table without changing
 | `address` | text | Optional |
 | `region` | text | Optional FK -> `supported_region.code` |
 | `is_active` | boolean | Required; default `true` |
+| `idempotency_key` | uuid | Optional create key (`20260928000007`); partial unique `(tenant_id, idempotency_key)` where not null |
 | `created_at` | timestamptz | Audit field |
 | `updated_at` | timestamptz | Audit field |
 
@@ -1068,6 +1110,7 @@ as owner. Owner-only writes.
 | `branch_id` | uuid | Optional FK -> Branch; null = organisation-wide cost centre |
 | `is_orphaned` | boolean | Required; default `false`; set by application logic when the linked branch is deactivated or the budget owner is removed (FR-010) |
 | `is_archived` | boolean | Required; default `false` |
+| `idempotency_key` | uuid | Optional create key (`20260928000008`); partial unique `(tenant_id, idempotency_key)` where not null |
 | `created_at` | timestamptz | Audit field |
 | `updated_at` | timestamptz | Audit field |
 
@@ -1095,6 +1138,7 @@ visible regardless of scoping). Owner-only writes.
 | `branch_id` | uuid | Required iff `scope = 'branch'`; FK -> Branch |
 | `cost_centre_id` | uuid | Required iff `scope = 'cost_centre'`; FK -> CostCentre |
 | `created_by` | uuid | Required FK -> Membership |
+| `idempotency_key` | uuid | Optional create key (`20260928000009`); partial unique `(tenant_id, idempotency_key)` where not null |
 | `created_at` | timestamptz | Audit field |
 | `updated_at` | timestamptz | Audit field |
 
@@ -1144,7 +1188,8 @@ sees every request; a branch-scoped member sees only their assigned branch(es); 
 always sees their own request regardless of branch scope; a same-tenant, different-branch
 reference resolves `not_found`, never forbidden. Write authorization (who may create, edit,
 withdraw, or decide) lives in the service layer, not a write-narrowing RLS policy, matching the
-R2.0 branch/cost-centre/budget pattern. Full contract:
+R2.0 branch/cost-centre/budget pattern. `approval_step` is the exception: a trigger enforces who
+may create and decide a step (see `ApprovalStep`). Full contract:
 `specs/008-requests-approvals/contracts/requests-approvals.openapi.yaml`.
 
 ## `PurchaseRequest`
@@ -1160,6 +1205,8 @@ R2.0 branch/cost-centre/budget pattern. Full contract:
 | `source_rfq_id` | uuid | Optional; composite FK -> Rfq `(tenant_id, id)`. Snapshot of where the request came from, derived from `source_rfq_response_id` (PPS-97) |
 | `source_quotation_id` | uuid | Optional; composite FK -> Quotation `(tenant_id, id)`; same snapshot |
 | `source_supplier_id` | uuid | Optional; composite FK -> Supplier `(tenant_id, id)`; same snapshot, so approvers see the supplier without read access to the RFQ tables |
+| `source_rfq_response_id` | uuid | Optional; composite FK -> RfqResponse `(tenant_id, id)` (`20260925000000`); the RFQ response the request was prepared from |
+| `idempotency_key` | uuid | Optional create key (`20260912000005`); partial unique `(tenant_id, idempotency_key)` where not null |
 | `required_by_date` | date | Required |
 | `status` | enum | `draft` \| `submitted` \| `approved` \| `rejected` \| `withdrawn` \| `ordered` \| `delivered`; default `draft` |
 | `estimated_total_amount` | numeric(18,4) | Sum of line estimates; null when lines span >1 currency or no line has an estimate |
@@ -1215,13 +1262,16 @@ belongs to a split group, `null` for an ordinary request.
 | `quantity_received` | numeric(18,6) | Chunk R2.3; null until the parent request is `delivered`. `check (quantity_received is null or quantity_received >= 0)` |
 | `pack_base_quantity` | numeric(18,6) | Pack size in base units when the line was created or edited (ADR-020); null when no pack is known; check `> 0`. Backfilled only where the newest pack provably predates the line (migration `20261018000006`) |
 | `position` | integer | Required, default `0`, check `>= 0`. 0-based order the lines were given; every read orders by `position`, then `created_at`, `id` (PPS-99, migration `20261029050000`) |
+| `created_at` | timestamptz | Audit field |
 
 A line's own delivery shortfall is `quantity_received < quantity` once both are set — computed at
 read time (mirroring how `has_incomplete_estimate` is a computed-and-cached flag at the parent
 level while the per-line comparison itself is not separately stored), not a second stored boolean
-per line. The three `estimated_unit_price_*` columns are null together or populated together
-(`purchase_request_line_estimate_paired` check — null exactly when the product has no reachable
-`landed_cost` row; the parent request is then flagged `has_incomplete_estimate`). Visibility is
+per line. `estimated_unit_price_amount` and `estimated_unit_price_currency` are null together or
+populated together (`purchase_request_line_estimate_paired` check; the parent request is flagged
+`has_incomplete_estimate` when they are null). Since `20260925000001` the check no longer covers
+`estimated_unit_price_source_landed_cost_id`: it is an optional provenance pointer and may be null
+while a price is set, for example a price taken from an RFQ response. Visibility is
 inherited from the parent request: `purchase_request_line_scoped_visibility` (RESTRICTIVE,
 SELECT-only) re-derives the parent's visibility clause via an `EXISTS` join rather than
 duplicating `branch_id` onto this table. `T002` added `unique (tenant_id, id)` to
@@ -1234,7 +1284,7 @@ duplicating `branch_id` onto this table. `T002` added `unique (tenant_id, id)` t
 | `id` | uuid | PK, default `gen_random_uuid()` |
 | `tenant_id` | uuid | Required FK -> Tenant; RLS key |
 | `purchase_request_id` | uuid | Required; composite FK -> PurchaseRequest `(tenant_id, id)`, `on delete cascade`. `unique (tenant_id, purchase_request_id)` — one step per request |
-| `assigned_membership_id` | uuid | Composite FK -> Membership `(tenant_id, id)`; who the request routed to |
+| `assigned_membership_id` | uuid | Required; composite FK -> Membership `(tenant_id, id)`; who the request routed to |
 | `source` | enum | `threshold_match` \| `delegate` \| `owner_fallback` \| `group_threshold_match` — how `assigned_membership_id` was resolved (informational) |
 | `status` | enum | `pending` \| `approved` \| `rejected`; default `pending` |
 | `comment` | text | Optional decision comment |
@@ -1246,8 +1296,12 @@ One resolved step per request in this release — a single decision, not a multi
 (`approval_step_one_per_request`). The `check (status = 'pending') = (decided_by_membership_id
 is null and decided_at is null)` constraint encodes FR-006 ("no request becomes approved without
 a recorded human decision") at the database level. `decided_by_membership_id` may legitimately
-differ from `assigned_membership_id` — FR-007 lets an owner decide as a standing override; the
-"only the assignee or an owner" rule is a service-layer RBAC guard, not a check constraint.
+differ from `assigned_membership_id` — FR-007 lets an owner decide as a standing override. The
+`approval_step_guard_client_write` trigger (`20261105000100`, revised `20261105000200`) enforces
+the rules for client sessions: a step is created `pending` by the requester when they submit; a
+decision is made by the assignee or an owner, recorded as themselves, together with the request's
+own status; a pending step is otherwise changed only by an owner reassigning it to an owner
+(`owner_fallback`); a decided step cannot be changed and no step can be deleted.
 Produced by `resolve_approver()` at submission time and never silently re-resolved; the one
 exception is member removal, which re-routes a still-`pending` step to the owner
 (`source = 'owner_fallback'`, audited `requests.approval_step_escalated`, FR-009).
@@ -1320,6 +1374,8 @@ ProcurePilot only; no provider-send/write/cancel method exists.
 | `source_hash` | text | Optional provenance hash |
 | `source_request_id` | uuid | Nullable composite FK -> PurchaseRequest `(tenant_id, id)`. One PO references at most one request; many POs may split one request |
 | `created_by` | uuid | Required composite FK -> Membership `(tenant_id, id)` |
+| `idempotency_key` | uuid | Nullable unique per tenant (partial, `20260919000008`) |
+| `create_idempotency_key` | uuid | Nullable unique per tenant (partial, `20261002000000`) |
 | `submit_idempotency_key` | uuid | Nullable unique per tenant |
 | `edit_idempotency_key` | uuid | Nullable unique per tenant |
 | `cancel_idempotency_key` | uuid | Nullable unique per tenant |
@@ -1329,7 +1385,9 @@ ProcurePilot only; no provider-send/write/cancel method exists.
 
 State transitions for US4: create yields `draft`; `PUT /orders/{id}` may edit only `draft`;
 `POST /orders/{id}/submit` moves `draft -> submitted`; `POST /orders/{id}/withdraw` moves
-`submitted -> draft` while no confirmation, receipt or purchase outcome exists; `POST /orders/{id}/cancel` moves a
+`submitted -> draft` while no confirmation, receipt or current purchase outcome exists. An
+automatic (`order_submitted`) outcome whose saving is still pending does not block the withdraw;
+the withdraw reverses it (`20261203140000`, ADR-029); `POST /orders/{id}/cancel` moves a
 cancellable order (anything but `received` or `closed`) to `cancelled`. Cancellation is internal
 and preserves receipt/confirmation evidence. `POST /orders/{id}/close` moves a `received` order to
 `closed`, which is final.
@@ -1340,6 +1398,11 @@ confirmed`; recording a delivery receipt moves `submitted | confirmed | partiall
 ordered quantity. Evidence never moves an order backwards and leaves `draft`, `cancelled` and
 `closed` unchanged. Each change is audited as `orders.purchase_order_status_changed`. Only the
 close endpoint sets `closed`.
+
+The `purchase_order_lifecycle_guard` trigger (latest body `20261203140000`) refuses any other
+status move, the withdraw while evidence exists, and header edits outside `draft`. The
+`purchase_order_reverses_savings` trigger (`20261203140000`) writes the `SavingReversal` rows on
+cancel and withdraw.
 
 ## `PurchaseOrderLine`
 
@@ -1358,6 +1421,7 @@ close endpoint sets `closed`.
 | `line_total_amount` / `line_total_currency` | numeric(18,4) / text | Required explicit line total and currency |
 | `source_request_id` | uuid | Nullable mirror of the parent order's `source_request_id` for composite FK enforcement |
 | `source_request_line_id` | uuid | Nullable request-line traceability FK |
+| `pack_base_quantity` | numeric(18,6) | Optional pack size in base units at creation or edit (ADR-020, `20261018000001`); check `> 0`; null when no pack is known |
 | `created_at` / `updated_at` | timestamptz | Audit fields |
 
 Request linkage is all-or-nothing at line level: both `source_request_id` and
@@ -1424,9 +1488,10 @@ send attempt. Full contract: `specs/009-mobile-app-mvp/contracts/mobile.openapi.
 | `id` | uuid | PK, default `gen_random_uuid()` |
 | `tenant_id` | uuid | Required FK -> Tenant; RLS key. `unique (tenant_id, id)` for composite FKs |
 | `member_id` | uuid | Required; composite FK -> Membership `(tenant_id, id)` |
-| `platform` | enum | `ios` \| `android` |
+| `platform` | text | Check `ios` \| `android` (`device_registration_platform_check`) |
 | `push_token` | text | Required |
 | `last_seen_at` | timestamptz | Default `now()`; passive staleness marker for a reinstall or token rotation |
+| `idempotency_key` | uuid | Optional (`20260928000002`); partial unique `(tenant_id, idempotency_key)` where not null |
 | `created_at` | timestamptz | Audit field |
 
 `unique (tenant_id, member_id, push_token)` makes registration a plain upsert at sign-in and
@@ -1471,10 +1536,10 @@ sees only their own branch's reports.
 | `tenant_id` | uuid | Required FK -> Tenant; RLS key. `unique (tenant_id, id)` for composite FKs |
 | `purchase_request_id` | uuid | Required; composite FK -> PurchaseRequest `(tenant_id, id)` |
 | `member_id` | uuid | Required; composite FK -> Membership `(tenant_id, id)` — the **requester**, not the decider |
-| `status` | enum | `queued` \| `sent` \| `failed`; default `queued` |
+| `status` | text | Check `queued` \| `sent` \| `failed`; default `queued` |
 | `attempts` | integer | Default `0` |
 | `created_at` | timestamptz | Audit field |
-| `sent_at` | timestamptz | Null unless `status = 'sent'` (`push_notification_sent_at_pairing` check) |
+| `sent_at` | timestamptz | Set exactly when `status = 'sent'` (`push_notification_sent_at_pairing` check, both directions) |
 
 Not client-facing this release — no endpoint reads or writes it directly, and `authenticated`
 gets no grant at all (rather than a deny-all RESTRICTIVE policy, the simpler of the two ways to
@@ -1559,23 +1624,24 @@ Versioned tenant-scoped commercial rules for one supplier, enforcing commercial 
 | `id` | uuid | PK, default `gen_random_uuid()` |
 | `tenant_id` | uuid | Required FK -> Tenant; RLS key. `unique (tenant_id, id)` for composite FKs |
 | `supplier_id` | uuid | Required composite FK -> Supplier `(tenant_id, id)` |
-| `effective_from` | timestamptz | Required |
+| `effective_from` | timestamptz | Required; default `now()` |
 | `effective_to` | timestamptz | Nullable; null indicates term is active open-endedly until superseded |
 | `minimum_order_value_amount` | numeric(18,4) | Nullable money amount; paired with currency |
-| `minimum_order_value_currency` | text | Required exactly when MOV amount is set |
+| `minimum_order_value_currency` | text | FK -> `supported_currency.code`; required exactly when MOV amount is set |
 | `delivery_fee_amount` | numeric(18,4) | Nullable money amount; paired with currency |
-| `delivery_fee_currency` | text | Required exactly when delivery fee amount is set |
+| `delivery_fee_currency` | text | FK -> `supported_currency.code`; required exactly when delivery fee amount is set |
 | `free_delivery_threshold_amount` | numeric(18,4) | Nullable money amount; paired with currency |
-| `free_delivery_threshold_currency` | text | Required exactly when threshold amount is set |
-| `quantity_tiers` | jsonb | Array of `{workspace_product_id?, min_quantity, unit_price_amount, unit_price_currency}` |
-| `rule_version` | text | Required rule version identifier, e.g. `supplier-commercial-terms-v1` |
+| `free_delivery_threshold_currency` | text | FK -> `supported_currency.code`; required exactly when threshold amount is set |
+| `quantity_tiers` | jsonb | Required, default `'[]'`; array of `{workspace_product_id?, min_quantity, unit_price_amount, unit_price_currency}` |
+| `rule_version` | text | Required rule version identifier; default `supplier-commercial-terms-v1` |
 | `created_by_membership_id` | uuid | Required composite FK -> Membership `(tenant_id, id)` |
+| `idempotency_key` | uuid | Optional (`20260928000006`); partial unique `(tenant_id, idempotency_key)` where not null |
 | `created_at` | timestamptz | Audit field |
 
 Constraints and RLS:
-- Money pairings enforced in database checks (`check_mov_pairing`, `check_delivery_fee_pairing`, `check_free_delivery_threshold_pairing`).
+- Money pairings enforced in database checks (`supplier_commercial_term_mov_money_pair`, `supplier_commercial_term_delivery_fee_money_pair`, `supplier_commercial_term_free_delivery_money_pair`); `supplier_commercial_term_quantity_tiers_array` requires `quantity_tiers` to be a JSON array (`20260914000001`).
 - Check constraint: `effective_to IS NULL OR effective_to > effective_from`.
-- RLS enabled and forced: `supplier_commercial_term_tenant_isolation_select` allows all active tenant members; `supplier_commercial_term_tenant_isolation_insert` restricted to workspace owners and buyers. Forward-only / append-only: updates and deletes are disallowed for client roles.
+- RLS enabled and forced (`20260914000003`): `supplier_commercial_term_tenant_select` allows all tenant members; `supplier_commercial_term_owner_buyer_insert` is restricted to workspace owners and buyers and requires `created_by_membership_id = current_membership_id()`. Forward-only / append-only: updates and deletes are disallowed for client roles.
 
 ## `SupplierScorecardSnapshot`
 
@@ -1752,7 +1818,8 @@ insert/update/delete any schedule in the tenant, not only their own. A partial i
 | `status` | enum | `active` or `paused`; default `active` |
 | `next_run_at` | timestamptz | Required; the next due weekly instant |
 | `last_delivery_at` | timestamptz | Optional |
-| `last_delivery_status` | text | Optional (`succeeded`, `failed`, `skipped`) |
+| `last_delivery_status` | text | Optional; check `succeeded`, `failed`, or `email_unconfigured` |
+| `idempotency_key` | uuid | Optional (`20260928000003`); partial unique `(tenant_id, idempotency_key)` where not null |
 | `created_at` / `updated_at` | timestamptz | Audit fields |
 
 A per-member weekly digest definition. Unique on `(tenant_id, membership_id, kind,
@@ -1768,23 +1835,34 @@ insert/update/delete another member's subscription). A partial index on `(next_r
 
 ### Reporting reader functions
 
-Three `security definer`, `stable` SQL functions (`supabase/migrations/
+Four `security definer`, `stable` SQL functions (`supabase/migrations/
 20260915000005_reporting_reader_functions.sql`), each taking `p_tenant_id` as an explicit,
 API-supplied (never client-supplied) parameter and pinning every joined table to it — the same
 "authorization inside the function, not just at the API layer" pattern R2.4's supplier-IQ
-functions established:
+functions established. Since `20261018000004` the SQL bodies are named `*_unguarded` (EXECUTE
+revoked from `public`, `anon` and `authenticated`), and each public name is a plpgsql wrapper that
+calls `assert_caller_tenant(p_tenant_id)` before the body; EXECUTE on the wrappers is granted to
+`authenticated` and `service_role` only.
 
 - `reporting_savings_for_period(tenant_id, period_start, period_end, supplier_id?, branch_id?)` —
   verified-savings rows for the `savings_ledger` export/digest kind.
 - `reporting_purchases_for_period(tenant_id, period_start, period_end, supplier_id?, branch_id?)`
   — purchase/spend aggregation source for `spend_by_supplier`.
-- `reporting_alert_snapshot(tenant_id, period_start, period_end, branch_id?)` — live alert
-  conditions for `alerts_summary`. By design (`spec.md`'s own stated assumption, consistent with
+- Since `20261203140000` (ADR-029) both return only current rows: a saving with a `SavingReversal`,
+  and a purchase whose saving was reversed, are left out. Each row is attributed to one branch: the
+  request its own order line came from, else the newest request priced from the same compared
+  offer; the `branch_id` filter uses that branch.
+- `reporting_alert_snapshot(tenant_id, period_start, period_end, branch_id?)` — tenant-pinned
+  offer/history source rows (landed-cost lineage with latest-offer flags) for `alerts_summary`;
+  the alert conditions are computed in Python (`modules/alerts/conditions.py`) over these rows.
+  By design (`spec.md`'s own stated assumption, consistent with
   R2.4's dismissal-only alert model), this one does **not** filter by the period or branch
   parameters it declares — alerts have no persisted history and no branch attribution in this
   data model; it always returns the current live snapshot. See
   `docs/quality/r2.5-security-review-record.md` §3 for the review that confirmed this is
   intentional rather than a missed filter.
+- `reporting_validity_expiring(tenant_id, now, horizon_days, branch_id?)` — latest offers whose
+  validity window ends inside the horizon, for the digest's expiring-validity section.
 
 ### `ExportJob` extensions
 
@@ -1906,7 +1984,7 @@ repeat delivery leaves the existing row unchanged (a `failed` row is retried in 
 | `error_message` | text | Nullable. Error description or rejection reason if status is `failed` or `rejected` |
 | `attachment_count` | integer | Required, default `0`, `check (attachment_count >= 0)`. Total attachments found |
 | `raw_email_ref` | text | Nullable. Supabase Storage path in the private `ingestion-raw` bucket (`{tenant_id}/raw-email/{uuid}.eml`, a random UUID chosen by the webhook) for audit and replay |
-| `quotation_id` | uuid | Nullable bare FK -> Quotation (`quotation.id`, `on delete set null`). Linked quotation created from primary attachment |
+| `quotation_id` | uuid | Nullable composite FK `(tenant_id, quotation_id)` -> Quotation `(tenant_id, id)`, `on delete set null (quotation_id)` (`20260927000001`). Linked quotation created from primary attachment |
 | `supplier_id` | uuid | Nullable composite FK -> Supplier `(tenant_id, id)` (`ingestion_email_log_supplier_fkey`, `on delete set null`) |
 | `match_method` | text | Nullable `check (match_method in ('address', 'domain', 'thread', 'manual', 'rfq_reply'))` (`rfq_reply` added by `20260924203652_rfq_reply_match_method.sql`). Supplier identification mechanism; `rfq_reply` means the email answered an RFQ email and the supplier is that RFQ recipient's |
 | `created_at` | timestamptz | Audit field, default `now()` |
@@ -2061,15 +2139,21 @@ and OAuth credential privileges:
   tokens to every workspace member reading the connection status. Column-level `GRANT`s eliminate this exposure:
   - `authenticated` is granted `SELECT` on non-secret columns only (`id`, `tenant_id`, `provider`, `realm_id`, `display_name`,
     `status`, `connected_by`, `connected_at`, `last_synced_at`, `disconnected_at`, `created_at`, `updated_at`).
-  - `authenticated` is granted `INSERT` on all columns including tokens (allowing the owner connect callback to insert
-    credentials directly without needing a service-role bypass).
+  - `authenticated` is granted column-level `INSERT` on `id`, `tenant_id`, `provider`, `realm_id`, `display_name`,
+    `access_token`, `refresh_token`, `status`, `connected_by` and `connected_at` (allowing the owner connect callback to
+    insert credentials directly without needing a service-role bypass); `last_synced_at`, `disconnected_at`, `created_at`
+    and `updated_at` are not in the INSERT grant (`20260918000002`).
   - `authenticated` is granted `UPDATE` only on non-secret fields (`status`, `disconnected_at`, `updated_at`, `last_synced_at`).
   - Token reading and token refresh updates (`UPDATE access_token, refresh_token`) are the **sole operations** in this feature
     that use a direct `service_role` connection (`_service_role_db`), explicitly constrained by
     `WHERE id = %(id)s AND tenant_id = %(tenant_id)s`.
-- On `reconciliation_discrepancy`, column-level `GRANT`s similarly restrict `authenticated`'s `UPDATE` privileges strictly to
-  resolution fields `(status, resolved_by, resolved_at, resolution_note)`. `detected_at` is set once at `INSERT` and is
-  permanently immutable (even when a discrepancy is reopened on subsequent syncs).
+- On `reconciliation_discrepancy`, column-level `GRANT`s restrict `authenticated`'s `UPDATE` to the resolution fields
+  `(status, resolved_by, resolved_at, resolution_note)` plus the R3.3 evidence columns `(three_way_match_id,
+  purchase_order_id, evidence, source_hash, source_updated_at, reopened_at)`, which the INSERT grant also covers
+  (`20260919000007`, restated in `20261018000005`). The BEFORE UPDATE trigger `reconciliation_discrepancy_r3_3_evidence_guard`
+  refuses a change to those six evidence columns from a member session (`current_member_role()` not null), so only the
+  worker session changes them. `detected_at` is set once at `INSERT` and is permanently immutable (even when a
+  discrepancy is reopened on subsequent syncs).
 
 ### `AccountingConnection`
 
@@ -2081,7 +2165,7 @@ the tenant to connect a new account.
 |---|---|---|
 | `id` | uuid | PK, default `gen_random_uuid()` |
 | `tenant_id` | uuid | Required FK -> Tenant (`tenant.id`, `on delete cascade`); RLS key. Unique `(tenant_id, id)` |
-| `provider` | enum `accounting_provider` | Required. Provider type, currently `'quickbooks'` |
+| `provider` | enum `accounting_provider` | Required. Provider type: `'quickbooks'` or `'xero'` (`20260919000004`) |
 | `realm_id` | text | Required. Third-party realm/company identifier |
 | `display_name` | text | Required. Connected company name retrieved from provider |
 | `access_token` | text | Required. Live OAuth access token; `service_role`-only for SELECT/UPDATE; `authenticated` INSERT-only |
@@ -2135,6 +2219,8 @@ currency, bill date, and provider status (`open`, `paid`, `void`).
 | `currency` | text | Required FK -> SupportedCurrency (`supported_currency.code`) |
 | `bill_date` | date | Required. Commercial transaction date (QuickBooks `TxnDate`) |
 | `provider_status` | enum `synced_bill_status` | Required. Values: `'open'`, `'paid'`, `'void'` |
+| `provider_order_reference` | text | Nullable. Purchase order reference stated on the provider bill (`20260920000001`) |
+| `document_references` | jsonb | Required, default `'[]'`. Provider document references for R3.3 matching (`20260920000001`) |
 | `created_at` / `updated_at` | timestamptz | Audit fields, default `now()` |
 
 RLS (enabled + forced): All tenant members may `SELECT` (`synced_bill_tenant_select`). The sync worker inserts and updates bills
@@ -2173,7 +2259,7 @@ resolved discrepancies reopen if underlying records are modified, while open dis
 |---|---|---|
 | `id` | uuid | PK, default `gen_random_uuid()` |
 | `tenant_id` | uuid | Required FK -> Tenant (`tenant.id`, `on delete cascade`); RLS key. Unique `(tenant_id, id)` |
-| `discrepancy_type` | enum `discrepancy_type` | Required. Values: `'amount_mismatch'`, `'unmatched_bill'`, `'unmatched_purchase'` |
+| `discrepancy_type` | enum `discrepancy_type` | Required. Values: see [Enumerations & Schema Types](#enumerations--schema-types) |
 | `synced_bill_id` | uuid | Nullable composite FK -> SyncedBill `(tenant_id, id)` (`reconciliation_discrepancy_bill_fkey`) |
 | `purchase_record_id` | uuid | Nullable composite FK -> PurchaseRecord `(tenant_id, id)` (`reconciliation_discrepancy_purchase_record_fkey`) |
 | `status` | enum `discrepancy_status` | Required, default `'open'`. Values: `'open'`, `'resolved'` |
@@ -2181,27 +2267,38 @@ resolved discrepancies reopen if underlying records are modified, while open dis
 | `resolved_by` | uuid | Nullable composite FK -> Membership `(tenant_id, id)` (`reconciliation_discrepancy_resolved_by_fkey`) |
 | `resolved_at` | timestamptz | Nullable. Timestamp of resolution |
 | `resolution_note` | text | Nullable. Reviewer explanation or auto-resolution system note |
+| `three_way_match_id` | uuid | Nullable composite FK -> ThreeWayMatch `(tenant_id, id)` (`reconciliation_discrepancy_three_way_match_fkey`, `20260919000007`) |
+| `purchase_order_id` | uuid | Nullable composite FK -> PurchaseOrder `(tenant_id, id)` (`reconciliation_discrepancy_purchase_order_fkey`, `20260919000007`) |
+| `evidence` | jsonb | Required, default `'{}'`. Comparison snapshot (ordered, confirmed, received, invoiced, tolerance, currency); re-evaluation may replace it and reopen the row |
+| `source_hash` | text | Nullable. Hash of the evaluated sources |
+| `source_updated_at` | timestamptz | Nullable. Source timestamp at evaluation |
+| `reopened_at` | timestamptz | Nullable. Set when the worker reopens a resolved row |
 
 Check constraints:
-- `reconciliation_discrepancy_shape`: enforces mutual exclusivity across the three discrepancy types:
+- `reconciliation_discrepancy_shape` (widened `20260919000007`): enforces the shape per discrepancy type:
   - `unmatched_bill`: `synced_bill_id is not null and purchase_record_id is null`
   - `unmatched_purchase`: `purchase_record_id is not null and synced_bill_id is null`
   - `amount_mismatch`: `synced_bill_id is not null and purchase_record_id is not null`
+  - the nine three-way types (`missing_confirmation`, `missing_receipt`, `quantity_variance`, `price_variance`,
+    `currency_mismatch`, `invoice_without_order`, `ambiguous_order`, `over_billed_quantity`, `over_billed_price`):
+    `three_way_match_id is not null`
 - `reconciliation_discrepancy_resolved_fields`: `check ((status = 'resolved') = (resolved_at is not null) and (resolved_by is null or status = 'resolved'))`.
   Allows `resolved_by` to be `null` when a discrepancy is automatically resolved by the sync worker.
 
 RLS (enabled + forced): All tenant members may `SELECT` (`reconciliation_discrepancy_tenant_select`). Owners and buyers can resolve
-discrepancies via `reconciliation_discrepancy_owner_buyer_update`, with column-level grants restricting `UPDATE` strictly to
-`(status, resolved_by, resolved_at, resolution_note)`. The sync worker inserts new discrepancies via `reconciliation_discrepancy_worker_insert`
+discrepancies via `reconciliation_discrepancy_owner_buyer_update`; the column-level `UPDATE` grant also covers the six evidence
+columns, but `reconciliation_discrepancy_r3_3_evidence_guard` refuses a member's change to them. The sync worker inserts new discrepancies via `reconciliation_discrepancy_worker_insert`
 and updates/reopens existing ones via `reconciliation_discrepancy_worker_update` (`current_member_role() IS NULL`).
 
 ### Enumerations & Schema Types
 
-- **`accounting_provider`**: `'quickbooks'`
+- **`accounting_provider`**: `'quickbooks'`, `'xero'`
 - **`accounting_connection_status`**: `'active'`, `'needs_reauth'`, `'disconnected'`
 - **`synced_bill_status`**: `'open'`, `'paid'`, `'void'`
 - **`match_method`**: `'automatic'`, `'manual'`
-- **`discrepancy_type`**: `'amount_mismatch'`, `'unmatched_bill'`, `'unmatched_purchase'`
+- **`discrepancy_type`**: `'amount_mismatch'`, `'unmatched_bill'`, `'unmatched_purchase'`, and (`20260919000007`)
+  `'missing_confirmation'`, `'missing_receipt'`, `'quantity_variance'`, `'price_variance'`, `'currency_mismatch'`,
+  `'invoice_without_order'`, `'ambiguous_order'`, `'over_billed_quantity'`, `'over_billed_price'`
 - **`discrepancy_status`**: `'open'`, `'resolved'`
 
 ### New audit events (chunk R3.1)
@@ -2431,12 +2528,16 @@ and every preparation is appended to `audit_event`.
 | `id` | uuid | PK, default `gen_random_uuid()` |
 | `tenant_id` | uuid | Required FK -> Tenant; RLS key |
 | `created_by_membership_id` | uuid | Required FK -> Membership |
-| `status` | text | Required; `draft`, `sent`, `responded`, `expired`, or `converted` |
+| `status` | text | Required; `draft`, `sent`, `responded`, `expired`, `converted`, or `cancelled` (`20261103120000`) |
 | `needed_by_date` | date | Required |
 | `idempotency_key` | uuid | Required; unique per `(tenant_id, idempotency_key)` — a retried create replays the original RFQ rather than creating a second one |
+| `tenant_terms` | text | Optional workspace terms included in the RFQ; check at most 4000 characters (`20261016000001`) |
+| `last_update_idempotency_key` | uuid | Optional; key of the last draft update, for replay (`20261017000003`) |
+| `reference_number` | bigint | Required, check `> 0`, unique per tenant (`rfq_tenant_reference_number_key`); assigned per tenant by trigger `rfq_assign_reference_number_trg` (`20261104000100`) |
+| `cancelled_at` | timestamptz | Set exactly when `status = 'cancelled'` (check `rfq_cancelled_at_check`, `20261103120000`) |
 | `created_at` | timestamptz | Audit field; default `now()` |
 
-`Rfq` (table `rfq`) is a tenant-scoped, buyer-authored request for one or more products/quantities by a needed-by date, sent to one or more suppliers. Its own status tracks the RFQ as a whole, independently of any individual response — `converted` is set once a purchase request has been prepared from one of its responses, whether manually or by a guardrail firing, and never reverts. RLS: creator, or any owner/buyer (FR-016, mirroring `AnalystConversation`'s own pattern).
+`Rfq` (table `rfq`) is a tenant-scoped, buyer-authored request for one or more products/quantities by a needed-by date, sent to one or more suppliers. Its own status tracks the RFQ as a whole, independently of any individual response — `converted` is set once a purchase request has been prepared from one of its responses, whether manually or by a guardrail firing, and never reverts. RLS: creator, or any owner/buyer (FR-016, mirroring `AnalystConversation`'s own pattern). Writes check the live role (`current_membership_role()`): an owner or buyer inserts as the creator and deletes their own RFQ (`20261018000009`); update is allowed to an owner or buyer who created the RFQ, or to any owner (`20261104000200`). Trigger `rfq_guard_client_update` (`20261104000700`) lets a client session update only a `draft` RFQ, leaving it `draft` or `sent`; other status moves go through SECURITY DEFINER functions (`cancel_rfq`, `mark_rfq_converted`) or the worker. Trigger `rfq_guard_client_delete` (`20261203100000`) refuses a client delete of an RFQ that has a reply.
 
 ### `RfqLine`
 
@@ -2463,9 +2564,14 @@ and every preparation is appended to `audit_event`.
 | `status` | text | Required; `draft`, `sent`, `failed`, or `manual`. `manual`: added by linking a supplier's quote to the RFQ (spec 026); never emailed (`outbound_message_id`, `sent_at` null, check `rfq_recipient_manual_unsent`), never reminded, and made or removed only by `link_quotation_to_rfq` / `unlink_quotation_from_rfq` (client write policies refuse it) |
 | `outbound_message_id` | text | Nullable — the outbound email's Message-ID once sent, matched against an inbound reply's `In-Reply-To`/`References` to capture a response |
 | `sent_at` | timestamptz | Nullable |
+| `failure_reason` | text | Nullable; `delivery_error` or `missing_contact_email` (`20261104000000`) |
+| `send_attempts` | integer | Required, default `0`, check `>= 0` (`20261104000000`) |
+| `last_attempt_at` | timestamptz | Nullable (`20261104000000`) |
+| `reminder_count` | integer | Required, default `0`, check `>= 0` (`20261104120000`) |
+| `last_reminder_at` | timestamptz | Null exactly when `reminder_count = 0` (check `rfq_recipient_last_reminder_check`, `20261104120000`) |
 | `created_at` | timestamptz | Audit field; default `now()` |
 
-`RfqRecipient` (table `rfq_recipient`) is one supplier asked within one RFQ, tracking that specific supplier's send status independently of any reply.
+`RfqRecipient` (table `rfq_recipient`) is one supplier asked within one RFQ, tracking that specific supplier's send status independently of any reply. Unique index `rfq_recipient_rfq_supplier_key` on `(tenant_id, rfq_id, supplier_id)` (`20261104000000`). Trigger `rfq_recipient_guard_client_write` (`20261203100000`) keeps a recipient's tenant, RFQ and supplier fixed for client sessions and refuses deleting a recipient that has a reply.
 
 ### `RfqResponse`
 
@@ -2511,6 +2617,7 @@ functions read and write it.
 | `min_response_count` | integer | Required, > 0 — the RFQ's total response count (any, not only eligible ones) must meet this before any firing is considered |
 | `max_price_variance_pct` | numeric(5,4) | Required, >= 0 — maximum acceptable variance from the tenant's own recent (90-day) purchase-price history for the same product; a product with no history at all is ineligible, never guessed |
 | `default_branch_id` | uuid | Required FK -> Branch — an automatic firing has no human to pick a branch, so the owner configures one explicitly |
+| `default_cost_centre_id` | uuid | Optional composite FK -> CostCentre `(tenant_id, id)`, `on delete set null (default_cost_centre_id)` (`20261018000011`) |
 | `enabled` | boolean | Required, default `false` — off until an owner explicitly enables it (FR-010) |
 | `created_at` | timestamptz | Audit field; default `now()` |
 
@@ -2525,9 +2632,11 @@ functions read and write it.
 | `guardrail_id` | uuid | Required FK -> AutoPreparationGuardrail |
 | `rfq_response_id` | uuid | Required FK -> RfqResponse |
 | `purchase_request_id` | uuid | Nullable FK -> PurchaseRequest |
+| `rfq_id` | uuid | Composite FK -> Rfq `(tenant_id, id)` (`20261018000011`); filled by the worker, backfilled for existing rows |
+| `supplier_id` | uuid | Composite FK -> Supplier `(tenant_id, id)` (`20261018000011`); filled by the worker, backfilled for existing rows |
 | `created_at` | timestamptz | Audit field; default `now()` |
 
-`AutoPreparationEvent` (table `auto_preparation_event`) is an append-only record of exactly which guardrail rule fired, for which response, producing which purchase request (FR-011). No role — including `service_role` — has `UPDATE`, `DELETE`, or `TRUNCATE` on this table; disabling or tightening the guardrail afterward never touches an already-recorded event (FR-014).
+`AutoPreparationEvent` (table `auto_preparation_event`) is an append-only record of exactly which guardrail rule fired, for which response, producing which purchase request (FR-011). Policy `event_select` also admits a member who can see the prepared purchase request (`20261018000011`). No role — including `service_role` — has `UPDATE`, `DELETE`, or `TRUNCATE` on this table; disabling or tightening the guardrail afterward never touches an already-recorded event (FR-014).
 
 ### `PurchaseRequest.source_rfq_response_id` (R4.3 extension)
 
@@ -2644,7 +2753,7 @@ every column **except `labels`**; `INSERT`;
 the update grant but no update policy applies to them, so their updates change nothing. Because RLS
 hides rows, not columns, the column grant is what keeps labels out of tenant reads. Operators read
 labels only through `feedback_operator_labels(p_submission_id uuid) returns text[]` (SECURITY
-DEFINER, pinned `search_path`, execute `feedback_app` only), which returns null to anyone who is not a
+DEFINER, pinned `search_path`, execute `feedback_app` and `service_role`), which returns null to anyone who is not a
 live operator and for an unknown id. `service_role` has full table privileges (workers).
 
 `operator_tenant_names(p_tenant_ids uuid[])` (SECURITY DEFINER, `…000600`) returns `(tenant_id,
@@ -2661,7 +2770,7 @@ A screenshot or voice message attached to a submission (table `feedback_attachme
 | `tenant_id` | uuid | Required; RLS key |
 | `submission_id` | uuid | Required composite FK `(tenant_id, submission_id)` -> `feedback_submission (tenant_id, id)`, `on delete cascade` |
 | `kind` | feedback_attachment_kind | Required; `image` or `audio` |
-| `storage_path` | text | Required; must start `tenants/{tenant_id}/feedback/`. Allocated by the server as `tenants/{tenant_id}/feedback/{submission_id}/{uuid}/{safe name}` |
+| `storage_path` | text | Required; must start `tenants/{tenant_id}/feedback/{submission_id}/` (check `feedback_attachment_path`, `20261120000100`). Allocated by the server as `tenants/{tenant_id}/feedback/{submission_id}/{uuid}/{safe name}` |
 | `content_type` | text | Required; detected from the bytes by libmagic, never from the name or declared type. Images `image/jpeg`, `image/png`, `image/webp`; audio `audio/mpeg`, `audio/mp4`, `audio/wav`, `audio/webm` (WebM and MP4 containers are accepted as audio only when they hold no video track) |
 | `size_bytes` | integer | Required, > 0; image at most 5 MiB (5,242,880), audio at most 10 MiB (10,485,760) |
 | `display_order` | smallint | Required, 0–4; always 0 for audio |
@@ -2716,3 +2825,28 @@ tenants can read audit rows about their own workspace.
 
 An operator event filed under another workspace has a null `actor_membership_id` (the operator's
 membership belongs to their home workspace) and names the operator by `actor_email`.
+
+## Tables without a full entry
+
+These tables have no field-level entry yet; the migration is the source of truth (tracked in PPS-262).
+
+| Table | Creating migration | Purpose | Referenced in |
+|---|---|---|---|
+| `supplier_confirmation` | `20260919000006` | Append-only supplier confirmation of a purchase order, with the supplier's reference | `modules/orders/service.py`, `modules/accounting/three_way_sync_service.py` |
+| `supplier_confirmation_line` | `20260919000006` | Confirmed quantity and optional unit price per purchase order line | `modules/orders/service.py`, `modules/accounting/three_way_sync_service.py` |
+| `delivery_receipt` | `20260919000006` | Append-only delivery observation for a purchase order; several receipts keep receipt history | `modules/orders/service.py`, `modules/accounting/three_way_sync_service.py`, `modules/offers/supplier_iq_repository.py` |
+| `delivery_receipt_line` | `20260919000006` | Received quantity per purchase order line within one delivery receipt | `modules/orders/service.py`, `modules/accounting/three_way_sync_service.py`, `modules/offers/supplier_iq_repository.py` |
+| `three_way_match` | `20260919000007` | Current order, receipt and bill comparison with replayable source hash and ruleset version | `modules/accounting/three_way_match_persistence.py`, `modules/accounting/reconciliation_service.py` |
+| `synced_bill_line` | `20260920000001` | Line items of a synced accounting bill, for R3.3 three-way matching | `modules/accounting/sync_service.py`, `modules/accounting/three_way_sync_service.py` |
+| `webhook_subscription` | `20260920000002` | Owner-managed outbound webhook endpoint, event filter and encrypted signing secret | `modules/webhooks/service.py`, `workers/webhook_worker.py` |
+| `webhook_delivery` | `20260920000002` | Durable delivery attempt per audit event and subscription, queued by trigger | `modules/webhooks/service.py`, `workers/webhook_worker.py` |
+| `offer_refresh_schedule` | `20260920000003` | Tenant-scoped refresh intent for active offers; never changes landed-cost history | `modules/offers/refresh_schedule_service.py`, `workers/offer_refresh_scheduler.py`, `workers/catalogue_refresh_worker.py` |
+| `catalogue_refresh_review` | `20260920000005` | Reviewable preview produced by a scheduled CSV refresh; not a price change | `modules/ingestion/catalogue_refresh_review_service.py`, `workers/catalogue_refresh_worker.py` |
+| `supplier_iq_recompute_idempotency` | `20260921000001` | Replay record for Supplier IQ recompute requests, keyed by `Idempotency-Key` | `modules/offers/supplier_iq.py` |
+| `purchase_order_edit_idempotency` | `20261002000000` | Replay record for purchase order edits, keyed by `Idempotency-Key` | `modules/orders/service.py` |
+| `match_bulk_confirmation` | `20261018000002` | Append-only frozen plan for bulk exact-match confirmation retries | `modules/matching/resolution_service.py` |
+| `supported_region` | `20260819000002` | Global reference list of regions collected and validated at sign-up | `modules/tenants/service.py`, `modules/health/router.py` |
+| `supported_currency` | `20260819000002` | Global reference list of currency codes every money column references | `modules/tenants/service.py`, `modules/tenants/router.py`, `modules/quotations/review_service.py` |
+| `supported_tax_model` | `20260819000002` | Global reference list of tax models collected and validated at sign-up | `modules/tenants/service.py` |
+
+Paths under `modules/` and `workers/` are relative to `apps/api/src/procurepilot_api/`.

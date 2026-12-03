@@ -91,7 +91,7 @@
 - **Consequences:**
   - Explicit, reviewable migrations.
   - No runtime ORM dependency; backend uses `supabase-py` and Pydantic schemas.
-- **Note 2026-11-19:** migrations live in `supabase/migrations/` (197 files), applied with
+- **Note 2026-11-19:** migrations live in `supabase/migrations/`, applied with
   `pnpm db:migrate` (Supabase CLI, then `pnpm db:check-privileges`); `apps/api/migrations/` is a
   pointer. The backend also talks to Postgres directly through psycopg 3
   (`procurepilot_api.db.connect`).
@@ -317,20 +317,21 @@
     reconciled, without human review — remains a separate, explicit product decision.
 - **Amended 2026-12-03 (owner decision, PPS-148):** a guardrail converted the RFQ as soon as its replies
   were matched, and a converted RFQ can't be split (spec 024), so on a workspace with a guardrail the split
-  was unreachable, and its saving with it (SAR 74 on SAR 4,137 in the round-1 re-walk). The guardrail now
-  **holds when a split is cheaper**. Before firing, it compares the best single qualifying reply's landed
+  was unreachable, and its saving with it (SAR 74 on SAR 4,137 in the round-1 re-walk). Decided: the
+  guardrail **holds when a split is cheaper** (not built yet; PPS-148). Before firing, it will compare the best single qualifying reply's landed
   total with the split, each RFQ line at its lowest landed cost across the settled replies, from the same
   `current_landed_cost` the Responses grid shows. If the split saves more than the guardrail's threshold,
   a new per-guardrail percentage of the best single total (proposed default 1%; empty means off), it
-  does not fire. The RFQ stays open and Responses gives the reason next to «Split between suppliers». When
+  will not fire. The RFQ stays open and Responses gives the reason next to «Split between suppliers». When
   any reply carries supplier terms (minimum order, delivery fee), the per-line comparison is unreliable and
   the hold is skipped. This follows the settled-response-set reasoning above: don't auto-prepare ahead of
   a cheaper option. Rejected: accepting the gap (weakens proven savings where automation is on), letting
   the guardrail prepare the split (more autonomy over money; spec 024 kept it out), and reopening an RFQ
   when its guardrail draft is withdrawn (breaks ADR-023's convert-once rule). Decided the same day, as a
   separate change (PPS-244): the guardrail will also wait until every recipient the RFQ was sent to has
-  replied, or its needed-by date has passed. It now fires on the first reply when `min_response_count`
-  is 1, and that is the response-window cutoff the consequences above anticipated.
+  replied, or its needed-by date has passed (not built yet). Until then it fires on the first settled
+  reply when `min_response_count` is 1, and pending responses block it with no cutoff, as the decision
+  and consequences above describe; PPS-244 is the response-window cutoff they anticipated.
 
 ## ADR-020 — Quantities and Estimates Are in the Purchasing Unit (Pack), Not the Base Unit
 
@@ -354,7 +355,8 @@
   - Purchase-order prefill from a request carries the pack label and the per-pack estimate.
 - **Consequences:** `estimated_unit_price` on request lines now means "per pack". Existing draft
   requests prepared before this change should be withdrawn and re-prepared. Pre-filling the PO
-  supplier from the source response is not done yet (the request API does not expose it).
+  supplier from the source response has since shipped (#112: the request carries its source supplier,
+  and the order form pre-fills it).
 
 ## ADR-021 — VAT-Inclusive Quotes Keep Their Printed Prices; Orders and Savings Are Net + Tax
 
@@ -388,7 +390,8 @@
   - **Purchase orders are net + tax.** An order line priced from a VAT-inclusive quote gets
     net unit price = `gross / (1 + r)` rounded to 4 dp, and line tax = gross line total − net line
     total. The order total therefore equals the printed total exactly, with no cent drift.
-  - **Savings compare net to net.** Record outcome pre-fills the order's net line totals. Quoted
+  - **Savings compare net to net.** Record outcome pre-fills the order's net line totals (and since
+    ADR-029, submitting an order records those same figures automatically). Quoted
     baselines use the landed total minus its VAT. The last-PO-price baseline uses the PO's net unit
     price (`saving-baseline-v4`).
 - **Consequences:** Offers, Smart Compare and price history stay VAT-inclusive (landed cost);
@@ -458,7 +461,8 @@
   - A split result is compared with the quotations it was priced from; a stale one is refused.
 - **Consequences:** An enabled guardrail prepares a single request as soon as every reply is matched
   and converts the RFQ, so the split cannot be prepared on that RFQ. That is by design in 024's edge
-  cases and is tracked as a product decision (W2, PPS-148).
+  cases (W2). Decided 2026-12-03: the guardrail will hold back when a split is cheaper (ADR-019
+  amendment; PPS-148, not built yet).
 
 ## ADR-024 — The Requester Does Not Approve Their Own Request, Except a Sole Owner, Who Is Marked
 
@@ -488,7 +492,7 @@
     steps: this change ships the audit mark (`self_approved: true`) and the derived `self_approval`
     flag in API responses (the requester is the assignee, or the decider); the queue and
     request-page display (and a dedicated message for the 403 reason in the clients) ship in the
-    next web change tracked as P-173 part 2. No stored column is added: the flag is derived from the
+    next web change tracked as P-173 part 2 (shipped in #496). No stored column is added: the flag is derived from the
     step and the request, so there is no migration, and row-level security is unchanged.
   - **Existing steps.** Pending steps created before this change keep their assignee. The
     decision rule applies to them, so a requester-assigned step is decided by another owner or
@@ -569,7 +573,8 @@
   - **Owner can act.** An owner may send, retry and cancel a buyer's RFQ (`rfq_update` and
     `rfq_recipient_update` admit the owner); a buyer acts on RFQs they created.
   - **Per-supplier reply state.** Each recipient shows awaiting, replied or no reply; the list shows
-    the count of replies.
+    the count of replies. ADR-028 adds a fourth state, «Added manually», for a supplier added by linking
+    an uploaded quotation.
   - **Reminders are manual, per supplier, and bounded.** An owner, or a buyer on their own RFQ, may
     remind a supplier only while the RFQ is open (effective status `sent` or `responded`, needed-by
     date not passed), the send succeeded, there is no reply, at least 24 hours have passed since
