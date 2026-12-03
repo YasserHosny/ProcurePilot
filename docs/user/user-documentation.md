@@ -944,12 +944,12 @@ Configure automated inbound email forwarding and domain security to receive and 
 |---|---------|-------------|
 | 1 | **Inbound Forwarding Address** | Your workspace's unique ingestion email address. Forward supplier quote emails or PDF attachments to this address to begin automated quotation extraction. |
 | 2 | **Copy Address button** | Copies the inbound forwarding email address to your clipboard with one click so you can share it with buyers or set up automated email forwarding rules. |
-| 3 | **Email Ingestion Status toggle** | Turn email quotation processing on or off for the workspace. When enabled, incoming emails are processed into quotations; when disabled, incoming emails are rejected. Only workspace owners can turn this on or off (other roles see an informational notice). |
+| 3 | **Email Ingestion Status toggle** | Turn email quotation processing on or off for the workspace. When enabled, incoming emails are processed into quotations; when disabled, incoming emails are dropped and do not appear in the Email Ingestion Log (§29). Only workspace owners can turn this on or off (other roles see an informational notice). |
 | 4 | **Domain Allowlist input & chips** | Enter approved supplier domains (e.g. `supplier.com`) and click **Add Domain**. Each allowed domain appears as an interactive chip with a remove button. Leave empty to accept inbound emails from all domains. |
 | 5 | **Daily Processing Limit counter** | Shows your workspace's daily email volume and processing quota (e.g. "Processed 12 of 100 emails today") to monitor inbound activity and prevent accidental email loops. |
-| 6 | **SPF / DKIM Verification badge** | Displays whether strict sender identity verification is active, ensuring inbound messages legitimately originate from the sender's domain. |
+| 6 | **SPF / DKIM Verification badge** | Shows the workspace's stored SPF / DKIM setting. The setting is not enforced yet: inbound emails are not checked against SPF or DKIM, whichever way the badge reads. |
 
-**Security and spam controls:** the domain allowlist is a critical abuse-prevention control, not just a technical filter. When empty, emails from any sender domain are accepted; once one or more domains are added, ProcurePilot strictly rejects emails from unapproved domains. This prevents spam, unsolicited marketing messages, or unauthorized external emails from polluting your quotation review queue or consuming your workspace's daily processing allowance.
+**Security and spam controls:** the domain allowlist is a critical abuse-prevention control, not just a technical filter. When empty, emails from any sender domain are accepted; once one or more domains are added, ProcurePilot drops emails from unapproved domains as they arrive. A dropped email is not processed, does not count toward the daily limit, and does not appear in the Email Ingestion Log (§29). This prevents spam, unsolicited marketing messages, or unauthorized external emails from polluting your quotation review queue or consuming your workspace's daily processing allowance.
 
 **Business value:** email forwarding captures supplier quotes where they already arrive, instead of forcing buyers to download and re-upload every attachment manually. The controls reduce missed quotes, speed up comparison readiness, and keep the intake channel clean enough to trust.
 
@@ -961,12 +961,18 @@ Configure automated inbound email forwarding and domain security to receive and 
 
 ![Email Ingestion Log](screenshots/28-email-ingestion-log.jpg)
 
-An audit trail of every email received on your workspace's forwarding address, whether or not it
-was successfully turned into a quotation.
+An audit trail of the emails ProcurePilot processed from your workspace's forwarding address, one row per
+email, whether or not it was successfully turned into a quotation. If the same email arrives twice, the
+second copy is not listed again.
+
+Some emails are dropped as they arrive and never appear here: emails sent while email ingestion is turned off,
+emails from a domain that is not on the allowlist (§28), emails that arrive after the daily limit is reached, and
+emails larger than the size limit. An email with no message ID or no sender address cannot be read at all and
+is not listed either.
 
 | # | Element | Description |
 |---|---------|-------------|
-| 1 | **Status filter** | Filter by processing status (received, processing, completed, failed, duplicate, or rejected) or view all. |
+| 1 | **Status filter** | Filter by processing status (received, processing, completed, failed, duplicate, or rejected) or view all. No email is marked duplicate today: a second copy of an email is not listed (see above). |
 | 2 | **From Domain filter** | Restrict the log to emails from a specific sender domain. |
 | 3 | **Date From / Date To filters** | Restrict the log to a received-date range. |
 | 4 | **Reset filters button** | Clears all active filters at once; disabled when no filter is applied. |
@@ -975,11 +981,12 @@ was successfully turned into a quotation.
 | 7 | **Empty state** | Shown when no emails have been received yet. |
 
 **Tips:**
-- An email rejected for an unapproved sender domain (see §28's domain allowlist) still appears here with a rejected status, so you can confirm the block worked as expected rather than wondering if the email was simply lost.
+- A **rejected** status means ProcurePilot received the email but would not turn it into a quotation: it had no plain-text body and no attachments (an email written only in HTML counts as having no body), an attachment was too large or was not the file type it claimed to be, or the attachments together were too large. The error details column gives the reason.
+- An email blocked by the domain allowlist does **not** appear here (see above). If a supplier's quote never shows up, check that their domain is on the allowlist.
 - The quotation link only appears once an email has been successfully parsed into a quotation — use the error details column to see why a failed email didn't produce one.
 - Support can retry a failed email without asking you to forward it again.
 
-**Business value:** the log is what makes an automated, unattended intake channel trustworthy. Without it, a rejected or failed email is invisible; with it, a buyer can confirm every forwarded quote either became a quotation or has a clear, specific reason it didn't.
+**Business value:** the log is what makes an automated, unattended intake channel trustworthy. Without it, a rejected or failed email is invisible; with it, a buyer can confirm every listed email either became a quotation or has a clear, specific reason it didn't.
 
 ---
 

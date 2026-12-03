@@ -2092,7 +2092,9 @@ Role-based access control is evaluated individually per endpoint:
     an ingestion job.
   - `daily_limit` (optional integer between 1 and 10,000, default 100): maximum count of inbound
     emails processed per calendar day to protect against runaway volume or abuse.
-  - `spf_dkim_required` (optional boolean, default false): enforce SPF/DKIM verification checks.
+  - `spf_dkim_required` (optional boolean, default false): stored and returned only. Nothing in the
+    ingestion path reads it today, so inbound emails are **not** checked against SPF or DKIM whatever
+    its value.
 - Server-derived forwarding address: `forwarding_address` is **never client-supplied**; it is
   deterministically derived server-side from `{tenant.slug}@{INGESTION_EMAIL_DOMAIN}` (e.g.
   `acme-catering@ingest.procurepilot.local`) and is immutable.
@@ -2127,9 +2129,14 @@ Role-based access control is evaluated individually per endpoint:
 - Public endpoint called by external email delivery services (Mailgun, SES, or local stub); **no Bearer auth**.
 - Rate limited via provider limiter (`rate_limit_inbound_email_webhook`, default 60/minute).
 - Authentication via cryptographic signature verification:
-  - Mailgun mode (`INGESTION_EMAIL_PROVIDER="mailgun"`): multipart form submission containing `timestamp`,
-    `token`, and `signature` verified using HMAC-SHA256 against `MAILGUN_SIGNING_KEY`. Raw email bytes are
-    read from `body-mime`, recipient address from `recipient`.
+  - Mailgun mode (`INGESTION_EMAIL_PROVIDER="mailgun"`): form submission (URL-encoded, or multipart when the email
+    has attachments) containing `timestamp`, `token`, and `signature` verified using HMAC-SHA256 against
+    `MAILGUN_SIGNING_KEY`. A standard (parsed) Mailgun route sends no `body-mime`, so the webhook rebuilds the message from the parsed fields: headers from `message-headers`
+    (except `Content-Type`, `MIME-Version` and `Content-Transfer-Encoding`, which the rebuilt message sets
+    itself), the body from `body-plain` and `body-html`, and attachments from `attachment-1` …
+    `attachment-N` (`attachment-count`). The recipient address comes from `recipient`. The Mailgun route must
+    therefore forward parsed fields: a destination ending in `mime` or `raw-mime` sends only `body-mime`, which
+    this endpoint does not read.
   - Stub and SES modes (`INGESTION_EMAIL_PROVIDER="stub"` or `"ses"`): constant-time verification of the
     `X-Ingestion-Webhook-Secret` request header against `INGESTION_WEBHOOK_SHARED_SECRET`. Expects a JSON
     payload containing `recipient` and `raw_email_base64`. (Note: SES mode uses interim shared-secret
@@ -2150,8 +2157,19 @@ Role-based access control is evaluated individually per endpoint:
     ProcurePilot or whether a tenant's email ingestion is currently enabled or disabled. Returning `404`,
     `403`, or `429` would allow external attackers to probe and enumerate valid workspace addresses. Furthermore,
     returning a 4xx error to an external mail provider would trigger repeated delivery retries for permanently
-    refused messages; returning `202` acknowledges delivery termination from the provider's perspective while
-    the system handles rejection internally.
+    refused messages; returning `202` acknowledges delivery termination from the provider's perspective.
+  - The five refusals above are dropped at the webhook: they write no `ingestion_jobs` row, no
+    `ingestion_email_log` row and no audit event, so the buyer never sees them in the Email Ingestion Log.
+    Only an oversized email and an unknown address leave a line in the server log. The size check runs
+    before the recipient is looked up; the others run in the order listed.
+  - Rejections that happen later, in the email ingestion worker (an email with no plain-text body and no attachments, which includes an
+    HTML-only email,
+    an attachment over `INGESTION_MAX_ATTACHMENT_BYTES`, an attachment whose content does not match its
+    declared type, or attachments totalling more than `INGESTION_MAX_EMAIL_BYTES`), do write an
+    `ingestion_email_log` row with `status = 'rejected'` and an `email_rejected` audit event. An email the
+    worker cannot parse (no `Message-ID` or no `From` address) is rejected without a log row or audit event,
+    and a repeat delivery of a `Message-ID` already logged for the workspace leaves that row as it is (only
+    an `email_duplicate` audit event is written; a `failed` row is retried in place).
 
 ### `POST /capture`
 
