@@ -60,6 +60,11 @@
                   }
                 </span>
               }
+              @if (recordedDifferently().has(edit.line.purchase_order_line_id)) {
+                <span class="line-reason" data-testid="line-recorded-differently">
+                  {{ 'savings.fromOrder.recordedDifferentlyLine' | translate }}
+                </span>
+              }
               @if (edit.line.reason; as reason) {
                 <span class="line-reason" data-testid="line-reason">
                   {{ 'savings.fromOrder.reasons.' + reason | translate }}

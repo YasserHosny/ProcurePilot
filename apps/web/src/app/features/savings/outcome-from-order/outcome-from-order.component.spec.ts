@@ -17,6 +17,9 @@ import {
 } from '../savings-api';
 import { OutcomeFromOrderComponent } from './outcome-from-order.component';
 
+const DIFFERS =
+  'A line was already recorded with other figures, so what you entered for it was not saved. Open «View saving» on that line to see what was recorded.';
+
 /** What the API answers for a recorded outcome: the figures it stored, here the ones sent. */
 function recorded(body: PurchaseOutcomeCreate): Observable<PurchaseOutcomeCreated> {
   return of({
@@ -362,10 +365,54 @@ describe('OutcomeFromOrderComponent', () => {
     component.submit();
 
     expect(navigate).not.toHaveBeenCalled();
-    expect(component.errorMessage()).toBe(
-      'A line was already recorded with other figures, so it was not changed. The form now shows what was recorded.',
-    );
+    expect(component.errorMessage()).toBe(DIFFERS);
     expect(api.getPurchasePrefill.calls.count()).toBe(loads + 1);
+    fixture.detectChanges();
+    expect(
+      (fixture.nativeElement as HTMLElement).querySelector('[data-testid="line-recorded-differently"]'),
+    ).not.toBeNull();
+  });
+
+  it('compares the stored total exactly, not as a floating-point number', () => {
+    TestBed.inject(TranslateService).setTranslation('en', enCatalog, true);
+    api.recordPurchase.and.returnValue(
+      of({
+        purchase_record: {
+          quantity: '60.000000',
+          total_paid: { amount: '2000000000000.0000', currency: 'EGP' },
+          delivery_result: 'delivered',
+        },
+      } as PurchaseOutcomeCreated),
+    );
+    const navigate = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+    component.update(0, { total: '2000000000000.0001' });
+
+    component.submit();
+
+    expect(navigate).not.toHaveBeenCalled();
+    expect(component.errorMessage()).toBe(DIFFERS);
+  });
+
+  it('still reports a line recorded with other figures when a later line fails to save', () => {
+    TestBed.inject(TranslateService).setTranslation('en', enCatalog, true);
+    const second = { ...prefill.lines[0], purchase_order_line_id: 'line-3', line_number: 3 };
+    api.getPurchasePrefill.and.returnValue(of({ ...prefill, lines: [prefill.lines[0], second] }));
+    component.load();
+    let calls = 0;
+    api.recordPurchase.and.callFake((body) =>
+      calls++ === 0
+        ? recorded({ ...body, total_paid: { amount: '1.0000', currency: 'EGP' } })
+        : throwError(() => new HttpErrorResponse({ status: 0 })),
+    );
+
+    component.submit();
+    fixture.detectChanges();
+
+    expect(component.errorMessage()).toContain(DIFFERS);
+    const marked = (fixture.nativeElement as HTMLElement).querySelectorAll(
+      '[data-testid="line-recorded-differently"]',
+    );
+    expect(marked.length).toBe(1);
   });
 
   it('confirms a line recorded with the same figures written differently', () => {

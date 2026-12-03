@@ -12,14 +12,14 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
-import { concatMap, from, map, toArray } from 'rxjs';
+import { concatMap, from, tap, toArray } from 'rxjs';
 
 import type { ApiError } from '../../../core/api/models';
 import { FormatService } from '../../../core/format/format.service';
 import { FormatMoneyPipe } from '../../../core/format/money.pipe';
 import { CurrencySymbolPipe } from '../../../core/format/currency-symbol.pipe';
 import { toLocalMidnightIsoOrNull } from '../../../core/format/iso-date';
-import { trimDecimal } from '../../../core/format/trim-decimal';
+import { sameDecimal, trimDecimal } from '../../../core/format/trim-decimal';
 import { lineDescription, packLabel } from '../../orders/pack-label';
 import {
   type PurchaseDeliveryResult,
@@ -90,6 +90,8 @@ export class OutcomeFromOrderComponent implements OnInit {
   readonly reloadRequired = signal(false);
   // That reload failed for a reason a retry may fix: the banner offers Retry.
   readonly reloadFailed = signal(false);
+  // Lines whose save was answered with figures stored earlier (a replayed key), not the ones sent.
+  readonly recordedDifferently = signal<ReadonlySet<string>>(new Set());
 
   readonly deliveryResults: readonly PurchaseDeliveryResult[] = [
     'ordered',
@@ -216,21 +218,31 @@ export class OutcomeFromOrderComponent implements OnInit {
     const selected = this.lines().filter((l) => l.include);
     // One delivery result for the whole submission, whatever the selector shows meanwhile.
     const deliveryResult = this.deliveryResult();
+    // Noted as each answer arrives, so a later line's failure can't hide them.
+    const differing = new Set<string>();
+    this.recordedDifferently.set(differing);
     from(selected)
       .pipe(
         concatMap((line) =>
           this.savingsApi.recordPurchase(
             this.payload(order, line, deliveryResult),
             this.keyFor(line.line),
-          ).pipe(map((created) => this.recordedAsSent(line, created, deliveryResult))),
+          ).pipe(
+            tap((created) => {
+              if (!this.recordedAsSent(line, created, deliveryResult)) {
+                differing.add(line.line.purchase_order_line_id);
+                this.recordedDifferently.set(new Set(differing));
+              }
+            }),
+          ),
         ),
         toArray(),
       )
       .subscribe({
-        next: (asSent) => {
+        next: () => {
           this.isSubmitting.set(false);
-          if (asSent.includes(false)) {
-            // A retry was answered with what an earlier attempt stored: show that, don't confirm.
+          if (differing.size > 0) {
+            // A retry was answered with what an earlier attempt stored: say so, don't confirm.
             this.errorMessage.set(this.translate.instant('savings.fromOrder.recordedDiffers'));
             this.reloadRequired.set(true);
             this.load(true);
@@ -248,7 +260,12 @@ export class OutcomeFromOrderComponent implements OnInit {
         },
         error: (err: unknown) => {
           this.isSubmitting.set(false);
-          this.errorMessage.set(this.messageFor(err, 'savings.fromOrder.saveError'));
+          const saveError = this.messageFor(err, 'savings.fromOrder.saveError');
+          this.errorMessage.set(
+            differing.size > 0
+              ? `${this.translate.instant('savings.fromOrder.recordedDiffers')} ${saveError}`
+              : saveError,
+          );
           this.reloadRequired.set(true);
           this.load(true);
         },
@@ -293,8 +310,8 @@ export class OutcomeFromOrderComponent implements OnInit {
   ): boolean {
     const record = created.purchase_record;
     return (
-      Number(record.quantity) === Number(edit.quantity.trim()) &&
-      Number(record.total_paid.amount) === Number(edit.total.trim()) &&
+      sameDecimal(record.quantity, edit.quantity) &&
+      sameDecimal(record.total_paid.amount, edit.total) &&
       record.delivery_result === deliveryResult
     );
   }
