@@ -969,6 +969,32 @@ describe('DetailComponent (RFQ Details)', () => {
     );
   });
 
+  it('does not count a manually added supplier as a failed send after a retry (spec 026)', async () => {
+    dialogSpy.open.and.returnValue({
+      afterClosed: () => of(true),
+    } as MatDialogRef<CatalogueConfirmDialogComponent, boolean>);
+    rfqApiSpy.sendRfq.and.returnValue(of({
+      rfq: mockSentDetail.rfq,
+      recipients: [
+        { ...mockSentDetail.recipients[0], status: 'sent' },
+        { ...mockSentDetail.recipients[1], status: 'sent' },
+        { ...mockSentDetail.recipients[0], id: 'manual-1', status: 'manual', response_count: 1 },
+      ],
+    }));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    (fixture.nativeElement as HTMLElement)
+      .querySelector<HTMLButtonElement>('[data-testid="rfq-detail-retry-button"]')?.click();
+    fixture.detectChanges();
+    const translate = TestBed.inject(TranslateService);
+    expect(snackBarSpy.open).toHaveBeenCalledWith(
+      translate.instant('rfq.history.sentSuccess', { count: 2 }),
+      translate.instant('rfq.history.dismiss'),
+      jasmine.objectContaining({ duration: 5000 }),
+    );
+  });
+
   it('shows translated message for HTTP 422 needed_by_in_past and re-enables button', async () => {
     dialogSpy.open.and.returnValue({
       afterClosed: () => of(true),

@@ -764,8 +764,10 @@ export class DetailComponent implements OnInit {
           next: (res) => {
             this.actionKeys.clear(`send:${id}`);
             this.retrying.set(false);
-            const total = res.recipients.length;
-            const sent = res.recipients.filter((recipient) => recipient.status === 'sent').length;
+            // A supplier added by linking their quote (spec 026) is never emailed: not a send.
+            const emailed = res.recipients.filter((recipient) => recipient.status !== 'manual');
+            const total = emailed.length;
+            const sent = emailed.filter((recipient) => recipient.status === 'sent').length;
             const key = sent === total && total > 0 ? 'rfq.history.sentSuccess' : sent > 0 ? 'rfq.create.sentPartial' : 'rfq.create.sentNone';
             const params = sent === total && total > 0 ? { count: sent } : { sent, total, failed: total - sent };
             this.snackBar.open(this.translate.instant(key, params), this.translate.instant('rfq.history.dismiss'), { duration: 5000 });
@@ -837,8 +839,10 @@ export class DetailComponent implements OnInit {
           next: (res) => {
             this.actionKeys.clear(`send:${id}`);
             this.retrying.set(false);
-            const total = res.recipients.length;
-            const sent = res.recipients.filter((recipient) => recipient.status === 'sent').length;
+            // A supplier added by linking their quote (spec 026) is never emailed: not a send.
+            const emailed = res.recipients.filter((recipient) => recipient.status !== 'manual');
+            const total = emailed.length;
+            const sent = emailed.filter((recipient) => recipient.status === 'sent').length;
             const key = sent === total && total > 0 ? 'rfq.history.sentSuccess' : sent > 0 ? 'rfq.create.sentPartial' : 'rfq.create.sentNone';
             const params = sent === total && total > 0 ? { count: sent } : { sent, total, failed: total - sent };
             this.snackBar.open(this.translate.instant(key, params), this.translate.instant('rfq.history.dismiss'), { duration: 5000 });
