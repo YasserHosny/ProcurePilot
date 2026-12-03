@@ -1142,13 +1142,17 @@ later changes only `status`, `verified_at`, and `verified_by`.
 - Records an actual purchase outcome and creates its paired pending saving record.
 - Request fields: `workspace_product_id`, decimal-string `quantity`, `base_unit`, `unit_price`,
   `total_paid`, and `delivery_result`; optional `supplier_id`, `quotation_line_id`,
-  `match_decision_id`, `landed_cost_id`, `purchase_order_line_id`, `ordered_at`, `delivered_at`,
-  and `notes`.
+  `match_decision_id`, `landed_cost_id`, `purchase_order_line_id`, `corrects_saving_id`,
+  `ordered_at`, `delivered_at`, and `notes`.
 - With `purchase_order_line_id` the outcome is recorded from a purchase order line (submitted or
-  later), the supplier defaults to the order's, and the baseline excludes that purchase order. When
-  the line's current saving was recorded automatically on submit and is still pending, the outcome
-  corrects it: that saving gets a `saving_reversal` (reason `corrected`) in the same transaction, and
-  `savings.saving_corrected` is audited against the order (PPS-250, ADR-029).
+  later), the supplier defaults to the order's, and the baseline excludes that purchase order. The
+  product may have been archived since the order was placed; without an order line it must be
+  active.
+- With `corrects_saving_id` (the prefill's `recorded_saving_id` on a `correction` line; requires
+  `purchase_order_line_id`) the outcome replaces that saving while it is still the line's automatic
+  pending saving: it gets a `saving_reversal` (reason `corrected`) in the same transaction, and
+  `savings.saving_corrected` is audited against the order (PPS-250, ADR-029). Without it, a line
+  with any current saving is already recorded.
 - `unit_price` and `total_paid` are `Money { amount, currency }`; both currencies must match.
 - `delivery_result` is `ordered`, `partially_delivered`, `delivered`, `cancelled`, or `disputed`.
 - Returns `201` (or `200` on an idempotent replay) with `purchase_record` (including
@@ -1158,10 +1162,13 @@ later changes only `status`, `verified_at`, and `verified_by`.
 - Returns `404` when any referenced product, supplier, quotation line, match decision, landed
   cost, or purchase order line is not in the caller's workspace.
 - Returns `409` with `details.reason` `purchase_order_line_already_recorded` (the line has a current
-  manual or verified saving) or `purchase_order_not_recordable` (the order is not submitted or later).
+  saving and the outcome doesn't correct it), `saving_changed` (the named saving was verified,
+  reversed or replaced since the form was filled), or `purchase_order_not_recordable` (the order is
+  not submitted or later).
 - Returns `422` when validation fails, including `details.currency =
-  "unit_price_total_paid_mismatch"` and `details.purchase_order_line_id` of `product_mismatch`,
-  `base_unit_mismatch`, or `supplier_mismatch`.
+  "unit_price_total_paid_mismatch"`, `details.purchase_order_line_id` of `product_mismatch`,
+  `base_unit_mismatch`, or `supplier_mismatch`, and `details.corrects_saving_id =
+  "requires_purchase_order_line_id"`.
 
 ### `GET /purchases/prefill`
 

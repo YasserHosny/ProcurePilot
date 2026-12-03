@@ -1226,6 +1226,8 @@ export interface PurchaseOutcomeCreate {
   readonly ordered_at?: string | null;
   readonly delivered_at?: string | null;
   readonly notes?: string | null;
+  /** The line's automatic pending saving this outcome replaces, as the prefill showed it (PPS-250). */
+  readonly corrects_saving_id?: string | null;
 }
 
 export interface PurchaseRecord {

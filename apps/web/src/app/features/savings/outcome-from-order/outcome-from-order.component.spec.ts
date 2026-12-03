@@ -242,7 +242,25 @@ describe('OutcomeFromOrderComponent', () => {
 
     const [body] = api.recordPurchase.calls.mostRecent().args;
     expect(body.purchase_order_line_id).toBe('line-1');
+    expect(body.corrects_saving_id).toBe('saving-auto');
     expect(body.total_paid).toEqual({ amount: '319', currency: 'EGP' });
+  });
+
+  it('explains when a saving changed since the page was opened', () => {
+    TestBed.inject(TranslateService).setTranslation('en', enCatalog, true);
+    api.recordPurchase.and.returnValue(
+      throwError(
+        () =>
+          new HttpErrorResponse({
+            status: 409,
+            error: { code: 'conflict', message: 'x', details: { reason: 'saving_changed' }, trace_id: 't' },
+          }),
+      ),
+    );
+    component.submit();
+    expect(component.errorMessage()).toBe(
+      'A saving on this order changed since the page was opened. Check the lines below and save again.',
+    );
   });
 
   it('blocks saving an invalid quantity', () => {

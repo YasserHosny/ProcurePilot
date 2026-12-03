@@ -35,6 +35,9 @@ class PurchaseOutcomeCreate(BaseModel):
     # Set when the outcome is recorded from a purchase order line (finding 22); the baseline then
     # excludes that purchase order.
     purchase_order_line_id: UUID | None = None
+    # The line's automatic pending saving this outcome replaces (PPS-250), as the prefill showed
+    # it; refused with 409 saving_changed when the line's saving is no longer that one.
+    corrects_saving_id: UUID | None = None
     quantity: Decimal = Field(gt=0, decimal_places=6)
     base_unit: str
     unit_price: Money

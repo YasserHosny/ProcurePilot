@@ -256,6 +256,7 @@ def _outcome(
         ),
         total_paid=total_paid,
         delivery_result="partially_delivered",
+        corrects_saving_id=line.recorded_saving_id if line.correction else None,
     )
 
 
@@ -338,6 +339,7 @@ def test_a_corrected_line_cannot_be_recorded_again(case: OrderCase) -> None:
     corrected, _ = case.savings.record_purchase(
         member=case.member, payload=_outcome(line, quantity="4", total="48.00")
     )
+    [line] = case.savings.purchase_prefill(member=case.member, purchase_order_id=order_id).lines
 
     with pytest.raises(ConflictError) as raised:
         case.savings.record_purchase(
@@ -346,6 +348,65 @@ def test_a_corrected_line_cannot_be_recorded_again(case: OrderCase) -> None:
 
     assert raised.value.details == {"reason": "purchase_order_line_already_recorded"}
     assert case.ledger() == {corrected.saving_record.id}
+
+
+def test_an_automatic_saving_is_corrected_only_when_the_outcome_names_it(case: OrderCase) -> None:
+    """A caller that doesn't know the line was recorded on submit gets «already recorded», as
+    before PPS-250, rather than silently replacing the saving."""
+    order_id = case.create()
+    case.submit(order_id)
+    [automatic] = case.recorded_savings(order_id)
+    [line] = case.savings.purchase_prefill(member=case.member, purchase_order_id=order_id).lines
+    payload = _outcome(line, quantity="4", total="48.00").model_copy(
+        update={"corrects_saving_id": None}
+    )
+
+    with pytest.raises(ConflictError) as raised:
+        case.savings.record_purchase(member=case.member, payload=payload)
+
+    assert raised.value.details == {"reason": "purchase_order_line_already_recorded"}
+    assert case.ledger() == {automatic.id}
+
+
+def test_a_stale_form_does_not_correct_the_saving_of_a_resubmitted_order(case: OrderCase) -> None:
+    """The form was opened before the order was withdrawn and submitted again: the line now has a
+    newer automatic saving, which the stale figures must not replace."""
+    order_id = case.create()
+    case.submit(order_id)
+    [stale] = case.savings.purchase_prefill(member=case.member, purchase_order_id=order_id).lines
+    case.withdraw(order_id)
+    case.submit(order_id)
+    [fresh] = case.recorded_savings(order_id)
+
+    with pytest.raises(ConflictError) as raised:
+        case.savings.record_purchase(
+            member=case.member,
+            payload=_outcome(stale, quantity="4", total="48.00"),
+            idempotency_key=uuid4(),
+        )
+
+    assert raised.value.details == {"reason": "saving_changed"}
+    assert case.ledger() == {fresh.id}
+    assert case.reversals(fresh.id) == []
+
+
+def test_a_saving_for_a_product_archived_since_can_be_corrected(case: OrderCase) -> None:
+    order_id = case.create()
+    case.submit(order_id)
+    [line] = case.savings.purchase_prefill(member=case.member, purchase_order_id=order_id).lines
+    with db.connect(TEST_DATABASE_URL or "") as conn:
+        conn.execute(
+            "update workspace_product set status = 'archived' where id = %s",
+            (line.workspace_product_id,),
+        )
+        conn.commit()
+
+    outcome, created = case.savings.record_purchase(
+        member=case.member, payload=_outcome(line, quantity="4", total="48.00")
+    )
+
+    assert created
+    assert case.ledger() == {outcome.saving_record.id}
 
 
 def test_cancelling_reverses_a_corrected_saving(case: OrderCase) -> None:

@@ -31,10 +31,10 @@ paths:
         then last_paid (latest quoted landed cost), then rolling_average_6m, then none_available.
         With purchase_order_line_id the outcome is linked to that PO line; a line holds one current
         saving (409 purchase_order_line_already_recorded) and is recorded only from a non-draft,
-        non-cancelled order (409 purchase_order_not_recordable). A line whose current saving was
-        recorded automatically on submit and is still pending is corrected instead: that saving is
-        reversed (reason corrected) in the same transaction and returned as reversed_saving_id
-        (PPS-250, ADR-029).
+        non-cancelled order (409 purchase_order_not_recordable). An outcome naming
+        corrects_saving_id replaces that saving while it is still the line's automatic pending
+        saving: it is reversed (reason corrected) in the same transaction and returned as
+        reversed_saving_id; otherwise 409 saving_changed (PPS-250, ADR-029).
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -339,6 +339,14 @@ components:
         match_decision_id: { type: string, format: uuid, nullable: true }
         landed_cost_id: { type: string, format: uuid, nullable: true }
         purchase_order_line_id: { type: string, format: uuid, nullable: true }
+        corrects_saving_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: >
+            The line's automatic pending saving this outcome replaces, as the prefill showed it
+            (recorded_saving_id on a correction line). Requires purchase_order_line_id. 409
+            saving_changed when the line's saving is no longer that one (PPS-250).
         quantity:
           type: string
           pattern: '^\d+(\.\d{1,6})?$'

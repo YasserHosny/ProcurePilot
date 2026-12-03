@@ -217,6 +217,7 @@ export class OutcomeFromOrderComponent implements OnInit {
       delivery_result: this.deliveryResult(),
       ordered_at: toLocalMidnightIsoOrNull(order.order_date),
       notes: null,
+      ...(edit.line.correction ? { corrects_saving_id: edit.line.recorded_saving_id } : {}),
     };
   }
 
@@ -238,6 +239,9 @@ export class OutcomeFromOrderComponent implements OnInit {
       }
       if (reason === 'purchase_order_line_already_recorded') {
         return this.translate.instant('savings.fromOrder.alreadyRecorded');
+      }
+      if (reason === 'saving_changed') {
+        return this.translate.instant('savings.fromOrder.savingChanged');
       }
     }
     return this.translate.instant(fallbackKey);

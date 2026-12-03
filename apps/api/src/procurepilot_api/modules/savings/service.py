@@ -58,12 +58,17 @@ class SavingsService:
     ) -> tuple[PurchaseOutcomeCreated, bool]:
         if payload.unit_price.currency != payload.total_paid.currency:
             raise UnprocessableEntityError(details={"currency": "unit_price_total_paid_mismatch"})
+        if payload.corrects_saving_id is not None and payload.purchase_order_line_id is None:
+            raise UnprocessableEntityError(
+                details={"corrects_saving_id": "requires_purchase_order_line_id"}
+            )
         with _authenticated_db(self._settings, member) as conn, _as_ledger_app(conn):
             _visible(
                 conn,
                 "workspace_product",
                 payload.workspace_product_id,
-                extra="status = 'active'",
+                # An order line's own product may have been archived since the order was placed.
+                extra="status = 'active'" if payload.purchase_order_line_id is None else None,
             )
             _visible_optional(conn, "supplier", payload.supplier_id)
             _visible_optional(conn, "quotation_line", payload.quotation_line_id)
@@ -89,13 +94,20 @@ class SavingsService:
                         details={"purchase_order_line_id": "supplier_mismatch"}
                     )
                 source_order_id = order_line["purchase_order_id"]
-                reversed_saving_id = _reverse_automatic_saving_for_correction(
-                    conn,
-                    tenant_id=member.tenant_id,
-                    reversed_by=member.membership_id,
-                    purchase_order_id=source_order_id,
-                    purchase_order_line_id=payload.purchase_order_line_id,
-                )
+                if payload.corrects_saving_id is not None:
+                    reversed_saving_id = _reverse_automatic_saving_for_correction(
+                        conn,
+                        tenant_id=member.tenant_id,
+                        reversed_by=member.membership_id,
+                        purchase_order_id=source_order_id,
+                        purchase_order_line_id=payload.purchase_order_line_id,
+                        saving_id=payload.corrects_saving_id,
+                    )
+                    if reversed_saving_id is None:
+                        replay = _replay(conn, member.tenant_id, idempotency_key)
+                        if replay is not None:
+                            return replay, False
+                        raise ConflictError(details={"reason": "saving_changed"})
             baseline = capture_baseline(
                 conn,
                 product_id=payload.workspace_product_id,
@@ -128,37 +140,14 @@ class SavingsService:
                 )
             except psycopg.errors.UniqueViolation as exc:
                 conn.rollback()
-                replay = None
-                if idempotency_key is not None:
-                    with conn.cursor(row_factory=dict_row) as lookup:
-                        lookup.execute(
-                            "select * from purchase_record "
-                            "where tenant_id = %s and idempotency_key = %s",
-                            (member.tenant_id, idempotency_key),
-                        )
-                        replay = lookup.fetchone()
+                replay = _replay(conn, member.tenant_id, idempotency_key)
                 if replay is None:
                     if exc.diag.constraint_name == "purchase_record_purchase_order_line_key":
                         raise ConflictError(
                             details={"reason": "purchase_order_line_already_recorded"}
                         ) from exc
                     raise
-                purchase = dict(replay)
-                with conn.cursor(row_factory=dict_row) as lookup:
-                    lookup.execute(
-                        "select * from saving_record "
-                        "where tenant_id = %s and purchase_record_id = %s",
-                        (member.tenant_id, purchase["id"]),
-                    )
-                    saving = dict(lookup.fetchone())
-                return (
-                    PurchaseOutcomeCreated(
-                        purchase_record=_purchase(purchase),
-                        saving_record=_saving(saving),
-                        reversed_saving_id=_corrected_saving_id(conn, purchase),
-                    ),
-                    False,
-                )
+                return replay, False
             if reversed_saving_id is not None:
                 _audit(conn, member, "savings.saving_corrected", source_order_id)
             return (
@@ -446,12 +435,14 @@ def _reverse_automatic_saving_for_correction(
     reversed_by: UUID,
     purchase_order_id: UUID,
     purchase_order_line_id: UUID,
+    saving_id: UUID,
 ) -> UUID | None:
-    """Reverse the line's automatic pending saving, so the outcome being recorded replaces it.
+    """Reverse `saving_id`, the line's automatic pending saving, so the outcome replaces it.
 
     PPS-250. Takes the row lock that verification, withdraw and cancel take (lock_order_savings)
-    before deciding: a saving verified or reversed meanwhile is left as it is, and the insert that
-    follows reports the line as already recorded. Returns the reversed saving's id, if any.
+    before deciding. Returns None, reversing nothing, when the line's current automatic pending
+    saving is no longer `saving_id`: verified, reversed or replaced (a withdrawn and resubmitted
+    order) since the form was filled.
     """
     with conn.cursor() as cur:
         cur.execute(
@@ -472,9 +463,8 @@ def _reverse_automatic_saving_for_correction(
             {"tenant_id": tenant_id, "line_id": purchase_order_line_id},
         )
         row = cur.fetchone()
-        if row is None:
+        if row is None or UUID(str(row[0])) != saving_id:
             return None
-        saving_id = row[0]
         # Decided after the lock: a reversal committed while this waited is visible only now.
         if not _is_current(conn, saving_id):
             return None
@@ -485,6 +475,33 @@ def _reverse_automatic_saving_for_correction(
             (tenant_id, saving_id, purchase_order_id, reversed_by),
         )
     return UUID(str(saving_id))
+
+
+def _replay(
+    conn: object, tenant_id: UUID, idempotency_key: UUID | None
+) -> PurchaseOutcomeCreated | None:
+    """The outcome an earlier request with this Idempotency-Key recorded, if any."""
+    if idempotency_key is None:
+        return None
+    with conn.cursor(row_factory=dict_row) as lookup:
+        lookup.execute(
+            "select * from purchase_record where tenant_id = %s and idempotency_key = %s",
+            (tenant_id, idempotency_key),
+        )
+        purchase = lookup.fetchone()
+        if purchase is None:
+            return None
+        purchase = dict(purchase)
+        lookup.execute(
+            "select * from saving_record where tenant_id = %s and purchase_record_id = %s",
+            (tenant_id, purchase["id"]),
+        )
+        saving = dict(lookup.fetchone())
+    return PurchaseOutcomeCreated(
+        purchase_record=_purchase(purchase),
+        saving_record=_saving(saving),
+        reversed_saving_id=_corrected_saving_id(conn, purchase),
+    )
 
 
 def _corrected_saving_id(conn: object, purchase: dict[str, object]) -> UUID | None:
