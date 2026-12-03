@@ -551,3 +551,62 @@ def test_review_queue_sync_uses_confirmation_blockers_for_low_confidence_fields(
         else:
             cur.execute("select status from review_task where id=%s", (task_id,))
             assert cur.fetchone() == ("resolved",)
+
+
+def test_an_emailed_rfq_replys_supplier_cannot_be_changed_in_review(
+    conn: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Spec 026 R6 (owner, 2026-12-03): the RFQ email thread fixes the supplier."""
+    from uuid import uuid4
+
+    from integration.catalogue_helpers import reset_role
+
+    with conn.cursor() as cur:
+        workspace = make_workspace(cur, "emailed-reply-supplier")
+        fixture = make_extracted_quotation(cur, workspace)
+        other_supplier = make_supplier(cur, workspace)
+        reset_role(cur)
+        cur.execute("select supplier_id from quotation where id=%s", (fixture.quotation_id,))
+        supplier_id = cur.fetchone()[0]
+        rfq_id, recipient_id = uuid4(), uuid4()
+        cur.execute(
+            "insert into rfq (id,tenant_id,created_by_membership_id,status,needed_by_date,"
+            "idempotency_key) values (%s,%s,%s,'responded',current_date + 7,%s)",
+            (rfq_id, workspace.tenant_id, workspace.membership_id, uuid4()),
+        )
+        cur.execute(
+            "insert into rfq_recipient (id,tenant_id,rfq_id,supplier_id,status) "
+            "values (%s,%s,%s,%s,'sent')",
+            (recipient_id, workspace.tenant_id, rfq_id, supplier_id),
+        )
+        cur.execute(
+            "insert into rfq_response (tenant_id,rfq_recipient_id,quotation_id) values (%s,%s,%s)",
+            (workspace.tenant_id, recipient_id, fixture.quotation_id),
+        )
+        act_as(cur, workspace)
+        monkeypatch.setattr(
+            review_service_module,
+            "authenticated_client",
+            lambda _settings, _token: PsycopgSupabaseClient(conn),
+        )
+        monkeypatch.setattr(
+            quotation_service_module,
+            "authenticated_client",
+            lambda _settings, _token: PsycopgSupabaseClient(conn),
+        )
+        member = CurrentMember(
+            membership_id=workspace.membership_id,
+            tenant_id=workspace.tenant_id,
+            user_id=workspace.user_id,
+            email="buyer@example.test",
+            role=MemberRole.owner,
+        )
+        with pytest.raises(ConflictError) as exc_info:
+            QuotationReviewService().apply_review_patch(
+                bearer_token="test-token",
+                member=member,
+                quotation_id=fixture.quotation_id,
+                patch=QuotationReviewPatch(supplier_id=other_supplier),
+            )
+        assert exc_info.value.details == {"reason": "supplier_fixed_by_rfq_reply"}

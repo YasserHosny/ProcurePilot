@@ -6,12 +6,15 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
-from procurepilot_api.modules.quotations.schemas import QuotationStatus
+from procurepilot_api.modules.quotations.schemas import (  # noqa: F401 - RfqLink re-exported
+    QuotationStatus,
+    RfqLink,
+    RfqResponseSource,
+)
 
 RfqStatus = Literal["draft", "sent", "responded", "expired", "converted", "cancelled"]
 # manual: added to the RFQ by linking their quote (spec 026); never emailed or reminded.
 RfqRecipientStatus = Literal["draft", "sent", "failed", "manual"]
-RfqResponseSource = Literal["email_thread", "member_link"]
 
 
 class Rfq(BaseModel):
@@ -270,19 +273,6 @@ class RfqDetail(BaseModel):
     rfq: Rfq
     lines: list[RfqLine]
     recipients: list[RfqRecipient]
-
-
-class RfqLink(BaseModel):
-    """The RFQ a quotation answers (spec 026)."""
-
-    rfq_id: UUID
-    reference_number: int
-    sent_at: datetime | None = None
-    source: RfqResponseSource
-    # A member link, and the quotation is not yet authorized.
-    editable: bool
-    # This request added the supplier to the RFQ as a manual recipient.
-    recipient_added: bool = False
 
 
 class LinkableRfqItems(BaseModel):

@@ -60,6 +60,10 @@ class ConfirmRequest(StrictApiModel):
     acknowledge_mismatch: bool = False
 
 
+class RfqLinkRequest(StrictApiModel):
+    rfq_id: UUID
+
+
 class ReplaceDocumentRequest(StrictApiModel):
     document_id: UUID
 
@@ -188,6 +192,22 @@ class QuotationVersionReference(BaseModel):
     created_at: datetime
 
 
+RfqResponseSource = Literal["email_thread", "member_link"]
+
+
+class RfqLink(BaseModel):
+    """The RFQ a quotation answers (spec 026)."""
+
+    rfq_id: UUID
+    reference_number: int
+    sent_at: datetime | None = None
+    source: RfqResponseSource
+    # A member link, and the quotation is not yet authorized.
+    editable: bool
+    # This request added the supplier to the RFQ as a manual recipient.
+    recipient_added: bool = False
+
+
 class QuotationDetail(Quotation):
     prices_include_vat: bool = False
     vat_rate: str | None = None
@@ -200,6 +220,8 @@ class QuotationDetail(Quotation):
     uploaded_by_email: str | None = None
     reviewed_by_email: str | None = None
     suggested_supplier_name: str | None = None
+    # The RFQ this quotation answers (spec 026); null when none, or the member can't see it.
+    rfq_link: RfqLink | None = None
 
 
 def decimal_string(value: object, *, scale: int | None = None) -> str | None:

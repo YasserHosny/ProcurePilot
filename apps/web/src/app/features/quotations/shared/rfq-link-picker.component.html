@@ -1,0 +1,59 @@
+<div class="rfq-link-picker">
+  <mat-form-field appearance="outline" class="rfq-link-field" subscriptSizing="dynamic">
+    <mat-label>{{ 'quotations.rfqLink.label' | translate }}</mat-label>
+    <mat-select
+      data-testid="rfq-link-select"
+      [value]="rfqId()"
+      (valueChange)="rfqId.set($event)"
+      [disabled]="disabled() || !supplierId() || state() !== 'loaded'"
+    >
+      <mat-option [value]="null">{{ 'quotations.rfqLink.none' | translate }}</mat-option>
+      @for (item of items(); track item.rfq_id) {
+        <mat-option [value]="item.rfq_id">
+          <span class="option-title">{{ optionLabel(item) }}</span>
+          <span class="option-items" dir="auto">{{ itemsLabel(item) }}</span>
+        </mat-option>
+      }
+    </mat-select>
+    @if (!supplierId()) {
+      <mat-hint>{{ 'quotations.rfqLink.supplierHint' | translate }}</mat-hint>
+    }
+  </mat-form-field>
+
+  <div class="rfq-link-status" aria-live="polite">
+    @switch (state()) {
+      @case ('loading') {
+        <p class="status-text">{{ 'quotations.rfqLink.loading' | translate }}</p>
+      }
+      @case ('error') {
+        <p class="status-text status-error" role="alert">
+          {{ 'quotations.rfqLink.loadError' | translate }}
+          <button mat-button type="button" (click)="reload()">
+            {{ 'quotations.rfqLink.retry' | translate }}
+          </button>
+        </p>
+      }
+      @case ('loaded') {
+        @if (items().length === 0) {
+          <p class="status-text">{{ 'quotations.rfqLink.empty' | translate }}</p>
+        }
+        @if (selected(); as item) {
+          <div class="selected-rfq" data-testid="rfq-link-selected">
+            <span class="selected-reference">{{ formatRfqReference(item.reference_number) }}</span>
+            <span class="selected-items" dir="auto">{{ itemsLabel(item) }}</span>
+            @if (!item.supplier_is_recipient) {
+              <p class="note note-info">{{ 'quotations.rfqLink.willBeAdded' | translate }}</p>
+            } @else if (item.supplier_has_reply) {
+              <p class="note note-warning">{{ 'quotations.rfqLink.replied' | translate }}</p>
+            } @else if (item.suggested) {
+              <p class="note">{{ 'quotations.rfqLink.suggested' | translate }}</p>
+            }
+            @if (item.effective_status === 'expired') {
+              <p class="note note-warning">{{ 'quotations.rfqLink.expired' | translate }}</p>
+            }
+          </div>
+        }
+      }
+    }
+  </div>
+</div>

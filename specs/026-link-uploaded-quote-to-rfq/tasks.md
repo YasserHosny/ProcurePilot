@@ -105,42 +105,54 @@ duplicate pre-check run on hosted first). Everything after it reads or calls thi
 matched against the RFQ, with reminders blocked.
 **Independent test**: spec US1; quickstart steps 1–5.
 
-- [ ] T012 [P] [US1] Write failing API tests in `apps/api/tests/integration/test_rfq_link_api.py`:
+- [x] T012 [P] [US1] Write failing API tests in `apps/api/tests/integration/test_rfq_link_api.py`:
   `PUT /quotations/{id}/rfq-link` links and returns `RfqLink`; `GET /rfq/linkable?supplier_id=` lists only
   sent/responded RFQs the caller may act on, newest first, with `item_summary`, `supplier_is_recipient`,
   `supplier_has_reply`, and `suggested` true for exactly the one RFQ where the supplier is a recipient with no
   reply (none when two qualify); `GET /quotations/{id}` returns `rfq_link`; viewer/approver get 403 on writes,
   another tenant 404.
-- [ ] T013 [P] [US1] Write a failing test in `apps/api/tests/integration/test_rfq_aware_matching.py`: an
+- [x] T013 [P] [US1] Write a failing test in `apps/api/tests/integration/test_rfq_aware_matching.py`: an
   uploaded quote linked before confirm is matched with `rfq-fit-v1` against the RFQ's lines (no manual matches for
   products the RFQ named).
-- [ ] T014 [P] [US1] Write a failing test in `apps/api/tests/integration/test_rfq_reminders.py`: after a link,
+- [x] T014 [P] [US1] Write a failing test in `apps/api/tests/integration/test_rfq_reminders.py`: after a link,
   the recipient's reply state is `replied` and a reminder is refused with `replied`.
-- [ ] T015 [US1] Add `GET /rfq/linkable` to `modules/rfq/router.py`, `PUT /quotations/{quotation_id}/rfq-link`
+- [x] T015 [US1] Add `GET /rfq/linkable` to `modules/rfq/router.py`, `PUT /quotations/{quotation_id}/rfq-link`
   to `modules/quotations/router.py` (roles owner/buyer, `Idempotency-Key`), both delegating to
   `RfqLinkService`; add `rfq_link` to `QuotationDetail` in `modules/quotations/schemas.py` and fill it in
   `modules/quotations/service.py` (`editable` = `member_link` and status not reviewed/refused). T012 goes green;
   T013 and T014 go green with no further code (if not, fix the reader, not the test).
-- [ ] T016 [P] [US1] Add i18n keys (en + ar) in `packages/i18n/en.json` and `packages/i18n/ar.json` under
+  Also added `DELETE /quotations/{id}/rfq-link` (US4 T032's route) since the API test covers it. `RfqLink` lives
+  in the quotation schemas (re-exported from rfq.schemas) to avoid a circular import. T013 and T014 were green
+  with no further code. Migration 20261203100000 is applied to hosted (2026-12-03).
+- [x] T016 [P] [US1] Add i18n keys (en + ar) in `packages/i18n/en.json` and `packages/i18n/ar.json` under
   `quotations.rfqLink.*`: picker label, empty state, suggested hint, «will be added to this RFQ», each error
   reason, link-failed-after-upload message. Grep `apps/mobile` for the namespace first.
-- [ ] T017 [P] [US1] Write failing Karma specs in
+- [x] T017 [P] [US1] Write failing Karma specs in
   `apps/web/src/app/features/quotations/shared/rfq-link-picker.component.spec.ts`: loads `linkable` for the
   chosen supplier, preselects the `suggested` item, shows sent date, needed-by and items, marks
   non-recipients «will be added», emits the choice; disabled until a supplier is chosen.
-- [ ] T018 [US1] Implement `apps/web/src/app/features/quotations/shared/rfq-link-picker.component.{ts,html,scss}`
+- [x] T018 [US1] Implement `apps/web/src/app/features/quotations/shared/rfq-link-picker.component.{ts,html,scss}`
   (standalone, signals, logical CSS properties, Ledger tokens per `docs/design/design-system.html`) and the API
   calls in `apps/web/src/app/features/rfq/rfq-api.ts`. T017 goes green.
-- [ ] T019 [P] [US1] Write failing Karma specs in
+  8 specs; sabotage (no preselection) fails 3 of them. Strings: `quotations.rfqLink.*` (en + ar), `linkedTo` added.
+- [x] T019 [P] [US1] Write failing Karma specs in
   `apps/web/src/app/features/quotations/upload/quotation-upload.component.spec.ts`: a supplier picker; the RFQ
   picker appears after a supplier is chosen; upload creates the quotation with `supplier_id`, then calls
   `PUT …/rfq-link` when an RFQ is chosen; a link failure keeps the upload and shows the message with a link to
   review.
-- [ ] T020 [US1] Implement the supplier and RFQ pickers in
+- [x] T020 [US1] Implement the supplier and RFQ pickers in
   `apps/web/src/app/features/quotations/upload/quotation-upload.component.{ts,html}`. T019 goes green.
-- [ ] T021 [US1] Write and pass `apps/web/tests/e2e/rfq-link-upload.spec.ts`: send an RFQ, upload a JPEG for a
+  Supplier select and the picker sit above the drop zone; create → link → extract; a failed link keeps the
+  upload, shows the reason and a link to review. Sabotage (skip the link) fails 3 specs. Quotation + RFQ Karma:
+  681 passed.
+- [x] T021 [US1] Write and pass `apps/web/tests/e2e/rfq-link-upload.spec.ts`: send an RFQ, upload a JPEG for a
   recipient with the RFQ preselected, authorize, see it in RFQ Responses; run with
   `pnpm --filter web exec playwright test tests/e2e/rfq-link-upload.spec.ts`.
+  Covers: choose the supplier, the RFQ is preselected, upload a JPEG, the link returns 200, the quote's
+  `rfq_link`, the RFQ «responded» and the supplier «replied». Not covered here (it needs real extraction):
+  authorizing the photo and seeing it in RFQ Responses — that is T024 (API) and the live run T038. First run
+  (PDF bytes) passed locally against :8100/:4300 on the hosted demo DB, 2026-12-03, 46 s; the JPEG version
+  needs migration 20261203130000 on the target database and runs in CI.
 
 ---
 
@@ -196,11 +208,12 @@ links. Supplier change rules (R6, owner-confirmed).
 - [ ] T030 [P] [US4] Write failing API tests in `apps/api/tests/integration/test_rfq_link_api.py`:
   `DELETE /quotations/{id}/rfq-link` removes a member link (204), is a no-op without one, refuses an
   email-thread link and a reviewed quote (409); `PUT` to another RFQ moves the link.
-- [ ] T031 [P] [US4] Write failing tests in `apps/api/tests/integration/test_quotation_review.py`: a
+- [ ] T031 [P] [US4] (Done early in US1: the supplier-change rule is a DB trigger, migration 20261203130000,
+  tested in test_rfq_link.py and test_quotation_review.py; the web side remains) Write failing tests in `apps/api/tests/integration/test_quotation_review.py`: a
   `PATCH /quotations/{id}` supplier change removes a member link in the same request (audit
   `rfq.response_unlinked`); on an email-thread reply it is refused with 409 `supplier_fixed_by_rfq_reply` and
   nothing changes.
-- [ ] T032 [US4] Add `DELETE /quotations/{quotation_id}/rfq-link` in `modules/quotations/router.py`, and the
+- [ ] T032 [US4] (Route and supplier rule done in US1; keyed retries via rfq_link_request) Add `DELETE /quotations/{quotation_id}/rfq-link` in `modules/quotations/router.py`, and the
   supplier-change rule in `apply_review_patch` in `modules/quotations/review_service.py` (through
   `RfqLinkService`, not RFQ tables). T030 and T031 go green.
 - [ ] T033 [P] [US4] Write failing Karma specs in

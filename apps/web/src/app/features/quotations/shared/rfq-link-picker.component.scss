@@ -1,0 +1,64 @@
+.rfq-link-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rfq-link-field {
+  inline-size: 100%;
+}
+
+.option-title {
+  display: block;
+}
+
+.option-items {
+  display: block;
+  font-size: 0.8125rem;
+  color: var(--pp-text-muted);
+}
+
+.status-text {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--pp-text-muted);
+}
+
+.status-error {
+  color: var(--pp-error);
+}
+
+.selected-rfq {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-block: 8px;
+  padding-inline: 12px;
+  border: 1px solid var(--pp-border);
+  border-radius: 6px;
+  background: var(--pp-surface-card);
+}
+
+.selected-reference {
+  font-weight: 600;
+  color: var(--pp-text-strong);
+}
+
+.selected-items {
+  font-size: 0.875rem;
+  color: var(--pp-text-muted);
+}
+
+.note {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--pp-text-muted);
+}
+
+.note-info {
+  color: var(--pp-info);
+}
+
+.note-warning {
+  color: var(--pp-warning);
+}
