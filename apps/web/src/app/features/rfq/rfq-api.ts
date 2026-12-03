@@ -39,7 +39,8 @@ export interface RfqRecipient {
   tenant_id: string;
   rfq_id: string;
   supplier_id: string;
-  status: 'draft' | 'sent' | 'failed';
+  /** manual: added by linking their quote to the RFQ (spec 026); never emailed or reminded. */
+  status: 'draft' | 'sent' | 'failed' | 'manual';
   outbound_message_id: string | null;
   sent_at: string | null;
   created_at: string;

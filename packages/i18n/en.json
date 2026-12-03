@@ -4892,7 +4892,8 @@
         "reference_desc": "Reference: high to low",
         "reference_asc": "Reference: low to high"
       },
-      "pagerLabel": "RFQ history pages"
+      "pagerLabel": "RFQ history pages",
+      "recipientStatus_manual": "Added manually"
     },
     "detail": {
       "cancelledAtLabel": "Cancelled",
@@ -5033,7 +5034,8 @@
         "few": "Needed in {{count}} days and some suppliers have not replied",
         "many": "Needed in {{count}} days and some suppliers have not replied",
         "other": "Needed in {{count}} days and some suppliers have not replied"
-      }
+      },
+      "recipientStatus_manual": "Added manually"
     },
     "guardrails": {
       "costCentresError": "Could not load cost centres.",
