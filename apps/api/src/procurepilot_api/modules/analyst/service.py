@@ -337,8 +337,7 @@ def _load_spend_savings(
 ) -> SpendSavingsInput:
     supplier_id = getattr(entities, "supplier_id", None)
     with conn.cursor(row_factory=dict_row) as cur:
-        # Spend: purchase orders scoped by tenant + optional supplier. A draft hasn't been sent
-        # and a cancelled order wasn't bought.
+        # Spend: purchase orders scoped by tenant + optional supplier
         cur.execute(
             """
             select po.id,
@@ -348,8 +347,6 @@ def _load_spend_savings(
                    po.order_date
             from purchase_order po
             where po.tenant_id = %s
-              and po.status in ('submitted', 'confirmed', 'partially_received', 'received',
-                                'closed')
               and (%s::uuid is null or po.supplier_id = %s::uuid)
             order by po.order_date desc
             limit 500
@@ -460,7 +457,9 @@ def _load_supplier_performance_risk(
             risk_score=_extract_total_risk_score(r.get("risk_score")),
             state=str(r["state"]),
             window_end=_to_date(r["window_end"]),
-            latest_negotiation_brief_id=latest_brief_by_supplier.get(UUID(str(r["supplier_id"]))),
+            latest_negotiation_brief_id=latest_brief_by_supplier.get(
+                UUID(str(r["supplier_id"]))
+            ),
         )
         for r in rows
     )
@@ -905,7 +904,6 @@ def _risk_level_from_score(risk_score_raw: object) -> str | None:
     if score < Decimal("0.65"):
         return "medium"
     return "high"
-
 
 def _encode_conversation_cursor(created_at: datetime, conversation_id: object) -> str:
     raw = json.dumps(
