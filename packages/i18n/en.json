@@ -1346,7 +1346,7 @@
       "willBeAdded": "This RFQ wasn't sent to this supplier. They'll be added to it.",
       "replied": "This supplier has already replied to this RFQ.",
       "expired": "Its needed-by date has passed.",
-      "linkFailed": "The quote was uploaded but couldn't be linked to the RFQ: {{reason}} You can link it on the review page.",
+      "linkFailed": "The quote was uploaded but couldn't be linked to the RFQ: {{reason}}",
       "openReview": "Open the review page",
       "errors": {
         "rfq_not_linkable": "This RFQ can no longer take replies.",

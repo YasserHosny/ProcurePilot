@@ -32,7 +32,11 @@
       <div class="link-warning-content">
         <span>{{ message }}</span>
         @if (createdQuotation(); as q) {
-          <a mat-button [routerLink]="['/quotations', q.id, 'review']">
+          <a
+            mat-button
+            [routerLink]="['/quotations', q.id, 'review']"
+            [queryParams]="requoteQueryParams()"
+          >
             {{ 'quotations.rfqLink.openReview' | translate }}
           </a>
         }
@@ -58,7 +62,7 @@
                 <mat-select
                   data-testid="upload-supplier-select"
                   [value]="supplierId()"
-                  (valueChange)="supplierId.set($event)"
+                  (valueChange)="onSupplierChange($event)"
                 >
                   <mat-option [value]="null">{{ 'quotations.rfqLink.noSupplier' | translate }}</mat-option>
                   @for (supplier of suppliers(); track supplier.id) {

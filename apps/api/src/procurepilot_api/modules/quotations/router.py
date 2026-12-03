@@ -78,13 +78,18 @@ def link_quotation_to_rfq(
     payload: Annotated[RfqLinkRequest, Body()],
     member: Annotated[CurrentMember, Depends(require_role(*WRITE_ROLES))],
     links: Annotated[RfqLinkService, Depends(get_rfq_link_service)],
-    _idempotency_key: Annotated[UUID | None, Header(alias="Idempotency-Key")] = None,
+    idempotency_key: Annotated[UUID | None, Header(alias="Idempotency-Key")] = None,
 ) -> RfqLink:
     """Spec 026: link the quotation to the RFQ it answers, or move its link, until authorize.
 
-    Linking to the RFQ it is already linked to changes nothing, so a retry is safe.
+    A replayed Idempotency-Key returns the first call's link and changes nothing.
     """
-    return links.link(member=member, quotation_id=quotation_id, rfq_id=payload.rfq_id)
+    return links.link(
+        member=member,
+        quotation_id=quotation_id,
+        rfq_id=payload.rfq_id,
+        idempotency_key=idempotency_key,
+    )
 
 
 @router.delete("/quotations/{quotation_id}/rfq-link", status_code=status.HTTP_204_NO_CONTENT)
@@ -92,10 +97,13 @@ def unlink_quotation_from_rfq(
     quotation_id: UUID,
     member: Annotated[CurrentMember, Depends(require_role(*WRITE_ROLES))],
     links: Annotated[RfqLinkService, Depends(get_rfq_link_service)],
-    _idempotency_key: Annotated[UUID | None, Header(alias="Idempotency-Key")] = None,
+    idempotency_key: Annotated[UUID | None, Header(alias="Idempotency-Key")] = None,
 ) -> Response:
-    """Spec 026: remove a member link before authorize. No link: nothing to do."""
-    links.unlink(member=member, quotation_id=quotation_id)
+    """Spec 026: remove a member link before authorize. No link: nothing to do.
+
+    A replayed Idempotency-Key changes nothing.
+    """
+    links.unlink(member=member, quotation_id=quotation_id, idempotency_key=idempotency_key)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

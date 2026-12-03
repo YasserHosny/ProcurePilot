@@ -3,7 +3,7 @@ import { ComponentFixture, TestBed, discardPeriodicTasks, fakeAsync, tick } from
 import { signal } from '@angular/core';
 import { ActivatedRoute, ParamMap, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { TranslateService, provideTranslateService } from '@ngx-translate/core';
-import { BehaviorSubject, of, throwError } from 'rxjs';
+import { BehaviorSubject, NEVER, of, throwError } from 'rxjs';
 
 import enCatalog from '../../../../../../../packages/i18n/en.json';
 import { ApiService } from '../../../core/api/api.service';
@@ -21,6 +21,7 @@ describe('QuotationUploadComponent (T036)', () => {
   let rfqApi: jasmine.SpyObj<RfqApi>;
 
   const dhahabi = { id: 'sup-dhahabi', name: 'الذهبي للتموين', status: 'active' } as Supplier;
+  const preferred = { id: 'sup-wafra', name: 'الوفرة للمواد الغذائية', status: 'preferred' } as Supplier;
   const linkable: LinkableRfq = {
     rfq_id: 'rfq-12',
     reference_number: 12,
@@ -80,7 +81,17 @@ describe('QuotationUploadComponent (T036)', () => {
       'getJob',
       'suppliers',
     ]);
-    apiService.suppliers.and.returnValue(of({ items: [dhahabi], next_cursor: null }));
+    apiService.suppliers.and.returnValue(
+      of({
+        items: [
+          dhahabi,
+          preferred,
+          { id: 'sup-old', name: 'Archived', status: 'archived' } as Supplier,
+          { id: 'sup-blocked', name: 'Blocked', status: 'blocked' } as Supplier,
+        ],
+        next_cursor: null,
+      }),
+    );
     rfqApi = jasmine.createSpyObj('RfqApi', ['listLinkable', 'linkQuotation']);
     rfqApi.listLinkable.and.returnValue(of({ items: [linkable] }));
 
@@ -439,8 +450,9 @@ describe('QuotationUploadComponent (T036)', () => {
     };
 
     it('offers the suppliers, and the RFQ picker only once one is chosen', () => {
-      expect(apiService.suppliers).toHaveBeenCalled();
-      expect(component.suppliers()).toEqual([dhahabi]);
+      // Every status but archived and blocked: the list API returns only `active` by default.
+      expect(apiService.suppliers).toHaveBeenCalledWith(jasmine.objectContaining({ status: 'all' }));
+      expect(component.suppliers()).toEqual([dhahabi, preferred]);
       expect(rfqApi.listLinkable).not.toHaveBeenCalled();
       const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
       expect(text).toContain(enCatalog.quotations.rfqLink.supplierHint);
@@ -496,6 +508,35 @@ describe('QuotationUploadComponent (T036)', () => {
       expect(apiService.extractQuotation).toHaveBeenCalledWith(mockQuotation.id);
       expect(component.uploadState()).toBe('processing');
       expect(component.linkError()).toContain(enCatalog.quotations.rfqLink.errors.rfq_not_linkable);
+      discardPeriodicTasks();
+    }));
+
+    it('forgets the RFQ chosen for the previous supplier as soon as the supplier changes', fakeAsync(() => {
+      component.onSupplierChange(dhahabi.id);
+      fixture.detectChanges();
+      expect(component.rfqId()).toBe('rfq-12');
+      rfqApi.listLinkable.and.returnValue(NEVER); // the new supplier's RFQs are still loading
+      component.onSupplierChange(preferred.id);
+      fixture.detectChanges();
+      expect(component.rfqId()).toBeNull();
+      upload();
+      tick();
+      expect(rfqApi.linkQuotation).not.toHaveBeenCalled();
+      discardPeriodicTasks();
+    }));
+
+    it('keeps the re-quote’s predecessor on the review link of the failure banner', fakeAsync(() => {
+      queryParamMapSubject.next(convertToParamMap({ requote_from: '11111111-2222-4333-8444-555555555555' }));
+      rfqApi.linkQuotation.and.returnValue(throwError(() => new HttpErrorResponse({ status: 409 })));
+      component.onSupplierChange(dhahabi.id);
+      fixture.detectChanges();
+      upload();
+      tick();
+      fixture.detectChanges();
+      const link = (fixture.nativeElement as HTMLElement).querySelector<HTMLAnchorElement>(
+        '[data-testid="rfq-link-error"] a',
+      );
+      expect(link?.getAttribute('href')).toContain('requote_from=11111111-2222-4333-8444-555555555555');
       discardPeriodicTasks();
     }));
   });

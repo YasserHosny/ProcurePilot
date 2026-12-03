@@ -156,7 +156,8 @@ export class QuotationUploadComponent {
 
   private loadSuppliers(): void {
     const fetchPage = (cursor?: string, loaded: Supplier[] = []): Observable<Supplier[]> =>
-      this.api.suppliers(cursor ? { limit: 100, cursor } : { limit: 100 }).pipe(
+      // `all`: the list returns only `active` suppliers by default, which hides preferred ones.
+      this.api.suppliers({ limit: 100, status: 'all', ...(cursor ? { cursor } : {}) }).pipe(
         switchMap((page) => {
           const next = [...loaded, ...page.items];
           return page.next_cursor ? fetchPage(page.next_cursor, next) : of(next);
@@ -169,6 +170,12 @@ export class QuotationUploadComponent {
           this.suppliers.set(all.filter((s) => s.status !== 'archived' && s.status !== 'blocked')),
         error: () => this.suppliers.set([]),
       });
+  }
+
+  /** A new supplier never inherits the previous supplier's RFQ: the picker preselects again. */
+  onSupplierChange(supplierId: string | null): void {
+    this.supplierId.set(supplierId);
+    this.rfqId.set(null);
   }
 
   /** Link the new quotation to the chosen RFQ. A failure keeps the upload and says why. */

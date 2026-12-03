@@ -64,15 +64,20 @@ test.describe('Link an uploaded quote to its RFQ (026, US1)', () => {
     await page.locator('mat-option', { hasText: supplier.name }).click();
     await expect(page.getByTestId('rfq-link-selected')).toContainText(reference);
 
-    // Unique bytes per run: the upload refuses byte-identical re-uploads.
-    const photo = `%PDF-1.4\n1 0 obj\n<< /Title (WhatsApp quote ${stamp}) >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF`;
+    // A JPEG, as WhatsApp sends it. Unique bytes per run: the upload refuses byte-identical
+    // re-uploads. Only the link is checked here; extraction of the image is not.
+    const photo = Buffer.concat([
+      Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
+      Buffer.from(`WhatsApp quote ${stamp}`),
+      Buffer.from([0xff, 0xd9]),
+    ]);
     const linked = page.waitForResponse(
       (resp) => resp.request().method() === 'PUT' && resp.url().includes('/rfq-link'),
     );
     await page.setInputFiles('input.file-input', {
-      name: `whatsapp_${stamp}.pdf`,
-      mimeType: 'application/pdf',
-      buffer: Buffer.from(photo),
+      name: `IMG-${stamp}-WA0012.jpg`,
+      mimeType: 'image/jpeg',
+      buffer: photo,
     });
     const startUpload = page.locator('.start-upload-btn');
     if (await startUpload.isVisible()) {

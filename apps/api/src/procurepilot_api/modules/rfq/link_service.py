@@ -113,27 +113,72 @@ def _read_link(cur: psycopg.Cursor, quotation_id: uuid.UUID) -> RfqLink | None:
     )
 
 
+def _link_to(cur: psycopg.Cursor, quotation_id: uuid.UUID, rfq_id: uuid.UUID) -> RfqLink:
+    """The member link a call made to `rfq_id`: what a replay returns even after a later move."""
+    cur.execute(
+        """
+        select r.reference_number, q.status::text as quotation_status,
+               (select max(sent.sent_at) from rfq_recipient sent
+                where sent.tenant_id = r.tenant_id and sent.rfq_id = r.id) as sent_at
+        from rfq r, quotation q
+        where r.id = %s and q.id = %s
+        """,
+        (rfq_id, quotation_id),
+    )
+    row = cur.fetchone()
+    assert row is not None
+    return RfqLink(
+        rfq_id=rfq_id,
+        reference_number=row["reference_number"],
+        sent_at=row["sent_at"],
+        source="member_link",
+        editable=row["quotation_status"] in _EDITABLE_QUOTATION_STATUSES,
+    )
+
+
 class RfqLinkService:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
 
-    def link(self, *, member: CurrentMember, quotation_id: uuid.UUID, rfq_id: uuid.UUID) -> RfqLink:
-        """Link the quotation to the RFQ, or move its member link there. Relinking is a no-op."""
+    def link(
+        self,
+        *,
+        member: CurrentMember,
+        quotation_id: uuid.UUID,
+        rfq_id: uuid.UUID,
+        idempotency_key: uuid.UUID | None = None,
+    ) -> RfqLink:
+        """Link the quotation to the RFQ, or move its member link there. Relinking is a no-op.
+
+        A replayed key returns the RFQ its first call linked, without changing anything.
+        """
         with _authenticated_db(self.settings, member) as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 result = _call(
-                    cur, "select link_quotation_to_rfq(%s, %s) as result", (quotation_id, rfq_id)
+                    cur,
+                    "select link_quotation_to_rfq(%s, %s, %s) as result",
+                    (quotation_id, rfq_id, idempotency_key),
                 )
-                link = _read_link(cur, quotation_id)
+                assert result is not None
+                link = _link_to(cur, quotation_id, uuid.UUID(result["rfq_id"]))
                 conn.commit()
-        assert result is not None and link is not None
         return link.model_copy(update={"recipient_added": bool(result["recipient_added"])})
 
-    def unlink(self, *, member: CurrentMember, quotation_id: uuid.UUID) -> None:
+    def unlink(
+        self,
+        *,
+        member: CurrentMember,
+        quotation_id: uuid.UUID,
+        idempotency_key: uuid.UUID | None = None,
+    ) -> None:
         """Remove the quotation's member link. A quotation with no link is left as it is."""
         with _authenticated_db(self.settings, member) as conn:
             with conn.cursor(row_factory=dict_row) as cur:
-                _call(cur, "select unlink_quotation_from_rfq(%s) as result", (quotation_id,))
+                _call(
+                    cur,
+                    "select unlink_quotation_from_rfq(%s, %s) as result",
+                    (quotation_id, idempotency_key),
+                )
                 conn.commit()
 
     def quotation_link(self, *, member: CurrentMember, quotation_id: uuid.UUID) -> RfqLink | None:

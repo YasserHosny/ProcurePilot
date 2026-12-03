@@ -148,7 +148,11 @@ matched against the RFQ, with reminders blocked.
 - [x] T021 [US1] Write and pass `apps/web/tests/e2e/rfq-link-upload.spec.ts`: send an RFQ, upload a JPEG for a
   recipient with the RFQ preselected, authorize, see it in RFQ Responses; run with
   `pnpm --filter web exec playwright test tests/e2e/rfq-link-upload.spec.ts`.
-  Passed against a local :8100 API / :4300 web on the hosted demo DB (2026-12-03, 46 s).
+  Covers: choose the supplier, the RFQ is preselected, upload a JPEG, the link returns 200, the quote's
+  `rfq_link`, the RFQ «responded» and the supplier «replied». Not covered here (it needs real extraction):
+  authorizing the photo and seeing it in RFQ Responses — that is T024 (API) and the live run T038. First run
+  (PDF bytes) passed locally against :8100/:4300 on the hosted demo DB, 2026-12-03, 46 s; the JPEG version
+  needs migration 20261203120000 on the target database and runs in CI.
 
 ---
 

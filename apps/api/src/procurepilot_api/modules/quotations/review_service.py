@@ -151,7 +151,15 @@ class QuotationReviewService:
                 raise ConflictError(details={"reason": "invalid_pack_correction"})
 
         try:
-            client.table("quotation").update(updates).eq("id", str(quotation_id)).execute()
+            try:
+                client.table("quotation").update(updates).eq("id", str(quotation_id)).execute()
+            except Exception as exc:
+                # Spec 026: a supplier change can't move an RFQ reply (see the
+                # quotation_supplier_change_unlinks trigger, which unlinks a member link itself).
+                reason = _rfq_link_refusal(exc)
+                if reason is not None:
+                    raise ConflictError(details={"reason": reason}) from exc
+                raise
             for correction, field in correction_fields:
                 if field.get("corrected_by") is not None:
                     continue
@@ -677,3 +685,15 @@ def _validate_line_correction(client: object, name: str, value: object) -> None:
             reject()
     else:
         reject()
+
+
+_RFQ_LINK_REFUSALS = frozenset({"supplier_fixed_by_rfq_reply", "link_in_use"})
+
+
+def _rfq_link_refusal(exc: Exception) -> str | None:
+    """The trigger's refusal, from PostgREST (APIError.message) or a direct connection."""
+    message = getattr(exc, "message", None)
+    diag = getattr(exc, "diag", None)
+    if message is None and diag is not None:
+        message = getattr(diag, "message_primary", None)
+    return message if message in _RFQ_LINK_REFUSALS else None

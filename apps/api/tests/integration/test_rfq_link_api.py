@@ -225,3 +225,29 @@ async def test_quotation_detail_carries_its_rfq_link(
     assert emailed.json()["rfq_link"]["editable"] is False
     unlinked = await client.get(f"/api/v1/quotations/{w.dhahabi_upload_id}", headers=AUTH)
     assert unlinked.json()["rfq_link"] is None
+
+
+async def test_a_replayed_put_returns_its_first_link(
+    committed: tuple[LinkWorkspace, LinkWorkspace], client: AsyncClient
+) -> None:
+    w, _ = committed
+    _act_as(w)
+    key = str(uuid4())
+    url = f"/api/v1/quotations/{w.dhahabi_upload_id}/rfq-link"
+    first = await client.put(
+        url, json={"rfq_id": str(w.rfq_id)}, headers={**AUTH, "Idempotency-Key": key}
+    )
+    moved = await client.put(url, json={"rfq_id": str(w.other_rfq_id)}, headers=AUTH)
+    assert moved.json()["rfq_id"] == str(w.other_rfq_id)
+    replay = await client.put(
+        url, json={"rfq_id": str(w.rfq_id)}, headers={**AUTH, "Idempotency-Key": key}
+    )
+    assert replay.status_code == 200
+    assert replay.json()["rfq_id"] == first.json()["rfq_id"] == str(w.rfq_id)
+    with psycopg.connect(TEST_DATABASE_URL or "", prepare_threshold=None) as conn:
+        current = conn.execute(
+            "select rec.rfq_id from rfq_response resp join rfq_recipient rec "
+            "on rec.id = resp.rfq_recipient_id where resp.quotation_id = %s",
+            (w.dhahabi_upload_id,),
+        ).fetchone()[0]
+    assert current == w.other_rfq_id

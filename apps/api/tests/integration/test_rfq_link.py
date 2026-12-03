@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterator
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
@@ -525,3 +525,118 @@ def test_anon_cannot_call_either_function(ws: Ws) -> None:
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             cur.execute(call, args)
         cur.execute("rollback to savepoint anon_call")
+
+
+# --- keyed retries and supplier corrections (US1 review: F3, F4, D1) ---------------------------
+
+
+def test_a_replayed_link_key_returns_its_first_result_without_moving_back(ws: Ws) -> None:
+    cur, w = ws
+    key = uuid4()
+    act_as(cur, w)
+    cur.execute("select link_quotation_to_rfq(%s, %s, %s)", (w.dhahabi_upload_id, w.rfq_id, key))
+    first = cur.fetchone()[0]
+    act_as(cur, w)
+    _link(cur, w.dhahabi_upload_id, w.other_rfq_id)  # a later move, without the key
+    events = len(_events(cur, w))
+    act_as(cur, w)
+    cur.execute("select link_quotation_to_rfq(%s, %s, %s)", (w.dhahabi_upload_id, w.rfq_id, key))
+    assert cur.fetchone()[0] == first
+    assert first["rfq_id"] == str(w.rfq_id)
+    assert _response(cur, w.dhahabi_upload_id)[3] == w.other_rfq_id  # not moved back
+    assert len(_events(cur, w)) == events
+
+
+def test_a_replayed_unlink_key_does_not_remove_a_newer_link(ws: Ws) -> None:
+    cur, w = ws
+    key = uuid4()
+    act_as(cur, w)
+    _link(cur, w.dhahabi_upload_id, w.rfq_id)
+    act_as(cur, w)
+    cur.execute("select unlink_quotation_from_rfq(%s, %s)", (w.dhahabi_upload_id, key))
+    first = cur.fetchone()[0]
+    act_as(cur, w)
+    _link(cur, w.dhahabi_upload_id, w.other_rfq_id)
+    act_as(cur, w)
+    cur.execute("select unlink_quotation_from_rfq(%s, %s)", (w.dhahabi_upload_id, key))
+    assert cur.fetchone()[0] == first
+    assert _response(cur, w.dhahabi_upload_id)[3] == w.other_rfq_id
+
+
+def test_a_key_belongs_to_one_workspace(ws: Ws) -> None:
+    cur, w = ws
+    other = build_link_workspace(cur, "other")
+    key = uuid4()
+    act_as(cur, w)
+    cur.execute("select link_quotation_to_rfq(%s, %s, %s)", (w.dhahabi_upload_id, w.rfq_id, key))
+    act_as(cur, other)
+    cur.execute(
+        "select link_quotation_to_rfq(%s, %s, %s)", (other.dhahabi_upload_id, other.rfq_id, key)
+    )
+    assert cur.fetchone()[0]["rfq_id"] == str(other.rfq_id)
+
+
+def test_changing_a_linked_quotes_supplier_unlinks_it(ws: Ws) -> None:
+    cur, w = ws
+    act_as(cur, w)
+    _link(cur, w.qassim_upload_id, w.rfq_id)
+    act_as(cur, w)
+    cur.execute(
+        "update quotation set supplier_id = %s where id = %s", (w.dhahabi_id, w.qassim_upload_id)
+    )
+    assert cur.rowcount == 1
+    assert _response(cur, w.qassim_upload_id) is None
+    assert _recipient_count(cur, w.rfq_id, w.qassim_id) == 0  # the manual recipient went too
+    action, actor, target = _events(cur, w)[-1]
+    assert (action, actor) == ("rfq.response_unlinked", w.owner_membership_id)
+    assert target["reason"] == "supplier_changed"
+    assert {"rfq_id": str(w.rfq_id)} in _jobs(cur, w)
+
+
+def test_an_emailed_replys_supplier_is_fixed(ws: Ws) -> None:
+    cur, w = ws
+    act_as(cur, w)
+    _refused(
+        cur,
+        "update quotation set supplier_id = %s where id = %s",
+        (w.dhahabi_id, w.wafra_email_quote_id),
+        "supplier_fixed_by_rfq_reply",
+    )
+
+
+def test_a_supplier_change_keeps_a_link_a_request_uses(ws: Ws) -> None:
+    cur, w = ws
+    act_as(cur, w)
+    result = _link(cur, w.dhahabi_upload_id, w.rfq_id)
+    as_table_owner(cur)
+    cur.execute(
+        "insert into purchase_request (tenant_id,branch_id,requested_by_membership_id,"
+        "required_by_date,status,source_rfq_response_id) values (%s,%s,%s,current_date + 7,"
+        "'draft',%s)",
+        (w.tenant_id, w.branch_id, w.owner_membership_id, UUID(result["rfq_response_id"])),
+    )
+    act_as(cur, w)
+    _refused(
+        cur,
+        "update quotation set supplier_id = %s where id = %s",
+        (w.qassim_id, w.dhahabi_upload_id),
+        "link_in_use",
+    )
+
+
+def test_other_quotation_updates_are_untouched(ws: Ws) -> None:
+    cur, w = ws
+    act_as(cur, w)
+    _link(cur, w.dhahabi_upload_id, w.rfq_id)
+    act_as(cur, w)
+    cur.execute(
+        "update quotation set reviewer_notes = 'checked' where id = %s", (w.dhahabi_upload_id,)
+    )
+    assert _response(cur, w.dhahabi_upload_id) is not None
+
+
+def test_members_cannot_read_or_write_link_keys(ws: Ws) -> None:
+    cur, w = ws
+    act_as(cur, w)
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        cur.execute("select count(*) from rfq_link_request")
