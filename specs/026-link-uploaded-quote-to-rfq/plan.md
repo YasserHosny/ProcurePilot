@@ -70,7 +70,7 @@ transaction); the picker loads in < 1 s for a supplier with up to 50 open RFQs.
 | VI. Modular monolith | Quotations calls RFQ through `RfqService` (link/unlink), not RFQ tables; no new service. | Pass |
 | VII. Money, tax, language | No money change; every new string in `packages/i18n` en + ar; RTL checked on the pickers and chips. | Pass |
 
-Re-checked after Phase 1 design: no change. One owner-visible behaviour change is noted in Complexity Tracking.
+Re-checked after Phase 1 design: no change. One owner-visible behaviour change (R6) is in Complexity Tracking, confirmed by the owner.
 
 ## Project Structure
 
@@ -134,5 +134,5 @@ docs/architecture/{adrs.md (ADR-028), data-dictionary.md (RfqResponse, RfqRecipi
 | Item | Why needed | Simpler alternative rejected because |
 |---|---|---|
 | New recipient status `manual` | A supplier added by a link was never emailed; `sent` would make reminders and «delivered» counts wrong (R5) | A boolean beside `sent`: every reader of `sent` would need a second check |
-| Supplier change refused on an email-thread reply | The thread fixes the supplier; today the change is silently allowed and leaves quote and recipient disagreeing (R6) | Allowing it: the RFQ would list the reply under the wrong supplier. **Owner to confirm** (behaviour change for emailed replies) |
+| Supplier change refused on an email-thread reply | The thread fixes the supplier; today the change is silently allowed and leaves quote and recipient disagreeing (R6) | Allowing it: the RFQ would list the reply under the wrong supplier. **Owner confirmed 2026-12-03** |
 | Guardrail job by `rfq_id` | After an unlink, no `rfq_response` remains to resolve the RFQ from (R8) | Skipping re-evaluation: an RFQ held back by the removed reply would never fire until the next match decision |

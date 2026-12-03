@@ -70,8 +70,8 @@ Grounded in the code at `d71500f6` (branch `026-link-uploaded-quote-to-rfq`). Pa
 - **Supplier change in review** (FR-013): for a `member_link`, `apply_review_patch` calls
   `unlink_quotation_from_rfq` in the same request when `supplier_id` changes. For an `email_thread` link the
   supplier comes from the thread, so a supplier change is **refused** with `supplier_fixed_by_rfq_reply`.
-  Today that change is silently allowed and leaves the quote's supplier different from the recipient's; this
-  is a small behaviour change for emailed replies, flagged for the owner.
+  Today that change is silently allowed and leaves the quote's supplier different from the recipient's.
+  **Owner confirmed 2026-12-03**: refuse it.
 
 ## R7 — One RFQ per quotation
 
