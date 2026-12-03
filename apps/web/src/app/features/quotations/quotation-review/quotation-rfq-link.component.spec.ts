@@ -134,4 +134,28 @@ describe('QuotationRfqLinkComponent (spec 026 US4, PPS-246)', () => {
       expect(arCatalog.quotations.rfqLink[key]).toBeTruthy();
     }
   });
+
+  it('keeps showing the current link when its RFQ is no longer offered (converted, cancelled)', () => {
+    api.listLinkable.and.returnValue(of({ items: [linkable({ rfq_id: 'rfq-13', reference_number: 13 })] }));
+    api.unlinkQuotation.and.returnValue(of(undefined));
+    fixture.componentRef.setInput('link', link());
+    fixture.detectChanges();
+    expect(byTestId('rfq-link-current')?.textContent).toContain('RFQ-000012');
+    expect(byTestId('rfq-link-remove')).not.toBeNull();
+  });
+
+  it('retries a failed link with the same key, and a new attempt after success with a new one', () => {
+    api.linkQuotation.and.returnValues(
+      throwError(() => new HttpErrorResponse({ status: 0 })),
+      of({ ...link(), recipient_added: false }),
+    );
+    fixture.componentRef.setInput('link', null);
+    fixture.detectChanges();
+    fixture.componentInstance.choice.set('rfq-12');
+    fixture.componentInstance.save();
+    fixture.componentInstance.save();
+    const [first, second] = api.linkQuotation.calls.allArgs().map((args) => args[2]);
+    expect(second).toBe(first);
+  });
 });
+

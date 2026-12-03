@@ -14,7 +14,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 
 import type { QuotationRfqLink } from '../../../core/api/models';
-import { RfqApi, formatRfqReference, rfqLinkErrorReason } from '../../rfq/rfq-api';
+import { RfqActionKeys, RfqApi, formatRfqReference, rfqLinkErrorReason } from '../../rfq/rfq-api';
 import { RfqLinkPickerComponent } from '../shared/rfq-link-picker.component';
 
 /**
@@ -47,6 +47,8 @@ export class QuotationRfqLinkComponent {
   readonly busy = signal(false);
   readonly error = signal<string | null>(null);
   readonly formatRfqReference = formatRfqReference;
+  /** A retry of the same change reuses its Idempotency-Key, so it can't undo a newer change. */
+  private readonly keys = new RfqActionKeys();
 
   readonly readOnly = computed(() => {
     const current = this.link();
@@ -68,12 +70,17 @@ export class QuotationRfqLinkComponent {
     if (!rfqId || !this.canSave()) return;
     this.busy.set(true);
     this.error.set(null);
-    this.api.linkQuotation(this.quotationId(), rfqId, crypto.randomUUID()).subscribe({
+    const action = `link:${this.quotationId()}`;
+    this.api.linkQuotation(this.quotationId(), rfqId, this.keys.get(action, rfqId)).subscribe({
       next: (link) => {
+        this.keys.clear(action);
         this.busy.set(false);
         this.linkChange.emit(link);
       },
-      error: (err: unknown) => this.fail(err),
+      error: (err: unknown) => {
+        this.keys.onError(action, err);
+        this.fail(err);
+      },
     });
   }
 
@@ -81,12 +88,17 @@ export class QuotationRfqLinkComponent {
     if (this.busy() || !this.link()) return;
     this.busy.set(true);
     this.error.set(null);
-    this.api.unlinkQuotation(this.quotationId(), crypto.randomUUID()).subscribe({
+    const action = `unlink:${this.quotationId()}`;
+    this.api.unlinkQuotation(this.quotationId(), this.keys.get(action)).subscribe({
       next: () => {
+        this.keys.clear(action);
         this.busy.set(false);
         this.linkChange.emit(null);
       },
-      error: (err: unknown) => this.fail(err),
+      error: (err: unknown) => {
+        this.keys.onError(action, err);
+        this.fail(err);
+      },
     });
   }
 
