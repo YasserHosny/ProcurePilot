@@ -251,10 +251,26 @@ links. Supplier change rules (R6, owner-confirmed).
   directions.
   New `rfq-link-a11y.spec.ts`: upload with a supplier chosen and an RFQ preselected, and review with a linked quote,
   in English and Arabic (RTL).
-- [ ] T037 Run the full gates: `pnpm lint`, `pnpm test:api`, `pnpm test:web`, `pnpm test:isolation`, the
+- [x] T037 Run the full gates: `pnpm lint`, `pnpm test:api`, `pnpm test:web`, `pnpm test:isolation`, the
   targeted Playwright specs; then `debate-review --local` before the PR.
-- [ ] T038 Live run on hosted per quickstart.md (after the migration is applied); save screenshots and a
+  Every PR (#635, #638, #639, #641, #642, #644 and the live-run PR) passed the required CI gates (lint, backend,
+  web unit, tenant isolation, five E2E shards, docs screenshots) before merging; `debate-review --local`
+  (Antigravity in both seats; Codex was out of quota) ran on Phase 2, US1, US2–US4 and the live-run fixes.
+- [x] T038 Live run on hosted per quickstart.md (after the migration is applied); save screenshots and a
   walkthrough under `docs/gtm/demo-tenant/<round>/`; tick SC-001…SC-005 with evidence.
+  2026-12-03 on «مطاعم رواق», RFQ-000028; walkthrough in
+  `docs/gtm/gcc/rounds/flow-review-2026-10-28/fixes-pps-246/` (next to the earlier Saudi flow-review fixes).
+  - [x] SC-001: الوفرة's emailed PDF and الذهبي's uploaded photo both in Responses; both matched on authorize with
+    no manual matching; split SAR 14,310 / saving SAR 180, the same as the all-email run of 2026-10-30; the
+    SAR 10,000 guardrail evaluated both replies alike («exceeds the maximum value»).
+  - [ ] SC-002: not shown live: الذهبي had a second unanswered RFQ (RFQ-000027), so correctly nothing was
+    preselected. Covered by `rfq-link-picker.component.spec.ts` and `rfq-link-upload.spec.ts`.
+  - [x] SC-003: no reminder offered for الذهبي (linked, «Replied») or خضار القصيم («Added manually»); none sent.
+  - [x] SC-004: `test_rfq_isolation.py` additions pass in CI's Tenant isolation job; the picker lists only RFQs
+    the member may act on (`test_rfq_link_service.py`).
+  - [x] SC-005: `audit_event` has `rfq.response_linked`, `rfq.recipient_added_manually` and
+    `rfq.response_unlinked`, each with the member; «move» is covered by `test_rfq_link.py`. The quote's Audit
+    Trail named them «Action performed» until the live-run PR.
 - [ ] T039 Update `docs/gtm/gtm-execution-plan.md` (P-219 row) and PPS-246 (Progress comment, status).
 
 ---
