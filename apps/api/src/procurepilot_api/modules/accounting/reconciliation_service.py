@@ -500,7 +500,9 @@ class ReconciliationService:
                         po.id as po_id,
                         po.order_number as po_order_number,
                         po.status as po_status,
-                        po.order_date as po_order_date
+                        po.order_date as po_order_date,
+                        po.total_amount as po_total_amount,
+                        po.total_currency as po_total_currency
                     from reconciliation_discrepancy d
                     left join synced_bill b
                         on b.tenant_id = d.tenant_id and b.id = d.synced_bill_id

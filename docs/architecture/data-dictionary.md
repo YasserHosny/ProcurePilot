@@ -2259,7 +2259,16 @@ matches are superseded by inserting a new record and deleting the previous one. 
 `purchase_bill_match_automatic_insert` (for the worker's tenant session: `match_method = 'automatic' and matched_by is null`) and
 `purchase_bill_match_owner_buyer_insert` (for manual match resolution: `match_method = 'manual' and current_member_role() in ('owner', 'buyer')`).
 `DELETE` follows the same symmetry: workers can only delete automatic matches (`purchase_bill_match_automatic_delete`), while manual
-matches can only be deleted by an owner or buyer (`purchase_bill_match_owner_buyer_delete`).
+matches can only be deleted by an owner or buyer (`purchase_bill_match_owner_buyer_delete`). Since `20261204100000` both automatic
+policies also require `current_member_role() is null`, so only the worker's session, never a member's token, creates or deletes an
+automatic match.
+
+Trigger `purchase_bill_match_guard_target` (before insert, `20261204100000`, security definer): refuses (`check_violation`, constraint
+name `purchase_bill_match_target_open`) a match from a void bill, or to an order that is not submitted, confirmed, partially received,
+received or closed. It takes a share lock on the order, so it waits for a status change in flight.
+
+Trigger `synced_bill_ends_matches_when_void` (after `provider_status` becomes `void`, `20261204100000`): deletes the bill's automatic
+match and audits `accounting.bill_match_ended` with reason `bill_voided`.
 
 Trigger `purchase_order_ends_bill_matches` (after an order's status changes, `20261204100000`): cancelling an order, or withdrawing it
 from submitted to draft, deletes the matches on the order and on its lines' purchase records and audits each as

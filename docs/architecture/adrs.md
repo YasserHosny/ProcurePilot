@@ -836,6 +836,11 @@
   one made before this change, in the same trigger-driven way as the savings reversal, and audits
   `accounting.bill_match_ended` with what the match linked; the bill is unmatched and can match again
   on the next sync. A correction (PPS-250) leaves the order's match alone: the order and its total
-  still stand. Rejected: a status column on the match (the table is superseded by insert-then-delete,
+  still stand. A match is refused for a void bill or an order not open for billing, and it waits
+  for an order status change in flight (a share lock on the order), so a cancel can't miss a match
+  made at the same moment. A bill the provider voids ends its automatic match (`bill_voided`).
+  Automatic matches are created and deleted only by the sync worker's session (no `member_role`
+  claim); before, a member's own token could create one, hiding the order from reconciliation, or
+  delete one with no audit (PPS-260 covers policies that trust the token's claims). Rejected: a status column on the match (the table is superseded by insert-then-delete,
   never updated) and matching the order's net total (a bill always carries the tax). Existing
   line-level matches stay as they are.

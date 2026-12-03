@@ -3,6 +3,8 @@
 # ruff: noqa: F811  (`case` is the order fixture imported from test_saving_on_submit)
 
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
@@ -28,7 +30,7 @@ pytestmark = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_URL
 _VENDORS: dict[UUID, tuple[UUID, UUID]] = {}
 
 
-def _bill(case: OrderCase, amount: str = "62.50") -> UUID:
+def _bill(case: OrderCase, amount: str = "62.50", *, status: str = "open") -> UUID:
     """A synced bill from the order's supplier; one accounting connection per workspace."""
     tenant = case.member.tenant_id
     if tenant not in _VENDORS:
@@ -42,6 +44,35 @@ def _bill(case: OrderCase, amount: str = "62.50") -> UUID:
         vendor,
         amount=Decimal(amount),
         matched_supplier_id=case.payload.supplier_id,
+        provider_status=status,
+    )
+
+
+def _worker_session(conn: psycopg.Connection, case: OrderCase) -> None:
+    """The accounting sync worker's tenant session: no member_role claim."""
+    conn.execute("set local role authenticated")
+    conn.execute(
+        "select set_config('request.jwt.claims', %s, true)",
+        (json.dumps({"tenant_id": str(case.member.tenant_id), "role": "authenticated"}),),
+    )
+
+
+def _member_session(conn: psycopg.Connection, case: OrderCase, member_role: str) -> None:
+    """A member's own token against the database API."""
+    conn.execute("set local role authenticated")
+    conn.execute(
+        "select set_config('request.jwt.claims', %s, true)",
+        (
+            json.dumps(
+                {
+                    "tenant_id": str(case.member.tenant_id),
+                    "role": "authenticated",
+                    "member_role": member_role,
+                    "sub": str(case.member.user_id),
+                    "membership_id": str(case.member.membership_id),
+                }
+            ),
+        ),
     )
 
 
@@ -171,20 +202,13 @@ def _two_line_taxed_order(case: OrderCase, *, ordered: date | None = None) -> UU
 def _run_matching(case: OrderCase, bill: UUID) -> dict[str, object] | None:
     """Match one bill as the sync worker does: a tenant session with no member role."""
     tenant = case.member.tenant_id
+    columns = ["id", "matched_supplier_id", "amount", "currency", "bill_date", "provider_status"]
     with psycopg.connect(TEST_DATABASE_URL or "") as conn:
-        conn.execute("set local role authenticated")
-        conn.execute(
-            "select set_config('request.jwt.claims', %s, true)",
-            (json.dumps({"tenant_id": str(tenant), "role": "authenticated"}),),
-        )
+        _worker_session(conn, case)
         row = conn.execute(
-            "select id, matched_supplier_id, amount, currency, bill_date from synced_bill "
-            "where id = %s",
-            (bill,),
+            f"select {', '.join(columns)} from synced_bill where id = %s", (bill,)
         ).fetchone()
-        bill_row = dict(
-            zip(["id", "matched_supplier_id", "amount", "currency", "bill_date"], row, strict=True)
-        )
+        bill_row = dict(zip(columns, row, strict=True))
         MatchingService().match_bill(conn, tenant_id=tenant, bill_row=bill_row)
         conn.commit()
     with psycopg.connect(TEST_DATABASE_URL or "") as conn:
@@ -300,3 +324,112 @@ def test_the_bills_list_names_the_matched_order(case: OrderCase) -> None:
     [item] = [b for b in listing.items if b.id == bill]
     assert (item.matched, item.purchase_order_id, item.purchase_record_id) == (True, order, None)
     assert item.order_number == case.order_numbers[order]
+
+
+_INSERT_AUTOMATIC = (
+    "insert into purchase_bill_match (tenant_id, synced_bill_id, purchase_order_id, match_method) "
+    "values (%s, %s, %s, 'automatic')"
+)
+
+
+@pytest.mark.parametrize("member_role", ["viewer", "approver", "owner"])
+def test_a_member_token_cannot_create_an_automatic_match(case: OrderCase, member_role: str) -> None:
+    """Only the sync worker matches automatically; a match hides the order from reconciliation."""
+    order = _two_line_taxed_order(case)
+    bill = _bill(case, "100.63")
+
+    with psycopg.connect(TEST_DATABASE_URL or "") as conn:
+        _member_session(conn, case, member_role)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(_INSERT_AUTOMATIC, (case.member.tenant_id, bill, order))
+
+
+def test_a_viewer_cannot_delete_an_automatic_match(case: OrderCase) -> None:
+    order = _two_line_taxed_order(case)
+    bill = _bill(case, "100.63")
+    _match(case, bill, order=order, record=None)
+
+    with psycopg.connect(TEST_DATABASE_URL or "") as conn:
+        _member_session(conn, case, "viewer")
+        conn.execute("delete from purchase_bill_match where synced_bill_id = %s", (bill,))
+        conn.commit()
+
+    assert _matches(case, bill) == 1
+
+
+@pytest.mark.parametrize("target", ["cancelled order", "void bill"])
+def test_a_match_to_a_cancelled_order_or_from_a_void_bill_is_refused(
+    case: OrderCase, target: str
+) -> None:
+    order = _two_line_taxed_order(case)
+    bill = _bill(case, "100.63", status="void" if target == "void bill" else "open")
+    if target == "cancelled order":
+        case.cancel(order)
+
+    with psycopg.connect(TEST_DATABASE_URL or "") as conn:
+        _worker_session(conn, case)
+        with pytest.raises(psycopg.errors.CheckViolation):
+            conn.execute(_INSERT_AUTOMATIC, (case.member.tenant_id, bill, order))
+
+
+def test_matching_waits_for_an_order_being_cancelled(case: OrderCase) -> None:
+    """The cancel's trigger can't end a match committed after it ran, so matching must wait."""
+    order = _two_line_taxed_order(case)
+    bill = _bill(case, "100.63")
+
+    with psycopg.connect(TEST_DATABASE_URL or "") as cancelling:
+        _member_session(cancelling, case, "owner")
+        cancelling.execute("set local role ledger_app")  # as the orders service cancels
+        cancelling.execute("update purchase_order set status = 'cancelled' where id = %s", (order,))
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            matching = pool.submit(_run_matching, case, bill)
+            time.sleep(1)  # matching reads the order before the cancel commits
+            cancelling.commit()
+            assert matching.result(timeout=30) is None
+
+    assert _matches(case, bill) == 0
+
+
+def test_a_void_bill_is_not_matched(case: OrderCase) -> None:
+    _two_line_taxed_order(case)
+    bill = _bill(case, "100.63", status="void")
+
+    assert _run_matching(case, bill) is None
+
+
+def test_voiding_a_matched_bill_ends_its_match_and_frees_the_order(case: OrderCase) -> None:
+    order = _two_line_taxed_order(case)
+    voided = _bill(case, "100.63")
+    assert _run_matching(case, voided) == {"purchase_order_id": order, "purchase_record_id": None}
+
+    with psycopg.connect(TEST_DATABASE_URL or "") as conn:
+        _worker_session(conn, case)
+        conn.execute("update synced_bill set provider_status = 'void' where id = %s", (voided,))
+        conn.commit()
+
+    assert _matches(case, voided) == 0
+    [ended] = _ended(case, voided)
+    assert (ended["purchase_order_id"], ended["reason"]) == (str(order), "bill_voided")
+    replacement = _bill(case, "100.63")
+    assert _run_matching(case, replacement) == {
+        "purchase_order_id": order,
+        "purchase_record_id": None,
+    }
+
+
+def test_resolving_an_order_discrepancy_returns_the_orders_total(case: OrderCase) -> None:
+    order = _two_line_taxed_order(case, ordered=date.today() - timedelta(days=40))
+    bill = _bill(case, "100.00")
+    _match(case, bill, order=order, record=None)
+    _reconcile(case)
+    service = ReconciliationService(case.savings._settings)
+    [mismatch] = [
+        d
+        for d in service.list_discrepancies(case.member).items
+        if d.discrepancy_type == "amount_mismatch"
+    ]
+
+    resolved = service.resolve(case.member, discrepancy_id=mismatch.id, note="credit note due")
+
+    detail = resolved["purchase_order_detail"]
+    assert (detail["total_amount"], detail["total_currency"]) == (Decimal("100.63"), "USD")

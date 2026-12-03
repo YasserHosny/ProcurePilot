@@ -137,7 +137,7 @@ class MatchingService:
         Returns the matched purchase_order_id or purchase_record_id if matched, otherwise None.
         """
         supplier_id = bill_row.get("matched_supplier_id")
-        if not supplier_id:
+        if not supplier_id or bill_row.get("provider_status") == "void":
             return None
 
         raw_bill_date = bill_row["bill_date"]
@@ -229,9 +229,28 @@ class MatchingService:
             return None
 
         synced_bill_id = UUID(str(bill_row["id"]))
-        with conn.cursor() as cur:
-            cur.execute(
-                """
+        try:
+            with conn.transaction(), conn.cursor() as cur:
+                self._insert_match(cur, tenant_id, synced_bill_id, matched_id, kinds[matched_id])
+        except psycopg.errors.CheckViolation as exc:
+            # The order was cancelled or withdrawn after the candidates were read
+            # (purchase_bill_match_guard_target waits for it and then refuses).
+            if exc.diag.constraint_name != "purchase_bill_match_target_open":
+                raise
+            return None
+
+        return matched_id
+
+    @staticmethod
+    def _insert_match(
+        cur: psycopg.Cursor[Any],
+        tenant_id: UUID,
+        synced_bill_id: UUID,
+        matched_id: UUID,
+        kind: str,
+    ) -> None:
+        cur.execute(
+            """
                 insert into purchase_bill_match (
                     tenant_id,
                     synced_bill_id,
@@ -250,14 +269,10 @@ class MatchingService:
                     now()
                 )
                 """,
-                {
-                    "tenant_id": tenant_id,
-                    "synced_bill_id": synced_bill_id,
-                    "purchase_order_id": matched_id if kinds[matched_id] == "order" else None,
-                    "purchase_record_id": (
-                        matched_id if kinds[matched_id] == "purchase_record" else None
-                    ),
-                },
-            )
-
-        return matched_id
+            {
+                "tenant_id": tenant_id,
+                "synced_bill_id": synced_bill_id,
+                "purchase_order_id": matched_id if kind == "order" else None,
+                "purchase_record_id": matched_id if kind == "purchase_record" else None,
+            },
+        )

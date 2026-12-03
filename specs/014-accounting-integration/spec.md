@@ -30,7 +30,8 @@ only, with no visibility into what actually gets invoiced or paid."
   An order that is not matched 30 days after its order date is one `unmatched_purchase`, not one
   per line.
 - Q: What happens to a bill's match when its order is cancelled or withdrawn? → A: The match is
-  deleted and the end is audited; the bill is unmatched again and can match on the next sync.
+  deleted and the end is audited; the bill is unmatched again and can match on the next sync. A
+  void bill is never matched, and a bill the provider voids ends its automatic match the same way.
 
 ## User Scenarios & Testing *(mandatory)*
 

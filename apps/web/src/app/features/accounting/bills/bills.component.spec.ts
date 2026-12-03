@@ -208,6 +208,27 @@ describe('BillsComponent (T026)', () => {
       expect(link.nativeElement.getAttribute('href')).toBe('/orders/po-019');
       expect(fixture.debugElement.query(By.css('[data-testid="purchase-record-id"]'))).toBeNull();
     });
+
+    it('names the order without a link for a role that cannot open orders', () => {
+      mockRoleSignal.set('viewer');
+      fixture.detectChanges();
+      httpTestingController.expectOne('/api/v1/accounting/bills?limit=25').flush({
+        items: [
+          {
+            ...mockInitialResponse.items[0],
+            purchase_record_id: null,
+            purchase_order_id: 'po-019',
+            order_number: 'PO-000019',
+          },
+        ],
+        next_cursor: null,
+      });
+      fixture.detectChanges();
+
+      expect(fixture.debugElement.query(By.css('[data-testid="matched-order-link"]'))).toBeNull();
+      const name = fixture.debugElement.query(By.css('[data-testid="matched-order"]'));
+      expect(name.nativeElement.textContent).toContain('Order PO-000019');
+    });
   });
 
   describe('Initial load and render', () => {
