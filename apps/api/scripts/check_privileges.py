@@ -22,6 +22,8 @@ while CI stays green. The checks mirror the schema-wide privilege tests in
    member of ingestion_app, the role the API inserts that row as;
 9. no stored inbound address sits under another workspace's slug. (An address that is merely not
    the one the API would mint is a warning.)
+10. no client role can change an invitation's tenant, address, role or issuer, or delete one, and
+    anon cannot write invitations at all (migration 20261203150000).
 
 Checks 2, 3, 6 and 7 use effective privileges (``has_table_privilege``), so a right reaching a
 client role through PUBLIC or through an inherited role counts the same as a direct grant.
@@ -70,6 +72,10 @@ EMAIL_CONFIG_SERVER_COLUMNS = (
     "created_at",
     "created_by",
 )
+
+
+# member_invitation columns fixed once an invitation is written (migration 20261203150000).
+INVITATION_FIXED_COLUMNS = ("id", "tenant_id", "email", "role", "invited_by", "created_at")
 
 
 def migration_versions(directory: Path) -> set[str]:
@@ -196,6 +202,37 @@ def run(conn: psycopg.Connection[Any], migrations_dir: Path | None) -> tuple[lis
             """,
         ):
             failures.append(f"{role} is a member of ingestion_app, the API's own role")
+
+        for column, role, granted in _rows(
+            cur,
+            f"""
+            select col, r, has_column_privilege(r, 'member_invitation', col, 'UPDATE')
+            from unnest(array[{", ".join(f"'{c}'" for c in INVITATION_FIXED_COLUMNS)}]) col
+            cross join unnest(array['anon', 'authenticated']) r
+            order by 1, 2
+            """,
+        ):
+            if granted:
+                failures.append(f"{role} can UPDATE member_invitation.{column}")
+
+        for (role,) in _rows(
+            cur,
+            """
+            select r from unnest(array['anon', 'authenticated']) r
+            where has_table_privilege(r, 'member_invitation', 'DELETE')
+            order by 1
+            """,
+        ):
+            failures.append(f"{role} can DELETE member_invitation")
+
+        for (role,) in _rows(
+            cur,
+            """
+            select 'anon' where has_table_privilege('anon', 'member_invitation', 'INSERT')
+               or has_any_column_privilege('anon', 'member_invitation', 'INSERT')
+            """,
+        ):
+            failures.append(f"{role} can INSERT into member_invitation")
 
         # Stored addresses. One whose local part is another workspace's slug would take that
         # workspace's inbound mail: a failure. Any other address the API would not have minted

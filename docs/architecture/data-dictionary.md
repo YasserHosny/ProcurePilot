@@ -94,9 +94,17 @@ Constraints and access:
 - Unique `token_hash`.
 - Partial unique `(tenant_id, lower(email)) where status = 'pending'`: one open invitation per
   address per workspace.
-- RLS is enabled and forced with tenant-claim `USING` and `WITH CHECK` policies.
+- RLS is enabled and forced. Since migration `20261203150000` every policy requires an active
+  owner of the workspace, read from the live membership (`current_membership_role()`), not the
+  token: owners read, issue, re-send and revoke; other members see no invitations. An issued
+  invitation's `invited_by` is the caller's own membership and its status starts `pending`.
+- `authenticated` holds SELECT, a column INSERT grant (`tenant_id`, `email`, `display_name`,
+  `role`, `token_hash`, `invited_by`, `expires_at`, `status`) and a column UPDATE grant
+  (`token_hash`, `expires_at`, `status`, which may only become `pending` or `revoked`). No client
+  role can change an invitation's tenant, address, role or issuer, or delete one.
 - Acceptance and token lookup use security-definer functions because an invitee may not yet hold
-  a tenant claim for the target workspace.
+  a tenant claim for the target workspace. `accept_member_invitation` creates the membership only
+  while the invitation's issuer is still an active owner of the workspace.
 
 ## `AuditEvent`
 

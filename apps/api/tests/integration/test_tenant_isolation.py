@@ -4037,3 +4037,239 @@ def test_a_submitted_order_with_evidence_cannot_go_back_to_draft(
         with pytest.raises(psycopg.errors.RestrictViolation, match="evidence"):
             cur.execute("update purchase_order set status = 'draft' where id = %s", (order_id,))
         conn.rollback()
+
+
+# member_invitation is written only by a live owner of the workspace (PPS-258). The API's
+# invitation routes are owner-only, but they write through PostgREST with the caller's own token,
+# so the database must hold the same line for a token used directly. Acceptance re-checks that
+# the invitation's issuer is still an active owner.
+
+
+def _member(cur: psycopg.Cursor, workspace: Workspace, *, role: str) -> tuple[UUID, UUID, str]:
+    """Add an active member (as the database owner); return (user_id, membership_id, claims)."""
+    user_id, membership_id = uuid4(), uuid4()
+    email = f"member-{user_id.hex[:8]}@example.test"
+    cur.execute("insert into auth.users (id,email) values (%s,%s)", (user_id, email))
+    cur.execute(
+        "insert into membership (id,tenant_id,user_id,email,role) values (%s,%s,%s,%s,%s)",
+        (membership_id, workspace.tenant_id, user_id, email, role),
+    )
+    claims = json.dumps(
+        {
+            "sub": str(user_id),
+            "tenant_id": str(workspace.tenant_id),
+            "role": "authenticated",
+            "member_role": role,
+        }
+    )
+    return user_id, membership_id, claims
+
+
+def _act_with_claims(cur: psycopg.Cursor, claims: str) -> None:
+    cur.execute("set local role authenticated")
+    cur.execute("select set_config('request.jwt.claims', %s, true)", (claims,))
+
+
+_API_INVITATION_INSERT = (
+    # The columns the API sends (modules/members/invitations.py, issue).
+    "insert into member_invitation "
+    "(tenant_id,email,display_name,role,token_hash,invited_by,expires_at,status) "
+    "values (%s,%s,null,%s,%s,%s,now() + interval '7 days','pending') returning id"
+)
+
+
+def _pending_invitation(cur: psycopg.Cursor, workspace: Workspace, *, invited_by: UUID) -> UUID:
+    """Seed a pending buyer invitation (as the database owner)."""
+    cur.execute(
+        _API_INVITATION_INSERT,
+        (
+            workspace.tenant_id,
+            f"invitee-{uuid4().hex[:8]}@example.test",
+            "buyer",
+            uuid4().hex,
+            invited_by,
+        ),
+    )
+    return cur.fetchone()[0]
+
+
+@pytest.mark.parametrize("role", ["buyer", "approver", "viewer"])
+def test_a_non_owner_cannot_issue_an_invitation(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+    role: str,
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _user, membership_id, claims = _member(cur, alpha, role=role)
+        _act_with_claims(cur, claims)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(
+                _API_INVITATION_INSERT,
+                (
+                    alpha.tenant_id,
+                    "second-account@example.test",
+                    "owner",
+                    uuid4().hex,
+                    membership_id,
+                ),
+            )
+
+
+@pytest.mark.parametrize("role", ["buyer", "approver", "viewer"])
+def test_a_non_owner_cannot_see_or_change_invitations(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+    role: str,
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        invitation_id = _pending_invitation(cur, alpha, invited_by=alpha.membership_id)
+        _user, _membership, claims = _member(cur, alpha, role=role)
+        _act_with_claims(cur, claims)
+        cur.execute("select count(*) from member_invitation where id = %s", (invitation_id,))
+        assert cur.fetchone()[0] == 0
+        cur.execute(
+            "update member_invitation set token_hash = %s, expires_at = now() + interval '30 days' "
+            "where id = %s",
+            (uuid4().hex, invitation_id),
+        )
+        assert cur.rowcount == 0
+        cur.execute(
+            "update member_invitation set status = 'revoked' where id = %s", (invitation_id,)
+        )
+        assert cur.rowcount == 0
+
+
+@pytest.mark.parametrize(
+    "assignment",
+    [
+        "role = 'owner'",
+        "email = 'someone-else@example.test'",
+        "tenant_id = tenant_id",
+        "invited_by = invited_by",
+    ],
+)
+def test_an_owner_cannot_rewrite_who_or_what_an_invitation_is_for(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+    assignment: str,
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        invitation_id = _pending_invitation(cur, alpha, invited_by=alpha.membership_id)
+        act_as(cur, alpha)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(
+                f"update member_invitation set {assignment} where id = %s", (invitation_id,)
+            )
+
+
+def test_no_client_role_can_delete_an_invitation(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        invitation_id = _pending_invitation(cur, alpha, invited_by=alpha.membership_id)
+        act_as(cur, alpha)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute("delete from member_invitation where id = %s", (invitation_id,))
+
+
+def test_an_owner_cannot_record_someone_else_as_the_inviter(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _user, colleague_id, _claims = _member(cur, alpha, role="owner")
+        act_as(cur, alpha)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(
+                _API_INVITATION_INSERT,
+                (alpha.tenant_id, "invitee@example.test", "buyer", uuid4().hex, colleague_id),
+            )
+
+
+def test_a_demoted_owner_with_an_owner_token_cannot_issue_an_invitation(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """The role comes from the live membership, not the token's member_role claim."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _user, membership_id, claims = _member(cur, alpha, role="owner")
+        cur.execute("update membership set role = 'buyer' where id = %s", (membership_id,))
+        _act_with_claims(cur, claims)  # the token still says owner
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(
+                _API_INVITATION_INSERT,
+                (
+                    alpha.tenant_id,
+                    "second-account@example.test",
+                    "owner",
+                    uuid4().hex,
+                    membership_id,
+                ),
+            )
+
+
+def test_an_owner_can_still_issue_list_rotate_and_revoke_invitations(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        act_as(cur, alpha)
+        cur.execute(
+            _API_INVITATION_INSERT,
+            (alpha.tenant_id, "new-buyer@example.test", "buyer", uuid4().hex, alpha.membership_id),
+        )
+        invitation_id = cur.fetchone()[0]
+        cur.execute(
+            "select id from member_invitation where status = 'pending' and id = %s",
+            (invitation_id,),
+        )
+        assert cur.fetchone() is not None
+        cur.execute(
+            "update member_invitation set token_hash = %s, expires_at = now() + interval '7 days' "
+            "where id = %s and status = 'pending'",
+            (uuid4().hex, invitation_id),
+        )
+        assert cur.rowcount == 1
+        cur.execute(
+            "update member_invitation set status = 'revoked' where id = %s and status = 'pending'",
+            (invitation_id,),
+        )
+        assert cur.rowcount == 1
+
+
+def test_accepting_an_invitation_whose_inviter_is_not_an_active_owner_is_refused(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _user, buyer_id, _claims = _member(cur, alpha, role="buyer")
+        token_hash = uuid4().hex
+        email = f"escalation-{uuid4().hex[:8]}@example.test"
+        cur.execute(_API_INVITATION_INSERT, (alpha.tenant_id, email, "owner", token_hash, buyer_id))
+        invitee = uuid4()
+        cur.execute("insert into auth.users (id,email) values (%s,%s)", (invitee, email))
+        cur.execute("select accept_member_invitation(%s, %s, %s)", (token_hash, invitee, email))
+        assert cur.fetchone()[0] is None
+        cur.execute(
+            "select count(*) from membership where tenant_id = %s and user_id = %s",
+            (alpha.tenant_id, invitee),
+        )
+        assert cur.fetchone()[0] == 0
+
+
+def test_accepting_an_owner_issued_invitation_still_works(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        token_hash = uuid4().hex
+        email = f"welcome-{uuid4().hex[:8]}@example.test"
+        cur.execute(
+            _API_INVITATION_INSERT,
+            (alpha.tenant_id, email, "buyer", token_hash, alpha.membership_id),
+        )
+        invitee = uuid4()
+        cur.execute("insert into auth.users (id,email) values (%s,%s)", (invitee, email))
+        cur.execute("select accept_member_invitation(%s, %s, %s)", (token_hash, invitee, email))
+        assert cur.fetchone()[0] is not None

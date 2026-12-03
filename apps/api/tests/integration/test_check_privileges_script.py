@@ -181,3 +181,34 @@ def test_a_stored_address_under_another_workspaces_slug_is_reported() -> None:
         f"tenant_email_config for workspace {holder.tenant_id} holds an address under another "
         "workspace's slug"
     ) in failures
+
+
+@pytest.mark.parametrize("column", ["tenant_id", "email", "role", "invited_by", "created_at"])
+def test_a_client_update_grant_on_a_fixed_invitation_column_is_reported(column: str) -> None:
+    with connect(TEST_DATABASE_URL) as conn:
+        try:
+            conn.execute(f"grant update ({column}) on member_invitation to authenticated")
+            failures, _warnings = run(conn, None)
+        finally:
+            conn.rollback()
+    assert f"authenticated can UPDATE member_invitation.{column}" in failures
+
+
+def test_a_client_delete_grant_on_invitations_is_reported() -> None:
+    with connect(TEST_DATABASE_URL) as conn:
+        try:
+            conn.execute("grant delete on member_invitation to authenticated")
+            failures, _warnings = run(conn, None)
+        finally:
+            conn.rollback()
+    assert "authenticated can DELETE member_invitation" in failures
+
+
+def test_an_anon_insert_grant_on_invitations_is_reported() -> None:
+    with connect(TEST_DATABASE_URL) as conn:
+        try:
+            conn.execute("grant insert (email) on member_invitation to anon")
+            failures, _warnings = run(conn, None)
+        finally:
+            conn.rollback()
+    assert "anon can INSERT into member_invitation" in failures
