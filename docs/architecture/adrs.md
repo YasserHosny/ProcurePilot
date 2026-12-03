@@ -315,6 +315,22 @@
     a response-window cutoff (e.g. the RFQ's needed-by date) is the likely follow-on.
   - Fuller autonomy — auto-matching quotations whose extraction was fully high-confidence and
     reconciled, without human review — remains a separate, explicit product decision.
+- **Amended 2026-12-03 (owner decision, PPS-148):** a guardrail converted the RFQ as soon as its replies
+  were matched, and a converted RFQ can't be split (spec 024), so on a workspace with a guardrail the split
+  was unreachable, and its saving with it (SAR 74 on SAR 4,137 in the round-1 re-walk). The guardrail now
+  **holds when a split is cheaper**. Before firing, it compares the best single qualifying reply's landed
+  total with the split, each RFQ line at its lowest landed cost across the settled replies, from the same
+  `current_landed_cost` the Responses grid shows. If the split saves more than the guardrail's threshold,
+  a new per-guardrail percentage of the best single total (proposed default 1%; empty means off), it
+  does not fire. The RFQ stays open and Responses gives the reason next to «Split between suppliers». When
+  any reply carries supplier terms (minimum order, delivery fee), the per-line comparison is unreliable and
+  the hold is skipped. This follows the settled-response-set reasoning above: don't auto-prepare ahead of
+  a cheaper option. Rejected: accepting the gap (weakens proven savings where automation is on), letting
+  the guardrail prepare the split (more autonomy over money; spec 024 kept it out), and reopening an RFQ
+  when its guardrail draft is withdrawn (breaks ADR-023's convert-once rule). Decided the same day, as a
+  separate change (PPS-244): the guardrail will also wait until every recipient the RFQ was sent to has
+  replied, or its needed-by date has passed. It now fires on the first reply when `min_response_count`
+  is 1, and that is the response-window cutoff the consequences above anticipated.
 
 ## ADR-020 — Quantities and Estimates Are in the Purchasing Unit (Pack), Not the Base Unit
 
