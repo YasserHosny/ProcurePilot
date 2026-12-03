@@ -9,7 +9,9 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validat
 from procurepilot_api.modules.quotations.schemas import QuotationStatus
 
 RfqStatus = Literal["draft", "sent", "responded", "expired", "converted", "cancelled"]
-RfqRecipientStatus = Literal["draft", "sent", "failed"]
+# manual: added to the RFQ by linking their quote (spec 026); never emailed or reminded.
+RfqRecipientStatus = Literal["draft", "sent", "failed", "manual"]
+RfqResponseSource = Literal["email_thread", "member_link"]
 
 
 class Rfq(BaseModel):
@@ -156,6 +158,10 @@ class RfqResponseComparison(BaseModel):
     # The supplier has a delivery fee, minimum order or quantity tiers in force; the split
     # prices those, a per-product comparison cannot.
     supplier_terms_apply: bool = False
+    quote_expiry_date: date | None = None
+    # The landed cost of an RFQ product on this reply has lapsed, so the comparison and the
+    # split leave it out (PPS-241).
+    quote_expired: bool = False
 
 
 class RfqResponseComparisonList(BaseModel):
@@ -264,3 +270,40 @@ class RfqDetail(BaseModel):
     rfq: Rfq
     lines: list[RfqLine]
     recipients: list[RfqRecipient]
+
+
+class RfqLink(BaseModel):
+    """The RFQ a quotation answers (spec 026)."""
+
+    rfq_id: UUID
+    reference_number: int
+    sent_at: datetime | None = None
+    source: RfqResponseSource
+    # A member link, and the quotation is not yet authorized.
+    editable: bool
+    # This request added the supplier to the RFQ as a manual recipient.
+    recipient_added: bool = False
+
+
+class LinkableRfqItems(BaseModel):
+    first_items: list[str]
+    item_count: int
+
+
+class LinkableRfq(BaseModel):
+    """An RFQ a quote from one supplier can be linked to: the upload and review pickers."""
+
+    rfq_id: UUID
+    reference_number: int
+    sent_at: datetime | None = None
+    needed_by_date: date
+    effective_status: Literal["sent", "responded", "expired"]
+    item_summary: LinkableRfqItems
+    supplier_is_recipient: bool
+    supplier_has_reply: bool
+    # The only RFQ where the supplier is a recipient with no reply yet; at most one per list.
+    suggested: bool = False
+
+
+class LinkableRfqList(BaseModel):
+    items: list[LinkableRfq]

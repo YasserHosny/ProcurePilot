@@ -395,11 +395,11 @@ const DATA = [
       {t:"Integration coverage", d:"Share of quotations sourced from an integration vs. manual upload."},
     ]},
     { name:"Email Forwarding Setup", route:"/ingestion/email-config", features:[
-      {t:"Domain allowlist", d:"Empty = accept all; once set, unapproved domains are rejected."},
-      {t:"SPF/DKIM verification", d:"Confirms inbound mail genuinely came from the sender's domain."},
+      {t:"Domain allowlist", d:"Empty = accept all; once set, emails from unapproved domains are dropped and do not appear in the log."},
+      {t:"SPF/DKIM setting", d:"Shows the stored SPF/DKIM setting; it is not enforced yet, so inbound mail is not checked."},
     ]},
     { name:"Email Ingestion Log", route:"/ingestion/email-log", features:[
-      {t:"Full inbound audit", d:"Every email received, matched or rejected, with a reason."},
+      {t:"Inbound audit", d:"One row per processed email, matched or rejected, with a reason. Emails dropped on arrival (disabled, allowlist, daily limit, too large), unreadable emails and repeat copies are not listed."},
     ]},
     { name:"Capture a Quotation", route:"/ingestion/capture", features:[
       {t:"Camera or upload", d:"Photo a paper quote on mobile, or drop a file on desktop."},

@@ -315,6 +315,22 @@
     a response-window cutoff (e.g. the RFQ's needed-by date) is the likely follow-on.
   - Fuller autonomy — auto-matching quotations whose extraction was fully high-confidence and
     reconciled, without human review — remains a separate, explicit product decision.
+- **Amended 2026-12-03 (owner decision, PPS-148):** a guardrail converted the RFQ as soon as its replies
+  were matched, and a converted RFQ can't be split (spec 024), so on a workspace with a guardrail the split
+  was unreachable, and its saving with it (SAR 74 on SAR 4,137 in the round-1 re-walk). The guardrail now
+  **holds when a split is cheaper**. Before firing, it compares the best single qualifying reply's landed
+  total with the split, each RFQ line at its lowest landed cost across the settled replies, from the same
+  `current_landed_cost` the Responses grid shows. If the split saves more than the guardrail's threshold,
+  a new per-guardrail percentage of the best single total (proposed default 1%; empty means off), it
+  does not fire. The RFQ stays open and Responses gives the reason next to «Split between suppliers». When
+  any reply carries supplier terms (minimum order, delivery fee), the per-line comparison is unreliable and
+  the hold is skipped. This follows the settled-response-set reasoning above: don't auto-prepare ahead of
+  a cheaper option. Rejected: accepting the gap (weakens proven savings where automation is on), letting
+  the guardrail prepare the split (more autonomy over money; spec 024 kept it out), and reopening an RFQ
+  when its guardrail draft is withdrawn (breaks ADR-023's convert-once rule). Decided the same day, as a
+  separate change (PPS-244): the guardrail will also wait until every recipient the RFQ was sent to has
+  replied, or its needed-by date has passed. It now fires on the first reply when `min_response_count`
+  is 1, and that is the response-window cutoff the consequences above anticipated.
 
 ## ADR-020 — Quantities and Estimates Are in the Purchasing Unit (Pack), Not the Base Unit
 
@@ -645,3 +661,59 @@
   holds for every path, not just the API's. The same migration binds attachment paths to their own
   submission, requires live membership for own-feedback access, and forces `created_at` to the
   database's time; the member service writes its audit events on the submission's own transaction.
+
+## ADR-028 — A Member Links a Quotation to Its RFQ Only Through Definer Functions
+
+- **Status:** Accepted (2026-12-03, spec 026 / PPS-246; owner decisions 2026-12-03)
+- **Context:** An RFQ reply (`rfq_response`) was created only by the ingestion worker, as
+  `service_role`, when an inbound email threaded onto an RFQ recipient's message. Client writes on
+  `rfq_response` were revoked on purpose (20261018000009). A quote that reached the buyer outside the
+  thread — a WhatsApp photo, a PDF forwarded from their own inbox — could be uploaded and reviewed,
+  but never became one of the RFQ's replies: it was left out of Responses, RFQ-aware matching
+  (spec 023), the guardrail (ADR-019) and the split (spec 024), and the supplier still read as
+  "no reply". Recipient insert and delete are creator-only under RLS, so an owner couldn't add a
+  supplier to a buyer's RFQ either.
+- **Options considered:**
+  1. An insert policy with `WITH CHECK` on `rfq_response`. Rejected: a client could then insert a
+     reply for any quotation it can see, and the recipient and RFQ-status side effects would rest on
+     the API.
+  2. `service_role` writes from the API. Rejected: tenancy belongs in the database (constitution V);
+     a request running as `service_role` bypasses RLS.
+  3. A boolean `added_manually` beside status `sent` for a supplier added by a link. Rejected: `sent`
+     would then be false, and every reader of `sent` (reminders, delivered counts) would need a
+     second check.
+- **Decision:**
+  - **Two SECURITY DEFINER functions are the only member write path:** `link_quotation_to_rfq` and
+    `unlink_quotation_from_rfq` (migration 20261203100000), with a pinned search path and the
+    caller's tenant on every table they touch. Callers: an active owner, or the buyer who created
+    the RFQ (the cancel and reminder rule, ADR-026). Each takes the RFQ's preparation lock
+    (`rfq-prepare:<tenant>:<rfq>`), so a link can't interleave with prepare, split or cancel.
+  - **A reply records how it arrived:** `rfq_response.source` is `email_thread` or `member_link`,
+    with `linked_by_membership_id` for a member link. Only member links can be moved or removed, and
+    only while the quotation is in review; after authorize the link is fixed, because matching has
+    run against that RFQ (re-linking would need supersession, ADR-022). A supplier change on a
+    member-linked quote removes the link; on an emailed reply it is refused (the thread fixes the
+    supplier; owner, 2026-12-03).
+  - **Linkable RFQs:** stored status `sent` or `responded`, including past the needed-by date (a late
+    emailed reply is accepted too). Draft, converted and cancelled RFQs are refused.
+  - **A supplier the RFQ wasn't sent to** becomes a recipient with status `manual`: never emailed,
+    never reminded. Send (draft/failed only) and reminders (`sent` only) skip it with no code change.
+    The client recipient policies refuse to create, change or remove a `manual` row; unlinking the
+    last reply removes it.
+  - **One RFQ per quotation:** unique `(tenant_id, quotation_id)` on `rfq_response`.
+  - **The functions write their own side effects**, in the same transaction:
+    `rfq.response_linked`, `rfq.response_unlinked` and `rfq.recipient_added_manually`, and, when a
+    reply leaves an RFQ, a guardrail re-evaluation job for it (the job carries the RFQ; the worker
+    checks it against the job's tenant). They are exposed to members, so a direct call skips
+    nothing, and nothing is left to do after commit. A repeated link to the same RFQ changes and
+    writes nothing.
+  - **Ordering:** each function locks the quotation row first, then the RFQ's preparation lock and
+    row lock, so it runs after (and sees) another link of the same quotation, the quotation's
+    confirmation, a prepare, a split or `cancel_rfq`.
+  - **Client guards on what a reply hangs on:** a recipient's tenant, RFQ and supplier can't be
+    changed, and a recipient or an RFQ with a reply can't be deleted, by a client role. This also
+    closes the same gap for emailed replies, which a creator could delete or re-point before.
+- **Consequences:** a linked reply behaves like an emailed one everywhere downstream with no reader
+  changes. `rfq_recipient.status` has a fourth value that RFQ screens must show («Added manually»).
+  The functions bypass RLS like every definer here (20260915000005), so their tenant pinning is
+  covered by isolation tests (`test_rfq_link.py`, `test_rfq_isolation.py`).

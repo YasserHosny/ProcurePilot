@@ -39,3 +39,4 @@ def enqueue_guardrail_evaluation(
         logger.exception(
             "Failed to enqueue guardrail evaluation for quotation %s", quotation_id
         )
+
