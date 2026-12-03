@@ -1,0 +1,117 @@
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page } from '@playwright/test';
+
+import {
+  apiAsUser,
+  createIsolatedWorkspace,
+  createTestProduct,
+  createTestSupplier,
+  signIn,
+  type Credentials,
+} from './support/api';
+import { openAsyncSelect } from './support/select';
+
+/**
+ * Spec 026 (T036): the RFQ link on the upload page and in quotation review meets WCAG 2.1 AA in
+ * English and Arabic (RTL), with a supplier chosen, an RFQ preselected, and a quote linked.
+ */
+
+const WCAG_21_AA = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
+
+async function scan(page: Page) {
+  return new AxeBuilder({ page }).withTags(WCAG_21_AA).exclude('.nav-item.disabled').analyze();
+}
+
+function describeViolations(results: Awaited<ReturnType<typeof scan>>): string {
+  return results.violations
+    .map((v) => `${v.id} (${v.impact}): ${v.help} — ${v.nodes.length} node(s)`)
+    .join('\n');
+}
+
+async function signInUi(page: Page, creds: Credentials): Promise<void> {
+  await page.context().clearCookies();
+  await page.goto('/auth/sign-in');
+  await page.evaluate(() => localStorage.clear());
+  await page.fill('input[formControlName="email"]', creds.ownerEmail);
+  await page.fill('input[formControlName="password"]', creds.ownerPassword);
+  await page.click('button[type="submit"]');
+  await page.waitForURL('**/home');
+}
+
+async function seedRfq(creds: Credentials, stamp: string): Promise<{ supplierName: string }> {
+  const token = await signIn(creds.ownerEmail, creds.ownerPassword);
+  const product = await createTestProduct(token, {
+    tenant_name: `Basmati rice ${stamp}`,
+    base_unit: 'kilogram',
+    pack_count: 1,
+    unit_size: '10',
+  });
+  const supplier = await createTestSupplier(token, `Al Dhahabi Catering ${stamp}`);
+  await apiAsUser(token, 'PATCH', `/suppliers/${supplier.id}`, {
+    contact_email: `dhahabi_${stamp}@example.test`,
+  });
+  const neededBy = new Date(Date.now() + 7 * 86_400_000).toISOString().split('T')[0]!;
+  const created = await apiAsUser<{ rfq: { id: string } }>(
+    token,
+    'POST',
+    '/rfq',
+    {
+      lines: [{ workspace_product_id: product.id, quantity: '25' }],
+      recipient_supplier_ids: [supplier.id],
+      needed_by_date: neededBy,
+    },
+    { 'Idempotency-Key': crypto.randomUUID() },
+  );
+  await apiAsUser(token, 'POST', `/rfq/${created.rfq.id}/send`, {}, {
+    'Idempotency-Key': crypto.randomUUID(),
+  });
+  return { supplierName: supplier.name };
+}
+
+for (const locale of ['en', 'ar'] as const) {
+  test(`the RFQ link on upload and in review has no WCAG 2.1 AA violations (${locale}) @a11y`, async ({
+    page,
+  }) => {
+    const stamp = `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+    const creds = await createIsolatedWorkspace();
+    const { supplierName } = await seedRfq(creds, stamp);
+    await signInUi(page, creds);
+    if (locale === 'ar') {
+      await page.click('.account-btn');
+      await page.click('button:has-text("العربية")');
+    }
+
+    await page.goto('/quotations/upload');
+    if (locale === 'ar') {
+      await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+    }
+    await openAsyncSelect(page, page.getByTestId('upload-supplier-select'));
+    await page.locator('mat-option', { hasText: supplierName }).click();
+    await expect(page.getByTestId('rfq-link-selected')).toBeVisible();
+    const upload = await scan(page);
+    expect(upload.violations, describeViolations(upload)).toEqual([]);
+
+    const linked = page.waitForResponse(
+      (resp) => resp.request().method() === 'PUT' && resp.url().includes('/rfq-link'),
+    );
+    await page.setInputFiles('input.file-input', {
+      name: `IMG-${stamp}-WA0012.jpg`,
+      mimeType: 'image/jpeg',
+      buffer: Buffer.concat([
+        Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
+        Buffer.from(`a11y ${stamp}`),
+        Buffer.from([0xff, 0xd9]),
+      ]),
+    });
+    const startUpload = page.locator('.start-upload-btn');
+    if (await startUpload.isVisible()) {
+      await startUpload.click();
+    }
+    const quotationId = ((await linked).url().match(/quotations\/([0-9a-f-]{36})/) ?? [])[1]!;
+
+    await page.goto(`/quotations/${quotationId}/review`);
+    await expect(page.getByTestId('rfq-link-current')).toBeVisible({ timeout: 15000 });
+    const review = await scan(page);
+    expect(review.violations, describeViolations(review)).toEqual([]);
+  });
+}

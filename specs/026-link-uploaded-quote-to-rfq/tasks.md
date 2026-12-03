@@ -238,14 +238,19 @@ links. Supplier change rules (R6, owner-confirmed).
 
 ## Phase 7: Polish
 
-- [ ] T034 [P] (ADR-028 and the data dictionary landed with Phase 2; recheck after US1–US4) Add ADR-028 «A member can link a quotation to an RFQ through definer functions» to
+- [x] T034 [P] (ADR-028 and the data dictionary landed with Phase 2; recheck after US1–US4) Add ADR-028 «A member can link a quotation to an RFQ through definer functions» to
   `docs/architecture/adrs.md` (R1, R5, R6, R7), and update `RfqResponse` and `RfqRecipient` in
   `docs/architecture/data-dictionary.md`.
-- [ ] T035 [P] Add the new paths to `specs/021-rfq-sourcing-autonomy/contracts/rfq-responses.openapi.yaml`'s
+  ADR-028 (with the keyed-retry, supplier-change and editable rules) and the data dictionary (`RfqResponse`,
+  `RfqRecipient`, `RfqLinkRequest`) landed with Phase 2 and US1; rechecked against the merged code.
+- [x] T035 [P] Add the new paths to `specs/021-rfq-sourcing-autonomy/contracts/rfq-responses.openapi.yaml`'s
   response schema note (source, linked_by_name) so the older contract doesn't contradict the new one.
-- [ ] T036 [P] Add the upload and review screens with a link to the `@a11y` E2E specs
+  `source` and `linked_by_name` added to the 021 `RfqResponseComparison` schema.
+- [x] T036 [P] Add the upload and review screens with a link to the `@a11y` E2E specs
   (`apps/web/tests/e2e/rfq-a11y.spec.ts` or a new `rfq-link-a11y.spec.ts`); zero axe violations, both
   directions.
+  New `rfq-link-a11y.spec.ts`: upload with a supplier chosen and an RFQ preselected, and review with a linked quote,
+  in English and Arabic (RTL).
 - [ ] T037 Run the full gates: `pnpm lint`, `pnpm test:api`, `pnpm test:web`, `pnpm test:isolation`, the
   targeted Playwright specs; then `debate-review --local` before the PR.
 - [ ] T038 Live run on hosted per quickstart.md (after the migration is applied); save screenshots and a
