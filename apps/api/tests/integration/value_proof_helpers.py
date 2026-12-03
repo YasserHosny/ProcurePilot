@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID
 
@@ -43,13 +43,26 @@ def record_purchase(
     return outcome.saving_record
 
 
+def period_around_today() -> tuple[date, date]:
+    """A reporting period that holds whatever a fixture records now or in the last few days.
+
+    The savings and purchases readers keep a row when `recorded_at::date` falls inside the
+    period, and the fixtures record their rows at now(), so a fixed calendar year stops matching
+    them the day that year ends. The 30 days either side also make the period indifferent to the
+    database session's timezone and to a run that crosses midnight.
+    """
+    today = datetime.now(UTC).date()
+    return today - timedelta(days=30), today + timedelta(days=30)
+
+
 def export_request(*, supplier_id: UUID | None = None) -> ExportCreate:
+    period_start, period_end = period_around_today()
     return ExportCreate(
         kind="savings_ledger",
         format="xlsx",
         filters=ExportFilters(
-            period_start=date(2026, 1, 1),
-            period_end=date(2026, 12, 31),
+            period_start=period_start,
+            period_end=period_end,
             supplier_id=supplier_id,
         ),
     )

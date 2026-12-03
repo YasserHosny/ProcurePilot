@@ -13,7 +13,12 @@ from integration.smart_compare_helpers import (
     committed_smart_context,
     settings_for_test_db,
 )
-from integration.value_proof_helpers import export_request, fetch_export_jobs, record_purchase
+from integration.value_proof_helpers import (
+    export_request,
+    fetch_export_jobs,
+    period_around_today,
+    record_purchase,
+)
 from procurepilot_api.errors import NotFoundError, ServiceUnavailableError
 from procurepilot_api.modules.exports import service as export_service_module
 from procurepilot_api.modules.exports.service import ExportService
@@ -67,6 +72,7 @@ def test_verified_savings_export_query_excludes_pending_and_handles_empty_period
         verified = record_purchase(service, context, actual="8.0000")
         service.verify_saving(member=context.member, saving_id=verified.id)
         record_purchase(service, context, actual="9.0000")
+        period_start, period_end = period_around_today()
 
         with _authenticated_db(settings, context.member) as conn:
             rows = export_worker._fetch_report_rows(
@@ -74,8 +80,8 @@ def test_verified_savings_export_query_excludes_pending_and_handles_empty_period
                 tenant_id=context.workspace.tenant_id,
                 kind="savings_ledger",
                 filters={
-                    "period_start": "2026-01-01",
-                    "period_end": "2026-12-31",
+                    "period_start": period_start.isoformat(),
+                    "period_end": period_end.isoformat(),
                     "supplier_id": None,
                     "branch_id": None,
                 },
