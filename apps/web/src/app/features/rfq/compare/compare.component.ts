@@ -387,6 +387,22 @@ export class CompareComponent implements OnInit, OnChanges {
     }) : null;
   }
 
+  /** Why an expired reply has no landed-cost marks: its quote lapsed, so its costs are left out (PPS-241). */
+  quoteExpiredNote(response: RfqResponseComparison): string | null {
+    if (!response.quote_expired || response.quotation_status === 'refused') {
+      return null;
+    }
+    const note = response.quote_expiry_date
+      ? this.translate.instant('rfq.compare.quoteExpired', {
+        date: this.formatService.formatDate(response.quote_expiry_date),
+      })
+      : this.translate.instant('rfq.compare.quoteExpiredUndated');
+    // One unpriced reply hides the Lowest landed cost marks on every card; say so where it happens.
+    return this.lowestLinePriceKeys().size === 0
+      ? `${note} ${this.translate.instant('rfq.compare.quoteExpiredNoMarks')}`
+      : note;
+  }
+
   /** Which replies are cheapest, and on which figure: landed totals, or the printed ones as a fallback. */
   private readonly lowestTotal = computed<{ ids: Set<string>; basis: 'landed' | 'printed' | null }>(() => {
     const replies = this.responses().filter(

@@ -1809,11 +1809,11 @@ daily quota, and current daily consumption counter.
 | `tenant_id` | uuid | Required FK -> Tenant (`tenant.id`, `on delete cascade`); RLS key. Unique `(tenant_id)` enforces one config per workspace |
 | `forwarding_address` | text | Required, unique (`tenant_email_config_address_key`). Format validated by regex `check (forwarding_address ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$')` |
 | `enabled` | boolean | Required, default `true`. Tenant owner toggle to enable or disable inbound email processing |
-| `domain_allowlist` | text[] | Nullable. Optional array of allowed sender domains; if non-empty, emails from unlisted domains are rejected |
+| `domain_allowlist` | text[] | Nullable. Optional array of allowed sender domains; if non-empty, the webhook drops emails from unlisted domains before any job, log row or audit event is written, so they never appear in `ingestion_email_log` |
 | `daily_limit` | integer | Required, default `100`, `check (daily_limit between 1 and 10000)`. Max inbound emails allowed per calendar day |
 | `daily_count` | integer | Required, default `0`, `check (daily_count >= 0)`. Count of emails accepted on `daily_count_date` |
 | `daily_count_date` | date | Required, default `current_date`. Anchor date for the daily rate limit counter |
-| `spf_dkim_required` | boolean | Required, default `false`. When true, inbound emails lacking passing SPF/DKIM verification are rejected |
+| `spf_dkim_required` | boolean | Required, default `false`. Stored and shown only: nothing in the ingestion path reads it, so inbound emails are not checked against SPF or DKIM whatever its value |
 | `created_at` / `updated_at` | timestamptz | Audit fields, default `now()` |
 | `created_by` | uuid | Required composite FK -> Membership `(tenant_id, id)` (`tenant_email_config_created_by_fkey`) |
 
@@ -1827,9 +1827,15 @@ testability across local, CI, and staging environments where the domain is dynam
 
 ### `IngestionEmailLog`
 
-Metadata and audit record for every inbound email processed for a workspace (table `ingestion_email_log`).
-Enforces per-tenant RFC 5322 Message-ID deduplication, attachment counting, and records supplier identification
-provenance.
+Metadata and audit record for every inbound email the email ingestion worker processes for a workspace (table
+`ingestion_email_log`). Enforces per-tenant RFC 5322 Message-ID deduplication, attachment counting, and records
+supplier identification provenance.
+
+The worker writes the row, not the webhook. Emails the webhook drops (unknown address, ingestion disabled, sender
+domain not on the allowlist, daily limit reached, oversized) never reach the worker and have no row here; neither
+does an email the worker cannot parse (no `Message-ID` or no `From` address). There is one row per `Message-ID`: a
+repeat delivery leaves the existing row unchanged (a `failed` row is retried in place), so no code path writes the
+`duplicate` status today. See `POST /webhooks/inbound-email` in the API specification.
 
 | Field | Type | Notes |
 |---|---|---|
@@ -1841,15 +1847,15 @@ provenance.
 | `subject` | text | Nullable. Email subject line |
 | `in_reply_to` | text | Nullable. In-Reply-To header used for threading correlation |
 | `references_list` | text[] | Required, default `'{}'`. Array of Message-IDs from the References header |
-| `received_at` | timestamptz | Required, default `now()`. Ingestion timestamp recorded by inbound webhook |
+| `received_at` | timestamptz | Required, default `now()`. Set when the worker inserts the row, so it is the processing time, not the moment the webhook accepted the email |
 | `processed_at` | timestamptz | Nullable. Timestamp when pipeline execution finished |
 | `status` | enum `ingestion_email_status` | Required, default `'received'`. Values: `received`, `processing`, `completed`, `failed`, `duplicate`, `rejected` |
 | `error_message` | text | Nullable. Error description or rejection reason if status is `failed` or `rejected` |
 | `attachment_count` | integer | Required, default `0`, `check (attachment_count >= 0)`. Total attachments found |
-| `raw_email_ref` | text | Nullable. Supabase Storage path in the private `ingestion-raw` bucket (`{tenant_id}/raw-email/{message_id}`) for audit and replay |
+| `raw_email_ref` | text | Nullable. Supabase Storage path in the private `ingestion-raw` bucket (`{tenant_id}/raw-email/{uuid}.eml`, a random UUID chosen by the webhook) for audit and replay |
 | `quotation_id` | uuid | Nullable bare FK -> Quotation (`quotation.id`, `on delete set null`). Linked quotation created from primary attachment |
 | `supplier_id` | uuid | Nullable composite FK -> Supplier `(tenant_id, id)` (`ingestion_email_log_supplier_fkey`, `on delete set null`) |
-| `match_method` | text | Nullable `check (match_method is null or match_method in ('address', 'domain', 'thread', 'manual'))`. Supplier identification mechanism |
+| `match_method` | text | Nullable `check (match_method in ('address', 'domain', 'thread', 'manual', 'rfq_reply'))` (`rfq_reply` added by `20260924203652_rfq_reply_match_method.sql`). Supplier identification mechanism; `rfq_reply` means the email answered an RFQ email and the supplier is that RFQ recipient's |
 | `created_at` | timestamptz | Audit field, default `now()` |
 
 RLS (enabled + forced): `ingestion_email_log_tenant_isolation` grants full CRUD (`SELECT`, `INSERT`, `UPDATE`, `DELETE`)
@@ -1866,7 +1872,7 @@ mobile/desktop camera capture extraction, and bulk supplier catalogue imports.
 |---|---|---|
 | `id` | uuid | PK, default `gen_random_uuid()` |
 | `tenant_id` | uuid | Required FK -> Tenant (`tenant.id`, `on delete cascade`); RLS key. Unique `(tenant_id, id)` |
-| `job_type` | enum `ingestion_job_type` | Required. Values: `email_ingest`, `capture_ingest`, `catalogue_import` |
+| `job_type` | enum `ingestion_job_type` | Required. Values: `email_ingest`, `capture_ingest`, `catalogue_import`, `guardrail_eval` (deferred RFQ guardrail evaluation, added by `20260926000000_ingestion_job_type_guardrail_eval.sql`) |
 | `status` | enum `ingestion_job_status` | Required, default `'pending'`. Values: `pending`, `processing`, `completed`, `failed` |
 | `payload` | jsonb | Required, default `'{}'::jsonb`. Serialized job parameters (e.g. storage paths, message metadata) |
 | `attempts` | integer | Required, default `0`, `check (attempts >= 0)`. Execution attempt counter |
@@ -1915,8 +1921,9 @@ restricted to `owner` and `buyer` roles via `catalogue_imports_owner_buyer_inser
 ### Storage: `ingestion-raw` bucket
 
 A private (`public = false`, 50MB file size limit) Supabase Storage bucket added in migration
-`20260917000007_ingestion_storage.sql`. Stores unmodified incoming MIME emails under `{tenant_id}/raw-email/{message_id}`
-for compliance, audit trails, and deterministic replay. Protected by `ingestion_raw_tenant_isolation` on `storage.objects`,
+`20260917000007_ingestion_storage.sql`. Stores incoming emails as `message/rfc822` under `{tenant_id}/raw-email/{uuid}.eml`
+for compliance, audit trails, and deterministic replay. In Mailgun mode the stored bytes are the message the webhook rebuilt
+from Mailgun's parsed fields, not the original MIME. Protected by `ingestion_raw_tenant_isolation` on `storage.objects`,
 pinning `(storage.foldername(name))[1] = current_tenant_id()::text` to enforce tenant isolation.
 
 ### Quotation & Supplier Schema Extensions
@@ -1929,13 +1936,13 @@ pinning `(storage.foldername(name))[1] = current_tenant_id()::text` to enforce t
 
 ### New audit events (chunk R3.0)
 
-- `ingestion.email_config_updated` — tenant email ingestion settings (domain allowlist, daily limit, SPF/DKIM enforcement) were updated.
+- `ingestion.email_config_updated` — tenant email ingestion settings (domain allowlist, daily limit, SPF/DKIM setting) were updated.
 - `ingestion.email_config_enabled` — email ingestion was activated by a workspace owner.
 - `ingestion.email_config_disabled` — email ingestion was deactivated by a workspace owner.
 - `email_received` — inbound email was accepted, raw MIME payload stored in `ingestion-raw`, and primary document/quotation enqueued.
 - `email_duplicate` — duplicate RFC 5322 Message-ID was detected for the tenant and skipped without reprocessing.
-- `email_rejected` — inbound email was rejected during validation (SPF/DKIM failure, unsupported attachment type, or file size limits).
-- `email_supplier_matched` — inbound email sender was successfully resolved to a known tenant supplier via address, domain, or thread correlation.
+- `email_rejected` — the email ingestion worker rejected an inbound email; `target.reason` is one of `empty_email_no_content`, `email_too_large`, `attachment_too_large` or `attachment_content_type_mismatch`. Emails dropped at the webhook record no audit event, and there is no SPF/DKIM check.
+- `email_supplier_matched` — inbound email sender was successfully resolved to a known tenant supplier via address, domain, thread correlation, or a reply to an RFQ email.
 - `email_supplier_unmatched` — inbound email sender could not be matched; quotation was created and flagged for manual supplier review.
 - `capture_uploaded` — quotation document or photo was successfully uploaded via mobile/desktop capture endpoint.
 - `capture_rejected` — capture upload was rejected due to file size exceeding limit or unsupported media type.
@@ -2400,7 +2407,7 @@ and every preparation is appended to `audit_event`.
 | `tenant_id` | uuid | Required FK -> Tenant; RLS key |
 | `rfq_id` | uuid | Required FK -> Rfq, `on delete cascade` |
 | `supplier_id` | uuid | Required FK -> Supplier |
-| `status` | text | Required; `draft`, `sent`, or `failed` |
+| `status` | text | Required; `draft`, `sent`, `failed`, or `manual`. `manual`: added by linking a supplier's quote to the RFQ (spec 026); never emailed (`outbound_message_id`, `sent_at` null, check `rfq_recipient_manual_unsent`), never reminded, and made or removed only by `link_quotation_to_rfq` / `unlink_quotation_from_rfq` (client write policies refuse it) |
 | `outbound_message_id` | text | Nullable — the outbound email's Message-ID once sent, matched against an inbound reply's `In-Reply-To`/`References` to capture a response |
 | `sent_at` | timestamptz | Nullable |
 | `created_at` | timestamptz | Audit field; default `now()` |
@@ -2414,10 +2421,12 @@ and every preparation is appended to `audit_event`.
 | `id` | uuid | PK, default `gen_random_uuid()` |
 | `tenant_id` | uuid | Required FK -> Tenant; RLS key |
 | `rfq_recipient_id` | uuid | Required FK -> RfqRecipient, `on delete cascade` |
-| `quotation_id` | uuid | Required FK -> Quotation |
+| `quotation_id` | uuid | Required FK -> Quotation; unique per tenant (`rfq_response_quotation_key`): a quotation answers at most one RFQ |
+| `source` | text | Required, default `email_thread`; `email_thread` (captured from the RFQ's email thread) or `member_link` (a member linked the quotation, spec 026) |
+| `linked_by_membership_id` | uuid | Composite FK -> Membership; set exactly when `source = 'member_link'` (check `rfq_response_member_link_actor`) |
 | `created_at` | timestamptz | Audit field; default `now()` |
 
-`RfqResponse` (table `rfq_response`) links a captured inbound reply to the `RfqRecipient` it answers and the ordinary `Quotation` it was extracted into — it does not duplicate quotation data, only the linkage. Captured automatically by matching an inbound email's thread headers against `rfq_recipient.outbound_message_id`; a reply matching no open RFQ falls through to the general quotation-ingestion path unchanged (FR-006).
+`RfqResponse` (table `rfq_response`) links a reply to the `RfqRecipient` it answers and the ordinary `Quotation` it was extracted into — it does not duplicate quotation data, only the linkage. It is created in one of two ways: automatically, by matching an inbound email's thread headers against `rfq_recipient.outbound_message_id` (a reply matching no open RFQ falls through to the general quotation-ingestion path unchanged, FR-006); or by a member linking an uploaded quotation through `link_quotation_to_rfq` (ADR-028), which adds the supplier as a `manual` recipient when the RFQ wasn't sent to them. Members have no direct write on the table. Only member links can be moved or removed, and only until the quotation is authorized.
 
 ### `AutoPreparationGuardrail`
 

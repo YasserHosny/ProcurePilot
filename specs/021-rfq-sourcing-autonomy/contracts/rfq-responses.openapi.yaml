@@ -93,3 +93,13 @@ components:
           description: >-
             The supplier has a commercial term in force with a delivery fee, minimum order value or quantity
             tiers. The split prices these; a per-product comparison does not.
+        quote_expiry_date:
+          type: [string, 'null']
+          format: date
+          description: The expiry date printed on the supplier's quotation, if it has one.
+        quote_expired:
+          type: boolean
+          default: false
+          description: >-
+            The landed costs for at least one RFQ product on this reply have all expired, so the
+            landed-cost comparison and the split leave that product out (PPS-241).
