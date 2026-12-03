@@ -2339,6 +2339,7 @@
       "taxExcludedHint": "Excludes tax {{tax}}",
       "submit": "Save {{count}} outcomes",
       "success": "{{count}} purchase outcomes recorded.",
+      "successOne": "1 purchase outcome recorded.",
       "loadError": "This order could not be loaded.",
       "saveError": "Some outcomes could not be saved. Saved lines are marked below; try the rest again.",
       "notRecordable": "Outcomes can only be recorded for a submitted, confirmed or received order.",

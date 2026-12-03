@@ -207,7 +207,10 @@ export class OutcomeFromOrderComponent implements OnInit {
         next: () => {
           this.isSubmitting.set(false);
           this.snackBar.open(
-            this.translate.instant('savings.fromOrder.success', { count: selected.length }),
+            this.translate.instant(
+              selected.length === 1 ? 'savings.fromOrder.successOne' : 'savings.fromOrder.success',
+              { count: selected.length },
+            ),
             undefined,
             { duration: 4000 },
           );

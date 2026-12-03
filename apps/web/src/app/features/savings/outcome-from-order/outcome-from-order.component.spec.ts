@@ -1,6 +1,7 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideNoopAnimations } from '@angular/platform-browser/animations';
+import { MatSnackBar } from '@angular/material/snack-bar';
 import { ActivatedRoute, Router, provideRouter } from '@angular/router';
 import { TranslateService, provideTranslateService } from '@ngx-translate/core';
 import { of, throwError } from 'rxjs';
@@ -333,6 +334,26 @@ describe('OutcomeFromOrderComponent', () => {
     component.load();
     expect(component.errorMessage()).toBe('Order not recordable');
   });
+  // PPS-266: the toast after saving one line said «1 purchase outcomes recorded.».
+  it('confirms one saved outcome in the singular, in English and Arabic', async () => {
+    const translate = TestBed.inject(TranslateService);
+    translate.setTranslation('en', enCatalog, true);
+    translate.setTranslation('ar', arCatalog, true);
+    spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+    // The component's own instance: MatSnackBarModule in its imports provides one.
+    const open = spyOn((component as unknown as { snackBar: MatSnackBar }).snackBar, 'open');
+
+    component.submit();
+    translate.use('ar');
+    await fixture.whenStable();
+    component.submit();
+
+    expect(open.calls.allArgs().map(([message]) => message)).toEqual([
+      '1 purchase outcome recorded.',
+      'تم تسجيل نتيجة شراء واحدة.',
+    ]);
+  });
+
   // P-187: «Save 1 outcomes» was a hardcoded plural.
   it('says «Save 1 outcome» for one line, in English and Arabic', async () => {
     const translate = TestBed.inject(TranslateService);
