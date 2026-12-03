@@ -14,6 +14,7 @@ Jira keys, and the handoff log.
 | [`handoff-2026-12-03.md`](handoff-2026-12-03.md) | Session handoff as of 2026-12-03 (`main` at `6c3b856d`): round-1 decisions, how automatic savings work (PPS-247, ADR-029), the open queue in order, and gotchas (ID and migration-version collisions, migrate hosted before merge) |
 | [`one-pager/ProcurePilot-one-pager.pdf`](one-pager/ProcurePilot-one-pager.pdf) | Approved one-pager, 2 × A4 (Arabic, English) — PP-8 |
 | [`demo-tenant/`](demo-tenant/) | Demo tenants (PP-5 / G-1): plan, restaurant dataset «مطاعم سند» on hosted, findings from building it live, lookups review |
+| [`trial-workspaces.md`](trial-workspaces.md) | The three Saudi restaurant trial workspaces and the «مطاعم الواحة» demo workspace on hosted: slugs, language, owner login tags, state, open questions (PPS-261) |
 | [`demo-tenant/round-1/`](demo-tenant/round-1/) | Round 1 walkthrough with live screenshots: RFQ → supplier quotes → compare → request → approval → PO-000001 on the demo tenant |
 | [`demo-tenant/round-1-rewalk-2026-10-30/`](demo-tenant/round-1-rewalk-2026-10-30/README.md) | Round 1 re-walked on «مطاعم رواق» after specs 023 and 024: RFQ replies matched automatically, split SAR 4,063 (saves 74), approved as one on the phone, PO-000010 + PO-000011 |
 | [`demo-tenant/pps50-quote-expiry/`](demo-tenant/pps50-quote-expiry/) | PPS-50 hosted check with screenshots: the round-7 الأمانة photo quote, expiry confirmed as-is → Smart Compare shows «صالح حتى 2026/11/03» (EN + AR); UTC-timezone date-shift finding |
