@@ -1,4 +1,4 @@
--- 20261203120000_saving_reversal.sql
+-- 20261203140000_saving_reversal.sql
 --
 -- PPS-247 / ADR-029: a purchase order records its savings when it is submitted, and a cancelled or
 -- withdrawn order reverses them. Outcome history is append-only (Constitution II), so a reversal is
