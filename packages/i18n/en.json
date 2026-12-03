@@ -990,6 +990,18 @@
     "review": {
       "preview": {
         "imageAlt": "Supplier quotation: {{name}}",
+        "openFullSize": "Open full size",
+        "openFullSizeLabel": "Open full size: {{name}}",
+        "viewer": {
+          "toolbar": "Zoom",
+          "zoomIn": "Zoom in",
+          "zoomOut": "Zoom out",
+          "fit": "Fit to window",
+          "fitLevel": "Fit",
+          "zoomLevel": "{{percent}}%",
+          "close": "Close",
+          "stage": "Quotation image. Scroll to move around it."
+        },
         "unavailable": "The preview could not be loaded.",
         "unsupported": "No preview for this file type.",
         "retry": "Retry"

@@ -1,6 +1,7 @@
 import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { provideHttpClient, withXhr } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { MatDialog } from '@angular/material/dialog';
 import { DomSanitizer } from '@angular/platform-browser';
 import { TranslateService, provideTranslateService } from '@ngx-translate/core';
 
@@ -9,6 +10,7 @@ import enCatalog from '../../../../../../../packages/i18n/en.json';
 import type { FieldExtraction, QuotationDetail } from '../../../core/api/models';
 import { FormatService } from '../../../core/format/format.service';
 import { QuotationDocPreviewComponent } from './quotation-doc-preview.component';
+import { QuotationImageViewerComponent } from './quotation-image-viewer.component';
 
 describe('QuotationDocPreviewComponent provenance', () => {
   let fixture: ComponentFixture<QuotationDocPreviewComponent>;
@@ -108,6 +110,41 @@ describe('QuotationDocPreviewComponent provenance', () => {
       );
     });
   }
+
+  // PPS-264: the fitted photo is too small to read; it opens full size.
+  it('opens a photo quote full size from a labelled button around the preview', () => {
+    const translate = TestBed.inject(TranslateService);
+    translate.setTranslation('en', enCatalog, true);
+    translate.use('en');
+    const src = TestBed.inject(DomSanitizer).bypassSecurityTrustResourceUrl('https://storage.example.test/quote.jpg');
+    fixture.componentRef.setInput('quotation', { document: { mime_type: 'image/jpeg' } } as QuotationDetail);
+    fixture.componentRef.setInput('documentFileName', 'IMG-20261203-WA0031.jpg');
+    fixture.componentRef.setInput('safePreviewUrl', src);
+    fixture.detectChanges();
+
+    const open = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button.image-open')!;
+    expect(open.querySelector('img.image-preview')).not.toBeNull();
+    const visible = enCatalog.quotations.review.preview.openFullSize;
+    expect(open.textContent).toContain(visible);
+    expect(open.getAttribute('aria-label')).toBe(
+      enCatalog.quotations.review.preview.openFullSizeLabel.replace('{{name}}', 'IMG-20261203-WA0031.jpg'),
+    );
+    expect(open.getAttribute('aria-label')).toContain(visible);
+
+    const dialog = TestBed.inject(MatDialog);
+    const opened = spyOn(dialog, 'open');
+    open.click();
+    expect(opened).toHaveBeenCalledOnceWith(
+      QuotationImageViewerComponent,
+      jasmine.objectContaining({ data: { src, name: 'IMG-20261203-WA0031.jpg' } }),
+    );
+  });
+
+  it('has no full-size button for a PDF', () => {
+    fixture.componentRef.setInput('safePreviewUrl', TestBed.inject(DomSanitizer).bypassSecurityTrustResourceUrl('about:blank'));
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).querySelector('button.image-open')).toBeNull();
+  });
 
   it('renders Arabic string provenance as plain auto-direction text without JSON quotes', () => {
     const values = Array.from(fixture.nativeElement.querySelectorAll('.prov-val[dir="auto"]')) as HTMLElement[];

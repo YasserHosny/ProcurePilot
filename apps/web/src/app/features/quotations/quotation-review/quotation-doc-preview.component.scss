@@ -67,11 +67,49 @@
   border-radius: 8px;
 }
 
+.image-open {
+  position: relative;
+  display: block;
+  inline-size: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+
+  &:focus-visible {
+    outline: var(--pp-focus-ring-width) solid var(--pp-focus-ring-color);
+    outline-offset: -2px;
+  }
+}
+
 .image-preview {
   display: block;
   inline-size: 100%;
   block-size: 600px;
   object-fit: contain;
+}
+
+.image-open-hint {
+  position: absolute;
+  inset-block-end: var(--pp-space-3);
+  inset-inline-end: var(--pp-space-3);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--pp-space-1);
+  padding-block: var(--pp-space-1);
+  padding-inline: var(--pp-space-2);
+  border-radius: 9999px;
+  background: var(--pp-surface-card);
+  color: var(--pp-text-strong);
+  box-shadow: var(--pp-elev-1);
+  font-size: 0.8rem;
+  font-weight: 600;
+
+  mat-icon {
+    font-size: 18px;
+    inline-size: 18px;
+    block-size: 18px;
+  }
 }
 
 .doc-preview-loading {
