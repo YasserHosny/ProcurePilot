@@ -155,6 +155,9 @@ class RfqResponseComparison(BaseModel):
     quotation_id: UUID
     submitted_at: datetime
     quotation_status: QuotationStatus
+    # Spec 026: how the reply arrived, and who linked it (display name, else email local part).
+    source: RfqResponseSource = "email_thread"
+    linked_by_name: str | None = None
     lines: list[RfqResponseLineComparison]
     guardrail_evaluations: list[RfqGuardrailEvaluation] = Field(default_factory=list)
     rfq_landed_costs: list[RfqProductLandedCost] = Field(default_factory=list)

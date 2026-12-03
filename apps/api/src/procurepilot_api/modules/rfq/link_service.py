@@ -37,7 +37,10 @@ _CONFLICTS = {
 _LINK_SQL = """
 select rec.rfq_id, r.reference_number, resp.source, q.status::text as quotation_status,
        (select max(sent.sent_at) from rfq_recipient sent
-        where sent.tenant_id = r.tenant_id and sent.rfq_id = r.id) as sent_at
+        where sent.tenant_id = r.tenant_id and sent.rfq_id = r.id) as sent_at,
+       (current_membership_role() = 'owner'
+        or (current_membership_role() = 'buyer'
+            and r.created_by_membership_id = current_membership_id())) as can_act
 from rfq_response resp
 join rfq_recipient rec on rec.tenant_id = resp.tenant_id and rec.id = resp.rfq_recipient_id
 join rfq r on r.tenant_id = rec.tenant_id and r.id = rec.rfq_id
@@ -114,8 +117,11 @@ def _read_link(cur: psycopg.Cursor, quotation_id: uuid.UUID) -> RfqLink | None:
         reference_number=row["reference_number"],
         sent_at=row["sent_at"],
         source=row["source"],
+        # The same rules as unlink: a member link, on a quote in review, for a member who may act
+        # on the RFQ (owner, or the buyer who created it).
         editable=row["source"] == "member_link"
-        and row["quotation_status"] in _EDITABLE_QUOTATION_STATUSES,
+        and row["quotation_status"] in _EDITABLE_QUOTATION_STATUSES
+        and bool(row["can_act"]),
     )
 
 

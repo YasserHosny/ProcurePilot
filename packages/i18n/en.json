@@ -1257,7 +1257,10 @@
         "arithmetic_mismatch_unresolved": "Resolve or acknowledge the arithmetic mismatch before confirming.",
         "low_confidence_unresolved": "Review or confirm the flagged extraction fields before confirming.",
         "currency_unresolved": "Set the quotation currency before confirming.",
-        "previous_quotation_self_reference": "A quotation cannot supersede itself."
+        "previous_quotation_self_reference": "A quotation cannot supersede itself.",
+        "supplier_fixed_by_rfq_reply": "This reply came in the RFQ's email thread, so its supplier can't change.",
+        "link_in_use": "A purchase request was prepared from this quote, so its supplier can't change.",
+        "link_not_yours": "Only the RFQ's creator or an owner can change this linked quote's supplier."
       },
       "flagged": {
         "title": "Flagged fields",
@@ -1357,7 +1360,11 @@
         "not_found": "This RFQ wasn't found.",
         "generic": "Something went wrong."
       },
-      "linkedTo": "Linked to {{reference}}"
+      "linkedTo": "Linked to {{reference}}",
+      "fixedByEmail": "This reply came in the RFQ's email thread, so its RFQ is fixed.",
+      "saveSupplierFirst": "Save the supplier first to link this quote to an RFQ.",
+      "saveLink": "Link to RFQ",
+      "removeLink": "Remove link"
     }
   },
   "matching": {
@@ -4790,7 +4797,10 @@
       "quoteExpiredUndated": "Quote expired: not compared on landed cost",
       "quoteExpiredNoMarks": "No reply is marked Lowest landed cost.",
       "neededByLabel": "Needed by (from the RFQ)",
-      "neededByPast": "The RFQ's needed-by date has passed, so a request cannot be prepared from it. Create a new RFQ to order from these suppliers."
+      "neededByPast": "The RFQ's needed-by date has passed, so a request cannot be prepared from it. Create a new RFQ to order from these suppliers.",
+      "sourceEmail": "By email",
+      "sourceUploaded": "Uploaded by {{name}}",
+      "sourceUploadedUnnamed": "Uploaded"
     },
     "history": {
       "status_cancelled": "Cancelled",
@@ -4889,7 +4899,8 @@
         "reference_desc": "Reference: high to low",
         "reference_asc": "Reference: low to high"
       },
-      "pagerLabel": "RFQ history pages"
+      "pagerLabel": "RFQ history pages",
+      "recipientStatus_manual": "Added manually"
     },
     "detail": {
       "cancelledAtLabel": "Cancelled",
@@ -5030,7 +5041,8 @@
         "few": "Needed in {{count}} days and some suppliers have not replied",
         "many": "Needed in {{count}} days and some suppliers have not replied",
         "other": "Needed in {{count}} days and some suppliers have not replied"
-      }
+      },
+      "recipientStatus_manual": "Added manually"
     },
     "guardrails": {
       "costCentresError": "Could not load cost centres.",

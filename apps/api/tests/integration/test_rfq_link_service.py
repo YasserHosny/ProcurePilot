@@ -330,3 +330,15 @@ def test_quotation_link_says_whether_it_can_be_changed(
     assert service.quotation_link(member=owner, quotation_id=w.dhahabi_upload_id).editable is True
     _sql("update quotation set status = 'reviewed' where id = %s", (w.dhahabi_upload_id,))
     assert service.quotation_link(member=owner, quotation_id=w.dhahabi_upload_id).editable is False
+
+
+def test_a_link_is_editable_only_for_members_who_may_act_on_its_rfq(
+    committed: LinkWorkspace, service: RfqLinkService
+) -> None:
+    """US4 review: a buyer who didn't create the RFQ sees the link read-only."""
+    w = committed
+    service.link(member=_owner(w), quotation_id=w.dhahabi_upload_id, rfq_id=w.rfq_id)
+    assert service.quotation_link(member=_owner(w), quotation_id=w.dhahabi_upload_id).editable
+    buyer = _member(w, "buyer")
+    seen = service.quotation_link(member=buyer, quotation_id=w.dhahabi_upload_id)
+    assert seen is not None and seen.editable is False

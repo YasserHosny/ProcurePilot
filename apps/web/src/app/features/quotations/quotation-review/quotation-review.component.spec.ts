@@ -908,6 +908,37 @@ describe('QuotationReviewComponent (T051, T057, T062)', () => {
     expect(fixture.nativeElement.textContent).toContain(enCatalog.quotations.review.conflict.unknown);
   });
 
+  it('explains a refused supplier change on an RFQ-linked quote (spec 026)', () => {
+    component.quotation.set(mockQuotationDetail);
+    for (const reason of ['supplier_fixed_by_rfq_reply', 'link_in_use', 'link_not_yours'] as const) {
+      apiService.patchQuotation.and.returnValue(throwError(() => new HttpErrorResponse({
+        status: 409,
+        error: { details: { reason } },
+      })));
+      component.saveCorrections();
+      expect(component.errorMessage()).toBe(enCatalog.quotations.review.conflict[reason]);
+    }
+  });
+
+  it('locks the supplier of a reply that came in the RFQ’s email thread, and shows its RFQ (spec 026)', () => {
+    component.quotation.set({
+      ...mockQuotationDetail,
+      rfq_link: {
+        rfq_id: 'rfq-12',
+        reference_number: 12,
+        sent_at: '2026-11-30T09:00:00Z',
+        source: 'email_thread',
+        editable: false,
+      },
+    });
+    fixture.detectChanges();
+    const select = fixture.debugElement.query(By.css('#supplier-select')).componentInstance;
+    expect(select.disabled).toBeTrue();
+    const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(text).toContain('RFQ-000012');
+    expect(text).toContain(enCatalog.quotations.rfqLink.fixedByEmail);
+  });
+
   it('treats prototype property names as unknown conflict reasons', () => {
     const alreadyMatched = { ...mockQuotationDetail, supplier_id: 'sup-1' };
     component.quotation.set(alreadyMatched);

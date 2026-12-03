@@ -1051,6 +1051,32 @@ describe('DetailComponent (RFQ Details)', () => {
     );
   });
 
+  it('does not count a manually added supplier as a failed send after a retry (spec 026)', async () => {
+    dialogSpy.open.and.returnValue({
+      afterClosed: () => of(true),
+    } as MatDialogRef<CatalogueConfirmDialogComponent, boolean>);
+    rfqApiSpy.sendRfq.and.returnValue(of({
+      rfq: mockSentDetail.rfq,
+      recipients: [
+        { ...mockSentDetail.recipients[0], status: 'sent' },
+        { ...mockSentDetail.recipients[1], status: 'sent' },
+        { ...mockSentDetail.recipients[0], id: 'manual-1', status: 'manual', response_count: 1 },
+      ],
+    }));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    (fixture.nativeElement as HTMLElement)
+      .querySelector<HTMLButtonElement>('[data-testid="rfq-detail-retry-button"]')?.click();
+    fixture.detectChanges();
+    const translate = TestBed.inject(TranslateService);
+    expect(snackBarSpy.open).toHaveBeenCalledWith(
+      translate.instant('rfq.history.sentSuccess', { count: 2 }),
+      translate.instant('rfq.history.dismiss'),
+      jasmine.objectContaining({ duration: 5000 }),
+    );
+  });
+
   it('shows translated message for HTTP 422 needed_by_in_past and re-enables button', async () => {
     dialogSpy.open.and.returnValue({
       afterClosed: () => of(true),
@@ -1241,6 +1267,21 @@ describe('DetailComponent (RFQ Details)', () => {
         expect(stateMulti.icon).toBe('check');
         expect(stateMulti.label).toBe('Replied (3)');
         expect(stateMulti.isOverdue).toBeFalse();
+      });
+
+      it('reads a supplier added by linking their quote as replied, never as delivered (spec 026)', () => {
+        const manual: RfqRecipient = { ...baseRecipient, status: 'manual', response_count: 1 };
+        const sent: RfqRecipient = { ...baseRecipient, id: 'sent-1', status: 'sent', response_count: 1 };
+        const state = component.getRecipientReplyState(manual, { status: 'responded', needed_by_date: pastDate });
+        expect(state.status).toBe('replied');
+        expect(state.isOverdue).toBeFalse();
+        const counts = component.recipientSummaryCounts({
+          rfq: { status: 'responded', needed_by_date: pastDate },
+          lines: [],
+          recipients: [manual, sent],
+        } as unknown as RfqDetail);
+        expect(counts.delivered).toBe(1);
+        expect(counts.replied).toBe(1);
       });
 
       it('derives «No reply» for status sent, no reply, when RFQ status is expired or converted', () => {
@@ -1637,6 +1678,16 @@ describe('DetailComponent (RFQ Details)', () => {
       for (const index of [3, 4, 5, 6]) {
         expect(query(`recipient-reminder-blocked-r${index}`)).toBeNull();
       }
+    });
+
+    it('labels a manually added supplier and never offers them a reminder (spec 026)', () => {
+      setRecipients([
+        recipient({ id: 'm1', status: 'manual', response_count: 1, can_remind: false, remind_blocked_reason: 'not_delivered' }),
+      ]);
+      expect(query('recipient-remind-m1')).toBeNull();
+      expect(query('recipient-reminder-blocked-m1')).toBeNull();
+      expect((fixture.nativeElement as HTMLElement).textContent).toContain(enCatalog.rfq.detail.recipientStatus_manual);
+      expect(arCatalog.rfq.detail.recipientStatus_manual).toBeTruthy();
     });
 
     it('shows reminders sent and the last reminder time', () => {

@@ -401,3 +401,9 @@
     color: var(--pp-text-secondary, #5b6475);
   }
 }
+
+// Spec 026: how the reply arrived, under the submitted date.
+.response-source {
+  display: block;
+  color: var(--pp-text-muted);
+}

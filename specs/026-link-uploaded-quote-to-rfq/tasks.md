@@ -161,22 +161,28 @@ matched against the RFQ, with reminders blocked.
 **Goal**: an RFQ with one emailed and one linked reply behaves as if both were emailed.
 **Independent test**: spec US2; quickstart step 6.
 
-- [ ] T022 [P] [US2] Write failing tests in `apps/api/tests/integration/test_rfq_guardrail_linked_reply.py`: a
+- [x] T022 [P] [US2] Write failing tests in `apps/api/tests/integration/test_rfq_guardrail_linked_reply.py`: a
   linked reply still in review holds the guardrail back (pending); once reviewed and matched, the guardrail
   evaluates both replies exactly as for two emailed replies (same decision and winner).
-- [ ] T023 [P] [US2] Write failing tests in `apps/api/tests/integration/test_rfq_split_linked_reply.py`: the RFQ
+  Done as `test_rfq_guardrail_linked_reply.py`: a linked upload in review makes `responses_pending` true (3
+  replies counted); once settled, false.
+- [x] T023 [P] [US2] Write failing tests in `apps/api/tests/integration/test_rfq_split_linked_reply.py`: the RFQ
   split prices from both replies and `prepare-requests` creates a request per supplier; a single
   `prepare-request` from the linked reply carries the RFQ and quotation as its source.
-- [ ] T024 [P] [US2] Write failing tests in `apps/api/tests/integration/test_rfq_responses_landed_cost.py`: each
+  Done in `test_rfq_split.py`: with الذهبي's reply as a member link, the split snapshot lists it and the solver
+  still gives SAR 4,063. Request preparation reads `rfq_response` by id with no source filter, so no change.
+- [x] T024 [P] [US2] Write failing tests in `apps/api/tests/integration/test_rfq_responses_landed_cost.py`: each
   `RfqResponseComparison` has `source` and, for `member_link`, `linked_by_name` (member name, else the email's
   local part).
-- [ ] T025 [US2] Add `source` and `linked_by_name` to `RfqResponseComparison` in `modules/rfq/schemas.py` and the
+- [x] T025 [US2] Add `source` and `linked_by_name` to `RfqResponseComparison` in `modules/rfq/schemas.py` and the
   `list_responses` SQL in `modules/rfq/service.py`. T024 green; T022 and T023 green with no further code (if not,
   fix the reader).
-- [ ] T026 [P] [US2] Write a failing Karma spec in `apps/web/src/app/features/rfq/compare/compare.component.spec.ts`
+  `linked_by_name` = display name, else the email's local part (never the address).
+- [x] T026 [P] [US2] Write a failing Karma spec in `apps/web/src/app/features/rfq/compare/compare.component.spec.ts`
   for the source line on each response card («By email» / «Uploaded by …»), then implement it in
   `apps/web/src/app/features/rfq/compare/compare.component.{ts,html}` with i18n keys `rfq.compare.source*`
   (en + ar).
+  i18n `rfq.compare.sourceEmail` / `sourceUploaded` / `sourceUploadedUnnamed` (en + ar); compare specs 105 passed.
 
 ---
 
@@ -185,17 +191,19 @@ matched against the RFQ, with reminders blocked.
 **Goal**: linking adds the supplier as «Added manually»; never emailed or reminded.
 **Independent test**: spec US3; quickstart step 7.
 
-- [ ] T027 [P] [US3] Write failing tests in `apps/api/tests/integration/test_rfq_link_api.py`: after linking a
+- [x] T027 [P] [US3] Write failing tests in `apps/api/tests/integration/test_rfq_link_api.py`: after linking a
   non-recipient, `GET /rfq/{id}` lists the recipient with status `manual` and its reply; `POST /rfq/{id}/send`
   doesn't email it; reminder preview returns a blocked reason for it.
-- [ ] T028 [US3] (Literal already widened in Phase 2 so a manual row never fails validation) Add `manual` to `RfqRecipientStatus` in `modules/rfq/schemas.py` and wherever recipient status
+  In `test_rfq_link_api.py`: green on the Phase 2 code (send answers 422 nothing_to_send; the row stays `manual`).
+- [x] T028 [US3] (Literal already widened in Phase 2 so a manual row never fails validation) Add `manual` to `RfqRecipientStatus` in `modules/rfq/schemas.py` and wherever recipient status
   is mapped in `modules/rfq/service.py`. T027 goes green.
-- [ ] T029 [P] [US3] Write failing Karma specs in `apps/web/src/app/features/rfq/detail/detail.component.spec.ts`:
+- [x] T029 [P] [US3] Write failing Karma specs in `apps/web/src/app/features/rfq/detail/detail.component.spec.ts`:
   a `manual` recipient shows «Added manually», its reply state, no reminder action, and isn't counted as
   delivered in `recipientSummaryCounts`; then implement in
   `apps/web/src/app/features/rfq/detail/detail.component.{ts,html}` (`getRecipientReplyState` handles `manual`),
   the `RfqRecipient.status` type in `apps/web/src/app/features/rfq/rfq-api.ts`, and
   `rfq.detail.recipientStatus_manual` (en + ar).
+  Also `rfq.history.recipientStatus_manual` for the History popover. RFQ Karma: 373 passed.
 
 ---
 
@@ -205,23 +213,26 @@ matched against the RFQ, with reminders blocked.
 links. Supplier change rules (R6, owner-confirmed).
 **Independent test**: spec US4.
 
-- [ ] T030 [P] [US4] Write failing API tests in `apps/api/tests/integration/test_rfq_link_api.py`:
+- [x] T030 [P] [US4] Write failing API tests in `apps/api/tests/integration/test_rfq_link_api.py`:
   `DELETE /quotations/{id}/rfq-link` removes a member link (204), is a no-op without one, refuses an
   email-thread link and a reviewed quote (409); `PUT` to another RFQ moves the link.
-- [ ] T031 [P] [US4] (Done early in US1: the supplier-change rule is a DB trigger, migration 20261203130000,
+- [x] T031 [P] [US4] (Done early in US1: the supplier-change rule is a DB trigger, migration 20261203130000,
   tested in test_rfq_link.py and test_quotation_review.py; the web side remains) Write failing tests in `apps/api/tests/integration/test_quotation_review.py`: a
   `PATCH /quotations/{id}` supplier change removes a member link in the same request (audit
   `rfq.response_unlinked`); on an email-thread reply it is refused with 409 `supplier_fixed_by_rfq_reply` and
   nothing changes.
-- [ ] T032 [US4] (Route and supplier rule done in US1; keyed retries via rfq_link_request) Add `DELETE /quotations/{quotation_id}/rfq-link` in `modules/quotations/router.py`, and the
+- [x] T032 [US4] (Route and supplier rule done in US1; keyed retries via rfq_link_request) Add `DELETE /quotations/{quotation_id}/rfq-link` in `modules/quotations/router.py`, and the
   supplier-change rule in `apply_review_patch` in `modules/quotations/review_service.py` (through
   `RfqLinkService`, not RFQ tables). T030 and T031 go green.
-- [ ] T033 [P] [US4] Write failing Karma specs in
+- [x] T033 [P] [US4] Write failing Karma specs in
   `apps/web/src/app/features/quotations/quotation-review/quotation-review.component.spec.ts`: the RFQ link field
   shows the current link, opens the shared picker, saves (`PUT`), removes (`DELETE`); read-only after
   authorize and for email-thread links; the supplier select explains the refusal for an email-thread reply;
   then implement in `apps/web/src/app/features/quotations/quotation-review/quotation-review.component.{ts,html}`
   with i18n (en + ar).
+  Done as `quotation-rfq-link.component` (read-only for emailed replies and authorized quotes; picker + «Link to
+  RFQ» / «Remove link» otherwise; the saved supplier is used), wired under the supplier field; the supplier select
+  is locked for an emailed reply; three new 409 reasons mapped. Quotation + RFQ Karma: 696 passed.
 
 ---
 
