@@ -146,8 +146,11 @@ set search_path = pg_catalog, public, pg_temp
 as $$
 declare
   v_old record;
-  v_member uuid := public.current_membership_id();
-  v_role text := public.current_membership_role();
+  -- Inside a definer body current_setting('role') is still the caller's (20261018000004). Only a
+  -- client session carries member claims; server-side updates (workers, service_role) don't.
+  v_client boolean := coalesce(current_setting('role', true), '') in ('authenticated', 'anon');
+  v_member uuid;
+  v_role text;
   v_email text;
   v_removed boolean;
 begin
@@ -174,10 +177,13 @@ begin
   if old.status::text not in ('pending', 'extracting', 'extracted', 'in_review') then
     raise exception 'quotation_not_editable' using errcode = 'P0001';
   end if;
-  if public.current_tenant_id() is not null
-     and (coalesce(v_role, '') not in ('owner', 'buyer')
-          or (v_role <> 'owner' and v_old.created_by_membership_id is distinct from v_member)) then
-    raise exception 'link_not_yours' using errcode = 'P0001';
+  if v_client then
+    v_member := public.current_membership_id();
+    v_role := public.current_membership_role();
+    if coalesce(v_role, '') not in ('owner', 'buyer')
+       or (v_role <> 'owner' and v_old.created_by_membership_id is distinct from v_member) then
+      raise exception 'link_not_yours' using errcode = 'P0001';
+    end if;
   end if;
   if exists (
     select 1 from public.purchase_request pr
