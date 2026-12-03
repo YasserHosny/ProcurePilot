@@ -985,6 +985,29 @@ describe('HistoryComponent', () => {
     expect(rfqApiSpy.listRfqs).toHaveBeenCalled();
   });
 
+  it('opens one send dialog when Send is clicked twice while the email check is pending', async () => {
+    const pending = new Subject<boolean>();
+    replyCaptureSpy.isOff.and.returnValue(pending.asObservable());
+    dialogSpy.open.and.returnValue({
+      afterClosed: () => of(false),
+    } as MatDialogRef<CatalogueConfirmDialogComponent, boolean>);
+
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const sendBtn = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
+      '[data-testid="rfq-send-button"]',
+    );
+    sendBtn?.click();
+    sendBtn?.click();
+    pending.next(false);
+    pending.complete();
+
+    expect(replyCaptureSpy.isOff).toHaveBeenCalledTimes(1);
+    expect(dialogSpy.open).toHaveBeenCalledTimes(1);
+  });
+
   it('history send with a past date opens the "has passed" dialog and confirming navigates to edit', () => {
     dialogSpy.open.and.returnValue({
       afterClosed: () => of(true),

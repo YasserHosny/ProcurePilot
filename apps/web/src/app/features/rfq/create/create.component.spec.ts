@@ -1038,6 +1038,32 @@ describe('RfqCreateComponent', () => {
       expect(dialogData['warningKey']).toBeUndefined();
     });
 
+    it('opens one send dialog when Send is clicked twice while the email check is pending', () => {
+      const pending = new Subject<boolean>();
+      replyCaptureSpy.isOff.and.returnValue(pending.asObservable());
+      dialogSpy.open.and.returnValue({
+        afterClosed: () => of(false),
+      } as MatDialogRef<CatalogueConfirmDialogComponent, boolean>);
+      component.rfqId.set('rfq-edit-1');
+      component.products.set([{ id: 'prod-1', tenant_name: 'Product 1' } as Product]);
+      component.suppliers.set([{ id: 'sup-1', name: 'Al-Ahram Supplies', contact_email: 'sup@test.com' } as Supplier]);
+      const futureDate = new Date();
+      futureDate.setDate(futureDate.getDate() + 10);
+      component.form.patchValue({
+        lines: [{ workspace_product_id: 'prod-1', quantity: '10' }],
+        supplierIds: ['sup-1'],
+        neededByDate: futureDate,
+      });
+
+      component.onSend();
+      component.onSend();
+      pending.next(false);
+      pending.complete();
+
+      expect(replyCaptureSpy.isOff).toHaveBeenCalledTimes(1);
+      expect(dialogSpy.open).toHaveBeenCalledTimes(1);
+    });
+
     it('warns in the send dialog when email ingestion is off', () => {
       replyCaptureSpy.isOff.and.returnValue(of(true));
       dialogSpy.open.and.returnValue({

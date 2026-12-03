@@ -110,6 +110,8 @@ export class HistoryComponent implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly dialog = inject(MatDialog);
   private readonly replyCapture = inject(RfqReplyCapture);
+  // Set while the email-settings check runs, so a second click can't open a second send dialog.
+  private openingSendConfirm = false;
   private readonly snackBar = inject(MatSnackBar);
   private readonly translate = inject(TranslateService);
   private readonly api = inject(ApiService);
@@ -516,27 +518,32 @@ export class HistoryComponent implements OnInit {
     }
 
     const formattedDate = this.formatService.formatDate(rfq.needed_by_date);
-    this.replyCapture.isOff().subscribe((replyCaptureOff) => {
-      const dialogRef = this.dialog.open(CatalogueConfirmDialogComponent, {
-        width: '440px',
-        data: {
-          titleKey: 'rfq.history.confirmSendTitle',
-          messageKey: 'rfq.history.confirmSendMessage',
-          messageParams: { count: rfq.recipient_count, date: formattedDate },
-          date: formattedDate,
-          confirmKey: 'rfq.history.confirmSendButton',
-          cancelKey: 'rfq.history.cancelSendButton',
-          isDestructive: false,
-          warningKey: replyCaptureOff ? REPLY_CAPTURE_OFF_WARNING : undefined,
-        },
-      });
+    if (this.openingSendConfirm) return;
+    this.openingSendConfirm = true;
+    this.replyCapture
+      .isOff()
+      .pipe(finalize(() => (this.openingSendConfirm = false)))
+      .subscribe((replyCaptureOff) => {
+        const dialogRef = this.dialog.open(CatalogueConfirmDialogComponent, {
+          width: '440px',
+          data: {
+            titleKey: 'rfq.history.confirmSendTitle',
+            messageKey: 'rfq.history.confirmSendMessage',
+            messageParams: { count: rfq.recipient_count, date: formattedDate },
+            date: formattedDate,
+            confirmKey: 'rfq.history.confirmSendButton',
+            cancelKey: 'rfq.history.cancelSendButton',
+            isDestructive: false,
+            warningKey: replyCaptureOff ? REPLY_CAPTURE_OFF_WARNING : undefined,
+          },
+        });
 
-      dialogRef.afterClosed().subscribe((confirmed: boolean | undefined) => {
-        if (confirmed) {
-          this.sendRfq(rfq);
-        }
+        dialogRef.afterClosed().subscribe((confirmed: boolean | undefined) => {
+          if (confirmed) {
+            this.sendRfq(rfq);
+          }
+        });
       });
-    });
   }
 
   private readonly sendingIds = new Set<string>();

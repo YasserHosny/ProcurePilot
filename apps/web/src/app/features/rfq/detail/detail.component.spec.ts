@@ -829,6 +829,26 @@ describe('DetailComponent (RFQ Details)', () => {
     expect(data['warningKey']).toBe('rfq.send.replyCaptureOffWarning');
   });
 
+  it('opens one retry dialog when Retry is clicked twice while the email check is pending', async () => {
+    const pending = new Subject<boolean>();
+    replyCaptureSpy.isOff.and.returnValue(pending.asObservable());
+    dialogSpy.open.and.returnValue({
+      afterClosed: () => of(false),
+    } as MatDialogRef<CatalogueConfirmDialogComponent, boolean>);
+
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    component.onRetryUnsent();
+    component.onSendDraft();
+    pending.next(false);
+    pending.complete();
+
+    expect(replyCaptureSpy.isOff).toHaveBeenCalledTimes(1);
+    expect(dialogSpy.open).toHaveBeenCalledTimes(1);
+  });
+
   it('warns in the retry dialog when email ingestion is off', async () => {
     replyCaptureSpy.isOff.and.returnValue(of(true));
     dialogSpy.open.and.returnValue({
