@@ -23,7 +23,10 @@ while CI stays green. The checks mirror the schema-wide privilege tests in
 9. no stored inbound address sits under another workspace's slug. (An address that is merely not
    the one the API would mint is a warning.)
 10. no client role can change an invitation's tenant, address, role or issuer, or delete one, and
-    anon cannot write invitations at all (migration 20261203150000).
+    anon cannot write invitations at all (migration 20261203150000);
+11. no client role can INSERT, UPDATE or DELETE the ledger tables (purchase_order,
+    purchase_order_line, purchase_record, saving_record, saving_reversal), and none is a member
+    of ledger_app, the role the API writes them as (PPS-252).
 
 Checks 2, 3, 6 and 7 use effective privileges (``has_table_privilege``), so a right reaching a
 client role through PUBLIC or through an inherited role counts the same as a direct grant.
@@ -233,6 +236,35 @@ def run(conn: psycopg.Connection[Any], migrations_dir: Path | None) -> tuple[lis
             """,
         ):
             failures.append(f"{role} can INSERT into member_invitation")
+
+        # The ledger tables are written only by the API, as ledger_app (PPS-252).
+        for role, table, privilege in _rows(
+            cur,
+            """
+            select r, t, p
+            from unnest(array['anon', 'authenticated']) r,
+                 unnest(array['purchase_order', 'purchase_order_line', 'purchase_record',
+                              'saving_record', 'saving_reversal']) t,
+                 unnest(array['INSERT', 'UPDATE', 'DELETE']) p
+            where has_table_privilege(r, t, p)
+               or (p <> 'DELETE' and has_any_column_privilege(r, t, p))
+            order by 1, 2, 3
+            """,
+        ):
+            failures.append(f"{role} can {privilege} {table}; only ledger_app writes it")
+
+        for (role,) in _rows(
+            cur,
+            """
+            select r.rolname
+            from pg_roles r
+            join pg_roles api on api.rolname = 'ledger_app'
+            where r.rolname in ('anon', 'authenticated', 'service_role', 'authenticator')
+              and pg_has_role(r.oid, api.oid, 'MEMBER')
+            order by 1
+            """,
+        ):
+            failures.append(f"{role} is a member of ledger_app, the API's own role")
 
         # Stored addresses. One whose local part is another workspace's slug would take that
         # workspace's inbound mail: a failure. Any other address the API would not have minted

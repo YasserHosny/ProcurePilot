@@ -9,7 +9,7 @@ from uuid import uuid4
 import psycopg
 import pytest
 
-from integration.catalogue_helpers import TEST_DATABASE_URL, act_as
+from integration.catalogue_helpers import TEST_DATABASE_URL, act_as, act_as_ledger_app
 from integration.smart_compare_helpers import (
     add_costed_offer,
     committed_smart_context,
@@ -203,7 +203,7 @@ def _seed_orders(context: object) -> None:
 
     with psycopg.connect(TEST_DATABASE_URL or "", prepare_threshold=None) as conn:
         with conn.cursor() as cur:
-            act_as(cur, context.workspace)
+            act_as_ledger_app(cur, context.workspace)
             for supplier_index, supplier_id in enumerate(context.supplier_ids):
                 for order_index in range(3):
                     order_id = uuid4()

@@ -10,7 +10,12 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
-from integration.catalogue_helpers import TEST_DATABASE_URL, act_as, make_workspace
+from integration.catalogue_helpers import (
+    TEST_DATABASE_URL,
+    act_as,
+    act_as_ledger_app,
+    make_workspace,
+)
 from integration.quotation_helpers import (
     PsycopgSupabaseClient,
     make_extracted_quotation,
@@ -184,7 +189,7 @@ def test_ordered_withdrawal_api_and_committed_spend(
             ws = make_workspace(cur, "demo30")
             requester = _make_member(cur, ws.tenant_id, f"requester-{uuid4()}", "buyer")
             other = _make_member(cur, ws.tenant_id, f"other-{uuid4()}", "buyer")
-            act_as(cur, ws)
+            act_as_ledger_app(cur, ws)
             branch = _make_branch(cur, ws)
             quote = make_extracted_quotation(cur, ws)
             request_id = _make_request(

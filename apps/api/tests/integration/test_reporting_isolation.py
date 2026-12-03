@@ -40,6 +40,7 @@ from integration.catalogue_helpers import (
     TEST_DATABASE_URL,
     Workspace,
     act_as,
+    act_as_ledger_app,
     make_workspace,
     make_workspace_product,
     reset_role,
@@ -126,7 +127,7 @@ def make_reporting_tenant(cur: psycopg.Cursor, label: str) -> ReportingTenant:
         arithmetic_status="reconciled",
     )
     line_id = make_line(cur, workspace, quotation_id)
-    act_as(cur, workspace)
+    act_as_ledger_app(cur, workspace)
     match_decision_id, landed_cost_id = uuid4(), uuid4()
     cur.execute(
         """

@@ -864,6 +864,10 @@ no client role may update or delete a record (ADR-029). Deleting a draft order's
 verified, the database trigger `purchase_record_locked_by_verified_saving` refuses update or delete
 of the purchase evidence row.
 
+Since migration `20261203170000` (PPS-252) client roles only read `PurchaseOrder`, `PurchaseOrderLine`,
+`PurchaseRecord`, `SavingRecord` and `SavingReversal`; the API writes them as `ledger_app`, a role no token
+can reach. The policies described here apply to it unchanged.
+
 Submitting a purchase order records one `PurchaseRecord` and pending `SavingRecord` per line that has
 a product and a quantity (ADR-029). The view `current_purchase_record` (`security_invoker`) serves the
 records whose saving has not been reversed: supplier scorecards, alerts and bill matching read it.

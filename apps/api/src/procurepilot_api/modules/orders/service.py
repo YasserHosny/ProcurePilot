@@ -1301,7 +1301,9 @@ class OrdersService:
                 row_factory=dict_row,
             ) as conn:
                 with conn.transaction():
-                    conn.execute("set local role authenticated")
+                    # The API's own role: only it can write orders and savings (PPS-252). It is a
+                    # member of authenticated, so the same policies and reads apply.
+                    conn.execute("set local role ledger_app")
                     conn.execute("select set_config('request.jwt.claims', %s, true)", (claims,))
                     with conn.cursor() as cur:
                         yield cur

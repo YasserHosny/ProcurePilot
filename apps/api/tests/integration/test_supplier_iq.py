@@ -11,7 +11,7 @@ import pytest
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from integration.catalogue_helpers import TEST_DATABASE_URL, act_as
+from integration.catalogue_helpers import TEST_DATABASE_URL, act_as, act_as_ledger_app
 from integration.smart_compare_helpers import (
     SmartCompareContext,
     add_costed_offer,
@@ -189,7 +189,7 @@ def _insert_purchase_record(
     purchase_id = uuid4()
     with psycopg.connect(TEST_DATABASE_URL) as conn:
         with conn.cursor() as cur:
-            act_as(cur, context.workspace)
+            act_as_ledger_app(cur, context.workspace)
             cur.execute(
                 """
                 insert into purchase_record (
@@ -240,7 +240,7 @@ def _insert_saving_record(
     saving_id = uuid4()
     with psycopg.connect(TEST_DATABASE_URL) as conn:
         with conn.cursor() as cur:
-            act_as(cur, context.workspace)
+            act_as_ledger_app(cur, context.workspace)
             cur.execute(
                 """
                 insert into saving_record (
