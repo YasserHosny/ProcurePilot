@@ -990,6 +990,18 @@
     "review": {
       "preview": {
         "imageAlt": "عرض سعر المورد: {{name}}",
+        "openFullSize": "عرض بالحجم الكامل",
+        "openFullSizeLabel": "عرض بالحجم الكامل: {{name}}",
+        "viewer": {
+          "toolbar": "التكبير",
+          "zoomIn": "تكبير",
+          "zoomOut": "تصغير",
+          "fit": "ملاءمة للنافذة",
+          "fitLevel": "ملاءمة",
+          "zoomLevel": "{{percent}}٪",
+          "close": "إغلاق",
+          "stage": "صورة عرض السعر. مرّر للتنقل فيها."
+        },
         "unavailable": "تعذّر تحميل معاينة المستند.",
         "unsupported": "لا تتوفر معاينة لهذا النوع من الملفات.",
         "retry": "إعادة المحاولة"

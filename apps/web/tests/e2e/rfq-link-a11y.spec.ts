@@ -125,5 +125,28 @@ for (const locale of ['en', 'ar'] as const) {
     await expect(page.locator('img.image-preview[data-preview-loaded="true"]')).toBeVisible({ timeout: 15000 });
     const review = await scan(page);
     expect(review.violations, describeViolations(review)).toEqual([]);
+
+    // PPS-264: the photo opens full size from the keyboard, the open viewer is clean, and Esc returns
+    // focus to the photo.
+    const openFullSize = page.locator('button.image-open');
+    await openFullSize.focus();
+    await page.keyboard.press('Enter');
+    const viewer = page.getByRole('dialog');
+    await expect(viewer.locator('img.viewer-image')).toBeVisible();
+    await expect
+      .poll(() => viewer.locator('img.viewer-image').evaluate((img: HTMLImageElement) => img.naturalWidth))
+      .toBeGreaterThan(0);
+    const zoomIn = locale === 'ar' ? 'تكبير' : 'Zoom in';
+    await viewer.getByRole('button', { name: zoomIn, exact: true }).click();
+    await expect(viewer.locator('.zoom-level')).not.toHaveText(locale === 'ar' ? 'ملاءمة' : 'Fit');
+    const open = await scan(page);
+    expect(open.violations, describeViolations(open)).toEqual([]);
+    // Into the scrollable photo, as a keyboard user does to pan it. (On a button whose tooltip shows,
+    // the first Esc closes the tooltip, per WCAG 1.4.13.)
+    await viewer.locator('.viewer-stage').focus();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Escape');
+    await expect(viewer).toBeHidden();
+    await expect(openFullSize).toBeFocused();
   });
 }
