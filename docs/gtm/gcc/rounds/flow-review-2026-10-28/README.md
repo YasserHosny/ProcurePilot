@@ -18,6 +18,10 @@ Savings are recorded when an order is submitted (round-1 audit R1-M12, PPS-247,
 [#637](https://github.com/YasserHosny/ProcurePilot/pull/637), ADR-029); checked live on 2026-12-03 in
 [`fixes-pps-247/`](fixes-pps-247/README.md).
 
+An automatic saving can be corrected through «Record outcome» while it is pending (PPS-250,
+[#658](https://github.com/YasserHosny/ProcurePilot/pull/658), ADR-029 amendment); checked live on 2026-12-03 in
+[`fixes-pps-250/`](fixes-pps-250/README.md).
+
 ## Flow at a glance
 
 The flow as it works on `main` today, not as it was recorded: matching reads the RFQ (spec 023), a split becomes
