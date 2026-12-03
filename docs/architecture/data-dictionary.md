@@ -2435,7 +2435,23 @@ and every preparation is appended to `audit_event`.
 | `linked_by_membership_id` | uuid | Composite FK -> Membership; set exactly when `source = 'member_link'` (check `rfq_response_member_link_actor`) |
 | `created_at` | timestamptz | Audit field; default `now()` |
 
-`RfqResponse` (table `rfq_response`) links a reply to the `RfqRecipient` it answers and the ordinary `Quotation` it was extracted into — it does not duplicate quotation data, only the linkage. It is created in one of two ways: automatically, by matching an inbound email's thread headers against `rfq_recipient.outbound_message_id` (a reply matching no open RFQ falls through to the general quotation-ingestion path unchanged, FR-006); or by a member linking an uploaded quotation through `link_quotation_to_rfq` (ADR-028), which adds the supplier as a `manual` recipient when the RFQ wasn't sent to them. Members have no direct write on the table. Only member links can be moved or removed, and only until the quotation is authorized.
+`RfqResponse` (table `rfq_response`) links a reply to the `RfqRecipient` it answers and the ordinary `Quotation` it was extracted into — it does not duplicate quotation data, only the linkage. It is created in one of two ways: automatically, by matching an inbound email's thread headers against `rfq_recipient.outbound_message_id` (a reply matching no open RFQ falls through to the general quotation-ingestion path unchanged, FR-006); or by a member linking an uploaded quotation through `link_quotation_to_rfq` (ADR-028), which adds the supplier as a `manual` recipient when the RFQ wasn't sent to them. Members have no direct write on the table. Only member links can be moved or removed, and only until the quotation is authorized; changing the quotation's supplier removes a member link and is refused for an emailed reply (trigger `quotation_supplier_change_unlinks`).
+
+### `RfqLinkRequest`
+
+| Field | Type | Notes |
+|---|---|---|
+| `tenant_id` | uuid | Required FK -> Tenant, `on delete cascade`; part of the PK; RLS key |
+| `idempotency_key` | uuid | Required; part of the PK `(tenant_id, idempotency_key)` |
+| `action` | text | Required; `link` or `unlink` |
+| `quotation_id` | uuid | Required; the quotation the keyed call was about |
+| `result` | jsonb | The first call's result (null for an unlink that found no link), returned on a replay |
+| `created_at` | timestamptz | Audit field; default `now()` |
+
+`RfqLinkRequest` (table `rfq_link_request`, 20261203120000) records each keyed `link_quotation_to_rfq` /
+`unlink_quotation_from_rfq` call so a retry with the same `Idempotency-Key` gets the first answer and
+changes nothing (ADR-028). RLS is enabled and forced, and no client role has a grant: only the two
+functions read and write it.
 
 ### `AutoPreparationGuardrail`
 

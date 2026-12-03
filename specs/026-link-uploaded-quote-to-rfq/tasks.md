@@ -208,11 +208,12 @@ links. Supplier change rules (R6, owner-confirmed).
 - [ ] T030 [P] [US4] Write failing API tests in `apps/api/tests/integration/test_rfq_link_api.py`:
   `DELETE /quotations/{id}/rfq-link` removes a member link (204), is a no-op without one, refuses an
   email-thread link and a reviewed quote (409); `PUT` to another RFQ moves the link.
-- [ ] T031 [P] [US4] Write failing tests in `apps/api/tests/integration/test_quotation_review.py`: a
+- [ ] T031 [P] [US4] (Done early in US1: the supplier-change rule is a DB trigger, migration 20261203120000,
+  tested in test_rfq_link.py and test_quotation_review.py; the web side remains) Write failing tests in `apps/api/tests/integration/test_quotation_review.py`: a
   `PATCH /quotations/{id}` supplier change removes a member link in the same request (audit
   `rfq.response_unlinked`); on an email-thread reply it is refused with 409 `supplier_fixed_by_rfq_reply` and
   nothing changes.
-- [ ] T032 [US4] Add `DELETE /quotations/{quotation_id}/rfq-link` in `modules/quotations/router.py`, and the
+- [ ] T032 [US4] (Route and supplier rule done in US1; keyed retries via rfq_link_request) Add `DELETE /quotations/{quotation_id}/rfq-link` in `modules/quotations/router.py`, and the
   supplier-change rule in `apply_review_patch` in `modules/quotations/review_service.py` (through
   `RfqLinkService`, not RFQ tables). T030 and T031 go green.
 - [ ] T033 [P] [US4] Write failing Karma specs in
