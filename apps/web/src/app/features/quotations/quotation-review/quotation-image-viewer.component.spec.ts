@@ -44,6 +44,8 @@ describe('QuotationImageViewerComponent', () => {
   const img = (): HTMLImageElement => root().querySelector('img.viewer-image')!;
   const button = (label: string): HTMLButtonElement =>
     root().querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+  /** Limits use aria-disabled, so the button keeps focus (`disabledInteractive`). */
+  const isDisabled = (b: HTMLButtonElement): boolean => b.getAttribute('aria-disabled') === 'true';
   const level = (): string => root().querySelector('.zoom-level')!.textContent!.trim();
   const loadAt = (naturalWidth: number): void => {
     Object.defineProperty(img(), 'naturalWidth', { value: naturalWidth, configurable: true });
@@ -68,9 +70,9 @@ describe('QuotationImageViewerComponent', () => {
     loadAt(1536);
     expect(img().classList).toContain('fit');
     expect(level()).toBe(viewer.fitLevel);
-    expect(button(viewer.zoomOut).disabled).toBeTrue();
-    expect(button(viewer.fit).disabled).toBeTrue();
-    expect(button(viewer.zoomIn).disabled).toBeFalse();
+    expect(isDisabled(button(viewer.zoomOut))).toBeTrue();
+    expect(isDisabled(button(viewer.fit))).toBeTrue();
+    expect(isDisabled(button(viewer.zoomIn))).toBeFalse();
   });
 
   it('zooms in to actual size and beyond, out again, and back to fit', () => {
@@ -103,14 +105,31 @@ describe('QuotationImageViewerComponent', () => {
       fixture.detectChanges();
     }
     expect(level()).toBe('300%');
-    expect(button(viewer.zoomIn).disabled).toBeTrue();
+    expect(isDisabled(button(viewer.zoomIn))).toBeTrue();
 
     for (let i = 0; i < 10; i++) {
       button(viewer.zoomOut).click();
       fixture.detectChanges();
     }
     expect(level()).toBe('50%');
-    expect(button(viewer.zoomOut).disabled).toBeTrue();
+    expect(isDisabled(button(viewer.zoomOut))).toBeTrue();
+  });
+
+  it('keeps focus on a zoom button that reaches its limit, and ignores it there', () => {
+    loadAt(800);
+    button(viewer.zoomIn).click();
+    fixture.detectChanges();
+    const fit = button(viewer.fit);
+    fit.focus();
+    fit.click();
+    fixture.detectChanges();
+    expect(level()).toBe(viewer.fitLevel);
+    expect(document.activeElement).toBe(fit);
+    expect(fit.disabled).toBeFalse();
+
+    fit.click();
+    fixture.detectChanges();
+    expect(level()).toBe(viewer.fitLevel);
   });
 
   it('lets the keyboard reach the scrollable image and close the dialog', () => {

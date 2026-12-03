@@ -2,11 +2,13 @@
   {{ 'quotations.review.preview.imageAlt' | translate: { name: data.name } }}
 </h2>
 
+<!-- disabledInteractive: a button at its limit keeps focus (aria-disabled); its handler does nothing there. -->
 <div class="viewer-toolbar" role="toolbar" [attr.aria-label]="'quotations.review.preview.viewer.toolbar' | translate">
   <button
     mat-icon-button
     type="button"
     [disabled]="!canZoomOut()"
+    disabledInteractive
     (click)="zoomOut()"
     [attr.aria-label]="'quotations.review.preview.viewer.zoomOut' | translate"
     [matTooltip]="'quotations.review.preview.viewer.zoomOut' | translate"
@@ -18,6 +20,7 @@
     mat-icon-button
     type="button"
     [disabled]="!canZoomIn()"
+    disabledInteractive
     (click)="zoomIn()"
     [attr.aria-label]="'quotations.review.preview.viewer.zoomIn' | translate"
     [matTooltip]="'quotations.review.preview.viewer.zoomIn' | translate"
@@ -28,6 +31,7 @@
     mat-icon-button
     type="button"
     [disabled]="zoom() === null"
+    disabledInteractive
     (click)="fit()"
     [attr.aria-label]="'quotations.review.preview.viewer.fit' | translate"
     [matTooltip]="'quotations.review.preview.viewer.fit' | translate"
