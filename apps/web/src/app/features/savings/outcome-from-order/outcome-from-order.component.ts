@@ -95,6 +95,9 @@ export class OutcomeFromOrderComponent implements OnInit {
   // Lines whose save was answered with figures stored earlier (a replayed key), not the ones sent,
   // and the saving that answer named. Kept for the life of the page, across retries.
   readonly recordedDifferently = signal<ReadonlyMap<string, string | null>>(new Map());
+  // Why the last save stopped (a saving that no longer counts, or other figures): kept in the
+  // banner even if the reload that follows is refused.
+  private explanation: string | null = null;
 
   readonly deliveryResults: readonly PurchaseDeliveryResult[] = [
     'ordered',
@@ -155,7 +158,8 @@ export class OutcomeFromOrderComponent implements OnInit {
             };
           }),
         );
-        if (this.reloadFailed()) this.errorMessage.set(null);
+        if (this.reloadFailed()) this.errorMessage.set(this.explanation);
+        this.explanation = null;
         this.reloadFailed.set(false);
         this.reloadRequired.set(false);
         this.isLoading.set(false);
@@ -165,7 +169,8 @@ export class OutcomeFromOrderComponent implements OnInit {
         if (this.reloadRequired()) {
           // An order that can no longer be recorded won't reload by retrying; saving stays off.
           this.reloadFailed.set(reason === null);
-          this.errorMessage.set(reason ?? this.translate.instant('savings.fromOrder.reloadRequired'));
+          const failure = reason ?? this.translate.instant('savings.fromOrder.reloadRequired');
+          this.errorMessage.set(this.explanation ? `${this.explanation} ${failure}` : failure);
         } else {
           this.errorMessage.set(reason ?? this.translate.instant('savings.fromOrder.loadError'));
         }
@@ -187,14 +192,6 @@ export class OutcomeFromOrderComponent implements OnInit {
       QUANTITY_PATTERN.test(line.quantity.trim()) &&
       parseFloat(line.quantity) > 0 &&
       AMOUNT_PATTERN.test(line.total.trim())
-    );
-  }
-
-  /** The saving a line links to: the one its save was answered with, else the prefill's. */
-  savingLink(edit: EditableOutcomeLine): string | null {
-    return (
-      this.recordedDifferently().get(edit.line.purchase_order_line_id) ??
-      edit.line.recorded_saving_id
     );
   }
 
@@ -261,14 +258,16 @@ export class OutcomeFromOrderComponent implements OnInit {
         next: () => {
           this.isSubmitting.set(false);
           if (reversedSince) {
-            this.errorMessage.set(this.translate.instant('savings.fromOrder.reversedSince'));
+            this.explanation = this.translate.instant('savings.fromOrder.reversedSince');
+            this.errorMessage.set(this.explanation);
             this.reloadRequired.set(true);
             this.load(true);
             return;
           }
           if (differing.size > 0) {
             // A retry was answered with what an earlier attempt stored: say so, don't confirm.
-            this.errorMessage.set(this.translate.instant('savings.fromOrder.recordedDiffers'));
+            this.explanation = this.translate.instant('savings.fromOrder.recordedDiffers');
+            this.errorMessage.set(this.explanation);
             this.reloadRequired.set(true);
             this.load(true);
             return;
@@ -286,11 +285,9 @@ export class OutcomeFromOrderComponent implements OnInit {
         error: (err: unknown) => {
           this.isSubmitting.set(false);
           const saveError = this.messageFor(err, 'savings.fromOrder.saveError');
-          this.errorMessage.set(
-            differing.size > 0
-              ? `${this.translate.instant('savings.fromOrder.recordedDiffers')} ${saveError}`
-              : saveError,
-          );
+          this.explanation =
+            differing.size > 0 ? this.translate.instant('savings.fromOrder.recordedDiffers') : null;
+          this.errorMessage.set(this.explanation ? `${this.explanation} ${saveError}` : saveError);
           this.reloadRequired.set(true);
           this.load(true);
         },

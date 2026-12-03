@@ -533,6 +533,53 @@ describe('OutcomeFromOrderComponent', () => {
     );
   });
 
+  it('keeps explaining the cancelled order when the reload is refused', () => {
+    TestBed.inject(TranslateService).setTranslation('en', enCatalog, true);
+    api.recordPurchase.and.callFake((body) =>
+      recorded(body).pipe(map((created) => ({ ...created, saving_current: false }))),
+    );
+    api.getPurchasePrefill.and.returnValue(
+      throwError(
+        () =>
+          new HttpErrorResponse({
+            status: 409,
+            error: { code: 'conflict', message: 'x', details: { reason: 'purchase_order_not_recordable' }, trace_id: 't' },
+          }),
+      ),
+    );
+
+    component.submit();
+
+    expect(component.errorMessage()).toContain(
+      'This order was cancelled meanwhile: an outcome was recorded for a line but no longer counts.',
+    );
+    expect(component.canSubmit()).toBeFalse();
+  });
+
+  it('links a line that had no saving to the one its save was answered with, once', () => {
+    api.recordPurchase.and.returnValue(
+      of({
+        purchase_record: {
+          quantity: '60.000000',
+          total_paid: { amount: '330.0000', currency: 'EGP' },
+          delivery_result: 'delivered',
+        },
+        saving_record: { id: 'saving-earlier' },
+      } as PurchaseOutcomeCreated),
+    );
+    component.update(0, { total: '319' });
+    api.getPurchasePrefill.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
+
+    component.submit();
+    fixture.detectChanges();
+
+    const [line] = Array.from(
+      (fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="outcome-line"]'),
+    );
+    const links = Array.from(line.querySelectorAll('a')).map((a) => a.getAttribute('href'));
+    expect(links).toEqual(['/savings/saving-earlier/evidence']);
+  });
+
   it('explains when a saving changed since the page was opened', () => {
     TestBed.inject(TranslateService).setTranslation('en', enCatalog, true);
     api.recordPurchase.and.returnValue(
