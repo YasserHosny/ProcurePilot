@@ -175,7 +175,7 @@ since the 2026-10-24 move; the old `PP` key is in brackets.
 | P-234 | PPS-261 | P-238 | PPS-265 | | |
 | P-237 | PPS-264 | P-239 | PPS-266 | P-240 | PPS-267 |
 | P-241 | PPS-268 | P-242 | PPS-269 | P-243 | PPS-270 |
-| P-244 | PPS-271 | P-245 | PPS-272 | | |
+| P-244 | PPS-271 | P-245 | PPS-272 | P-246 | PPS-273 |
 | P-160 | PPS-184 | P-161 | PPS-185 | P-162 | PPS-186 |
 | P-163 | PPS-187 | P-164 | PPS-188 | P-165 | PPS-189 |
 | P-166 | PPS-190 | P-167 | PPS-191 | P-168 | PPS-192 |
@@ -451,6 +451,7 @@ PR → CI → merge → link PR on the PPS task. Refs are in the GTM plan's curr
 | [ ] P-243 | — | Web session: same-instant races between tabs (the token pair is two localStorage keys): concurrent sign-ins can leave a mixed pair, a sign-out can delete a sign-in landing mid-way; coordinate writes with the Web Locks API and store the pair as one value (PPS-269 review round 6). In-house. Medium | — | — | To Do (PPS-270) |
 | [ ] P-244 | — | Every workspace switch to another workspace failed (503) after the active flag had committed: the API wrote the audit event separately, naming the target with the source token, which record_audit_event refuses; the next refresh then landed the member there unasked. Switch and audit in one transaction in set_active_workspace (found in the PPS-269 review). In-house (tenancy). Medium | — | — | In Review (PPS-271): migration 20261204120000 |
 | [ ] P-245 | — | The analyst's spend ignores the question's date range («this month» sums every month) and product, and sums at most 500 orders (PPS-256 review, pre-existing). Apply the resolved period and product (order lines, ADR-020), total in SQL and cap only the citations. Owner decisions 2026-12-04: phrases resolved in code (en + ar) in the reporting time zone and today's date given to the model; no period = all time, named in the answer; savings dated by their order; product by id, name matching separately. Medium | — | — | In Review (PPS-272) |
+| [ ] P-246 | — | The analyst's supplier and product filters need ids, but people type names («spend with الذهبي للتموين», «basmati rice»): match names to the workspace's suppliers and products (aliases, then trigram; en + ar), ask when ambiguous, name the scope in the answer (split from P-245, owner 2026-12-04). Low | — | — | To Do (PPS-273) |
 
 ### E — Pilot environment
 
