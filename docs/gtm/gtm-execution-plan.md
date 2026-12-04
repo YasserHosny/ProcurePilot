@@ -174,6 +174,7 @@ since the 2026-10-24 move; the old `PP` key is in brackets.
 | P-231 | PPS-258 | P-232 | PPS-259 | P-233 | PPS-260 |
 | P-234 | PPS-261 | | | | |
 | P-237 | PPS-264 | P-239 | PPS-266 | P-240 | PPS-267 |
+| P-241 | PPS-268 | | | | |
 | P-160 | PPS-184 | P-161 | PPS-185 | P-162 | PPS-186 |
 | P-163 | PPS-187 | P-164 | PPS-188 | P-165 | PPS-189 |
 | P-166 | PPS-190 | P-167 | PPS-191 | P-168 | PPS-192 |
@@ -442,7 +443,8 @@ PR → CI → merge → link PR on the PPS task. Refs are in the GTM plan's curr
 | [x] P-230 | — | Quotation review previews an image quote (a WhatsApp photo) in an iframe, where the browser's own image page has an `<img>` with no alt text (axe image-alt, critical); found by the spec 026 a11y spec, which excluded the preview meanwhile. Low | — | — | **done 2026-12-03: #649 merged and deployed; checked on hosted with الذهبي's WhatsApp quote (alt «Supplier quotation: IMG-20261203-WA0031.jpg»); PPS-257 Done** |
 | [x] P-237 | — | Quotation review fits a photo quote (WhatsApp JPEG) to the 600 px panel since PPS-257, so its line items and prices are too small to check, and the browser viewer's click-to-zoom went with the iframe. Open it full size (dialog, zoom/fit, keyboard and RTL, axe-clean) without leaving review. Low | — | — | **done 2026-12-03: #657 merged and deployed; checked on hosted with الذهبي's WhatsApp quote (opens with Enter, 100% readable, Esc returns focus); PPS-264 Done** |
 | [x] P-239 | — | «Record outcome» toast says «1 purchase outcomes recorded.» for one line (PPS-250 live check 2026-12-03); P-187 fixed only the save button. Singular key in en + ar, Karma test in both languages. Small, web | — | — | **done 2026-12-04: PPS-266, successOne key (en + ar)** |
-| [ ] P-240 | — | «Record outcome»: after a lost save response and a failed reload, an edited retry reuses the line's key and is confirmed with the originally saved figures; the Delivery Outcome selector stays live during a multi-line save, so lines of one submission can get different results (debate-review on PPS-266). Money-adjacent, not for Haiku lanes. Small | — | — | In Review (PPS-267): reload gate, one delivery result, stored figures compared exactly, `saving_current` on replays |
+| [x] P-240 | — | «Record outcome»: after a lost save response and a failed reload, an edited retry reuses the line's key and is confirmed with the originally saved figures; the Delivery Outcome selector stays live during a multi-line save, so lines of one submission can get different results (debate-review on PPS-266). Money-adjacent, not for Haiku lanes. Small | — | — | **done 2026-12-04: PPS-267, #663** |
+| [ ] P-241 | — | «Record outcome»: lines still queued in a multi-line save go out under another buyer's session if someone else signs in on the same browser mid-save (debate-review on PPS-267, predates it). Bind the batch to the member and workspace that started it. Money-adjacent, not for Haiku lanes. Small | — | — | To Do (PPS-268) |
 
 ### E — Pilot environment
 
