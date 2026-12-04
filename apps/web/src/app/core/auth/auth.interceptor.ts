@@ -11,7 +11,7 @@ import { Observable, catchError, switchMap, throwError } from 'rxjs';
 
 import { environment } from '../../../environments/environment';
 import { REBUILD_ON_REPLAY, SEND_SESSION_TOKEN } from './http-context';
-import { SessionService, refreshWasRejected, tokenTenant } from './session.service';
+import { SessionService, refreshWasRejected, tokenOwner } from './session.service';
 
 /** Set on a request replayed after a refresh, so a second 401 signs out instead of looping. */
 const REPLAYED_AFTER_REFRESH = new HttpContextToken<boolean>(() => false);
@@ -68,6 +68,13 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
         // Credential endpoints own their errors. In particular, a refresh 401 must reach
         // SessionService before anything clears storage, so it can retry a rotated token.
         if (NO_REFRESH_PATHS.includes(apiPath(request.url))) return throwError(() => error);
+        // Sent as someone other than whoever is signed in now (another sign-in on this browser,
+        // or a workspace switch landed): that request's failure, not the current session's, so
+        // it neither refreshes nor signs anyone out.
+        const current = session.accessToken;
+        if (sentToken && current && tokenOwner(current) !== tokenOwner(sentToken)) {
+          return throwError(() => error);
+        }
         if (!mayRefresh(request) || !session.refreshToken) {
           signOut();
           return throwError(() => error);
@@ -78,14 +85,14 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
         });
         // Rebuilt lazily, after the refresh, so it sees the rotated refresh token.
         const replay = (): HttpRequest<unknown> => (rebuild ? rebuild(marked) : marked);
-        // The token decides the workspace, so a request is only replayed under the workspace it
-        // was sent for. If a switch landed meanwhile, it fails instead of running in the new one.
+        // The token decides the workspace and the person, so a request is only replayed as the
+        // person and workspace it was sent for. If a switch, or another sign-in on this browser,
+        // landed meanwhile, it fails instead of running as them.
         const replayInSameWorkspace = (): Observable<HttpEvent<unknown>> =>
-          tokenTenant(session.accessToken) === tokenTenant(sentToken)
+          tokenOwner(session.accessToken) === tokenOwner(sentToken)
             ? attempt(replay())
             : throwError(() => error);
         // A refresh already landed while this request was out: replay with the new token.
-        const current = session.accessToken;
         if (current && current !== sentToken) {
           return replayInSameWorkspace();
         }

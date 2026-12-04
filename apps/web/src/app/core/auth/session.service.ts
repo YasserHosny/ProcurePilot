@@ -48,6 +48,16 @@ export function tokenTenant(token: string | null): string | null {
 }
 
 /**
+ * Who a token acts as: its user (`sub`) in its workspace (`tenant_id`), or null if unreadable.
+ * A refreshed token for the same person and workspace has the same owner; another sign-in on this
+ * browser, or a workspace switch, does not (PPS-268).
+ */
+export function tokenOwner(token: string | null): string | null {
+  const claims = tokenClaims(token);
+  return claims ? JSON.stringify([claims['sub'] ?? null, claims['tenant_id'] ?? null]) : null;
+}
+
+/**
  * Holds the current session: the signed-in member, their role, and the active workspace.
  *
  * The active workspace is whatever the token says it is. Switching workspace goes through the

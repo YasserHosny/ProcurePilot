@@ -60,6 +60,11 @@
                   }
                 </span>
               }
+              @if (notSent().has(edit.line.purchase_order_line_id)) {
+                <span class="line-reason" data-testid="line-not-sent">
+                  {{ 'savings.fromOrder.notSentLine' | translate }}
+                </span>
+              }
               @if (recordedDifferently().has(edit.line.purchase_order_line_id)) {
                 <span class="line-reason" data-testid="line-recorded-differently">
                   {{ 'savings.fromOrder.recordedDifferentlyLine' | translate }}
