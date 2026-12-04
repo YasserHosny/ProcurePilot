@@ -102,6 +102,10 @@ The following endpoints are delivered for chunk 4.1 and mirror
 - `refresh_token` is required because the tenant claim is injected when an access token is issued;
   switching workspace must mint a new access token carrying the new `tenant_id`.
 - Returns `404` when the caller has no active membership in the requested workspace.
+- The move and its audit event, `member.active_workspace_switched` recorded in the workspace
+  joined, commit together in `set_active_workspace`: if the event can't be written, nothing moves
+  (PPS-271). The session is re-issued after that commit; if re-issuing fails, the switch stands and
+  the caller's next refresh carries the workspace they asked for.
 
 ### `GET /tenant`
 

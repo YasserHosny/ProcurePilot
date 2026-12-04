@@ -135,20 +135,10 @@ class MemberService:
         except Exception as exc:
             raise ServiceUnavailableError(details={"dependency": "database"}) from exc
 
+        # set_active_workspace records member.active_workspace_switched itself, in the same
+        # transaction as the move (PPS-271).
         if response.data is not True:
             raise NotFoundError(details={"resource": "workspace"})
-
-        get_audit_writer().record(
-            AuditEventCreate(
-                tenant_id=tenant_id,
-                actor_membership_id=member.membership_id,
-                actor_email=member.email,
-                action="member.active_workspace_switched",
-                target={"tenant_id": str(tenant_id)},
-                outcome="success",
-            ),
-            bearer_token=bearer_token,
-        )
 
     def list_members(
         self,
