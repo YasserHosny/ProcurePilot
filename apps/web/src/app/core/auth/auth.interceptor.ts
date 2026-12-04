@@ -11,7 +11,7 @@ import { Observable, catchError, switchMap, throwError } from 'rxjs';
 
 import { environment } from '../../../environments/environment';
 import { REBUILD_ON_REPLAY, SEND_SESSION_TOKEN } from './http-context';
-import { SessionService, refreshWasRejected, tokenOwner } from './session.service';
+import { SessionService, SessionSupersededError, refreshWasRejected, tokenOwner } from './session.service';
 
 /** Set on a request replayed after a refresh, so a second 401 signs out instead of looping. */
 const REPLAYED_AFTER_REFRESH = new HttpContextToken<boolean>(() => false);
@@ -54,6 +54,11 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
     if (!isOwnApi(request.url)) {
       const token = request.context.get(SEND_SESSION_TOKEN) ? session.accessToken : null;
       return next(token ? request.clone({ setHeaders: { Authorization: `Bearer ${token}` } }) : request);
+    }
+    // Another tab signed in as someone else or opened another workspace: nothing is sent from
+    // here as that session (PPS-269). Credential endpoints (sign-in, refresh) still go through.
+    if (!NO_REFRESH_PATHS.includes(apiPath(request.url)) && !session.holdsStoredSession()) {
+      return throwError(() => new SessionSupersededError());
     }
     const sentToken = session.accessToken;
     const authorised = sentToken

@@ -139,6 +139,8 @@ The final step of workspace creation: a summary card showing the workspace's pla
 | 6 | **Current User Authority card** | Shows your email, assigned role (Owner, Buyer, etc.), and MFA status. |
 | 7 | **What you can do** | A grid of links to the main modules — Quotations, RFQs, Compare offers, Purchase requests, Approvals, Orders, Savings, Procurement analyst, Products and Suppliers. Each card opens that module; cards are hidden for roles that cannot use the module (the same rules as the side navigation). |
 
+**Several tabs, one browser.** All tabs of a browser share one sign-in. If someone signs in as another person in another tab, or opens another workspace there, the other open tabs stop and show «Someone else signed in, or another workspace was opened, in another tab of this browser» with a **Reload** button; nothing can be saved from them until they reload, so nothing is recorded under the wrong name or in the wrong workspace. Signing out in one tab sends every other tab to the sign-in page.
+
 ### Authenticated app sidebar
 
 ![Authenticated Sidebar](screenshots/02b-sidebar-navigation.jpg)

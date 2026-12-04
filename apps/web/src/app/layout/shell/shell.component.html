@@ -230,7 +230,17 @@
       the container itself focusable gives them arrow-key access.
     -->
     <mat-sidenav-content class="main-content" tabindex="0">
-      <main id="main-content" tabindex="-1">
+      <!-- PPS-269: another tab holds the session now; this page stays readable but inert. -->
+      @if (superseded()) {
+        <div class="session-superseded" role="alert" data-testid="session-superseded">
+          <mat-icon aria-hidden="true">sync_problem</mat-icon>
+          <p>{{ 'shell.sessionSuperseded' | translate }}</p>
+          <button mat-flat-button color="primary" type="button" (click)="reload()">
+            {{ 'shell.reload' | translate }}
+          </button>
+        </div>
+      }
+      <main id="main-content" tabindex="-1" [attr.inert]="superseded() ? '' : null">
         <router-outlet></router-outlet>
       </main>
     </mat-sidenav-content>

@@ -33,16 +33,19 @@ describe('ShellComponent account menu', () => {
   let fixture: ComponentFixture<ShellComponent>;
   const tenant = signal<{ name: string } | null>(null);
   const userRole = signal('buyer');
+  const superseded = signal(false);
 
   beforeEach(async () => {
     tenant.set(null);
     userRole.set('buyer');
+    superseded.set(false);
     localStorage.removeItem('pp.sidebar.collapsed');
 
     const session = {
       currentMember: signal({ email: 'buyer@example.test', role: 'buyer' }),
       tenant,
       role: userRole,
+      superseded,
       workspaces: () => of({ items: [] }),
       logout: jasmine.createSpy('logout'),
     };
@@ -75,6 +78,30 @@ describe('ShellComponent account menu', () => {
 
   afterEach(() => {
     localStorage.removeItem('pp.sidebar.collapsed');
+  });
+
+  // PPS-269: another tab signed in as someone else, or switched workspace.
+  describe('session taken over in another tab', () => {
+    const banner = () =>
+      (fixture.nativeElement as HTMLElement).querySelector('[data-testid="session-superseded"]');
+
+    it('shows no notice while this tab is the session', () => {
+      expect(banner()).toBeNull();
+    });
+
+    it('locks the page with a notice and a Reload button', () => {
+      superseded.set(true);
+      fixture.detectChanges();
+
+      expect(banner()?.getAttribute('role')).toBe('alert');
+      expect(banner()?.textContent).toContain(
+        'Someone else signed in, or another workspace was opened, in another tab of this browser.',
+      );
+      expect(banner()?.querySelector('button')?.textContent?.trim()).toBe('Reload');
+      expect(
+        (fixture.nativeElement as HTMLElement).querySelector('#main-content')?.hasAttribute('inert'),
+      ).toBeTrue();
+    });
   });
 
   describe('platform feedback nav entry', () => {
@@ -576,6 +603,7 @@ describe('ShellComponent nested route landmarks (PPS-162 / H2)', () => {
       currentMember: signal({ email: 'buyer@example.test', role: 'buyer' }),
       tenant: signal(null),
       role: signal('buyer'),
+      superseded: signal(false),
       workspaces: () => of({ items: [] }),
       logout: jasmine.createSpy('logout'),
       hasRole: () => true,

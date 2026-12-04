@@ -1,7 +1,7 @@
 import { inject } from '@angular/core';
 import { Observable, catchError, map, of } from 'rxjs';
 
-import { SessionService, refreshWasRejected } from './session.service';
+import { SessionService, SessionSupersededError, refreshWasRejected } from './session.service';
 
 /**
  * Restores the session BEFORE the router runs its first navigation.
@@ -33,6 +33,14 @@ export function restoreSessionOnStartup(): Observable<null> {
   return start.pipe(
     map(() => null),
     catchError((error: unknown) => {
+      // Another tab stored a different session while this one was renewing the old one: nothing
+      // is on screen yet, so this tab starts as that session (PPS-269).
+      if (error instanceof SessionSupersededError) {
+        return session.restore().pipe(
+          map(() => null),
+          catchError(() => of(null)),
+        );
+      }
       // A refused token ends the session. A refresh that was merely rate-limited or could not
       // reach the server keeps the tokens for the next load; the guard still sends the person
       // to sign-in for now, since no member was restored.

@@ -1,7 +1,7 @@
 import { HttpContext, HttpErrorResponse } from '@angular/common/http';
 import { DestroyRef, Injectable, NgZone, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
-import { Observable, catchError, defer, finalize, of, shareReplay, switchMap, tap, throwError } from 'rxjs';
+import { Observable, catchError, defer, finalize, map, of, shareReplay, switchMap, tap, throwError } from 'rxjs';
 
 import { ApiService } from '../api/api.service';
 import type { Me, Role, Session, WorkspaceSummary } from '../api/models';
@@ -58,6 +58,17 @@ export function tokenOwner(token: string | null): string | null {
 }
 
 /**
+ * This tab no longer holds the session stored on this browser: another tab signed in as someone
+ * else, or opened another workspace (PPS-269). Nothing is sent as that other session from here.
+ */
+export class SessionSupersededError extends Error {
+  constructor() {
+    super('another session is stored on this browser');
+    this.name = 'SessionSupersededError';
+  }
+}
+
+/**
  * Holds the current session: the signed-in member, their role, and the active workspace.
  *
  * The active workspace is whatever the token says it is. Switching workspace goes through the
@@ -72,26 +83,42 @@ export class SessionService {
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
   private switching = false;
   private inFlightWorkspace: Observable<Session> | null = null;
+  // Who this tab's session is (tokenOwner: person and workspace), set when it signs in, restores
+  // or switches. The tokens in storage are shared by every tab and may come to hold another.
+  private owner: string | null = null;
 
   constructor() {
     const onVisibilityChange = (): void => {
       if (document.visibilityState === 'visible') this.refreshOnWake();
     };
-    this.zone.runOutsideAngular(() =>
-      document.addEventListener('visibilitychange', onVisibilityChange),
-    );
+    // Fired in this tab when ANOTHER tab writes the tokens: a refresh, a sign-in, a switch, a
+    // sign-out.
+    const onStorage = (event: StorageEvent): void => {
+      if (event.key !== null && event.key !== ACCESS_TOKEN_KEY && event.key !== REFRESH_TOKEN_KEY) {
+        return;
+      }
+      this.zone.run(() => this.onStoredSessionChanged());
+    };
+    this.zone.runOutsideAngular(() => {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      window.addEventListener('storage', onStorage);
+    });
     inject(DestroyRef).onDestroy(() => {
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('storage', onStorage);
       this.clearRefreshTimer();
     });
   }
 
   private readonly member = signal<Me | null>(null);
   private readonly interactiveSignIn = signal(false);
+  private readonly supersededState = signal(false);
 
   readonly currentMember = this.member.asReadonly();
   readonly isAuthenticated = computed(() => this.member() !== null);
   readonly signedInInteractively = this.interactiveSignIn.asReadonly();
+  /** Another tab holds the stored session now; this tab sends nothing until it reloads. */
+  readonly superseded = this.supersededState.asReadonly();
   readonly role = computed<Role | null>(() => this.member()?.role ?? null);
   readonly tenant = computed(() => this.member()?.tenant ?? null);
   readonly homeCurrency = computed(() => this.tenant()?.currency ?? undefined);
@@ -101,6 +128,16 @@ export class SessionService {
 
   get accessToken(): string | null {
     return localStorage.getItem(ACCESS_TOKEN_KEY);
+  }
+
+  /**
+   * Whether the stored token is still this tab's session. False once another tab signed in as
+   * someone else or opened another workspace; the tab is then locked (superseded).
+   */
+  holdsStoredSession(): boolean {
+    if (this.owner === null || tokenOwner(this.accessToken) === this.owner) return true;
+    this.lock();
+    return false;
   }
 
   hasRole(...roles: readonly Role[]): boolean {
@@ -118,6 +155,8 @@ export class SessionService {
       tap((me) => {
         this.interactiveSignIn.set(false);
         this.member.set(me);
+        this.owner = tokenOwner(this.accessToken);
+        this.supersededState.set(false);
         this.scheduleRefresh();
       }),
     );
@@ -150,13 +189,39 @@ export class SessionService {
       if (!sentToken) {
         return throwError(() => new Error('cannot refresh the session without a refresh token'));
       }
+      // The session this renews: the tab's, or at startup the stored token's (PPS-269).
+      const renews = this.owner ?? tokenOwner(this.accessToken);
+      let used = sentToken;
       return this.api.refreshSession(sentToken).pipe(
         catchError((error: unknown) => {
           const latestToken = this.refreshToken;
-          // Another tab or workspace operation may have rotated storage while we were out.
-          // Retry only once; a rejection of the current token must still end the session.
-          if (refreshWasRejected(error) && latestToken && latestToken !== sentToken) {
+          // Another tab may have rotated storage while we were out. Retry once, and only with
+          // the same session's newer token; a rejection of the current token must still end it.
+          if (
+            refreshWasRejected(error) &&
+            latestToken &&
+            latestToken !== sentToken &&
+            this.storedSessionIs(renews)
+          ) {
+            used = latestToken;
             return this.api.refreshSession(latestToken);
+          }
+          return throwError(() => error);
+        }),
+        map((session) => {
+          // Another session was stored meanwhile (another person or workspace, or a sign-out):
+          // this renewal must not overwrite it.
+          if (!this.storedSessionIs(renews)) throw this.supersededFrom(renews);
+          return session;
+        }),
+        catchError((error: unknown) => {
+          // A rejection ends the session only while the rejected token is still the stored one.
+          if (refreshWasRejected(error) && this.refreshToken !== used) {
+            return throwError(() =>
+              this.storedSessionIs(renews)
+                ? new Error('the refresh was outdated by a newer one for the same session')
+                : this.supersededFrom(renews),
+            );
           }
           return throwError(() => error);
         }),
@@ -195,6 +260,7 @@ export class SessionService {
       }),
     );
     const request: Observable<Session> = defer(() => {
+      if (!this.holdsStoredSession()) return throwError(() => new SessionSupersededError());
       if (this.inFlightWorkspace) {
         return this.inFlightWorkspace.pipe(switchMap(() => this.switchWorkspace(tenantId)));
       }
@@ -203,6 +269,8 @@ export class SessionService {
         this.inFlightRefresh ?? (this.accessTokenNeedsRefresh() ? this.refresh() : of(null));
       return ready.pipe(
         switchMap(() => {
+          // Someone else's session may have been stored while this one awaited the refresh.
+          if (!this.holdsStoredSession()) return throwError(() => new SessionSupersededError());
           // Another switch may have started while both were awaiting the same refresh.
           if (this.inFlightWorkspace) {
             return this.inFlightWorkspace.pipe(switchMap(() => this.switchWorkspace(tenantId)));
@@ -232,6 +300,8 @@ export class SessionService {
     this.inFlightRefresh = null;
     this.interactiveSignIn.set(false);
     this.member.set(null);
+    this.owner = null;
+    this.supersededState.set(false);
     localStorage.removeItem(ACCESS_TOKEN_KEY);
     localStorage.removeItem(REFRESH_TOKEN_KEY);
   }
@@ -241,6 +311,8 @@ export class SessionService {
     localStorage.setItem(ACCESS_TOKEN_KEY, session.access_token);
     localStorage.setItem(REFRESH_TOKEN_KEY, session.refresh_token);
     this.member.set(session.user);
+    this.owner = tokenOwner(session.access_token);
+    this.supersededState.set(false);
     this.scheduleRefresh();
   }
 
@@ -271,7 +343,7 @@ export class SessionService {
 
   /** Both a thawed timer and visibility wake use the same expiry check and shared request. */
   private refreshOnWake(): void {
-    if (this.switching || !this.refreshToken) return;
+    if (this.switching || !this.refreshToken || this.supersededState()) return;
     if (!this.accessTokenNeedsRefresh()) {
       this.scheduleRefresh();
       return;
@@ -285,6 +357,34 @@ export class SessionService {
         void this.router.navigate(['/auth/sign-in']);
       },
     }));
+  }
+
+  /** Another tab wrote the tokens. */
+  private onStoredSessionChanged(): void {
+    if (this.owner === null) return;
+    if (!this.accessToken && !this.refreshToken) {
+      // Signed out in another tab: nothing of this session may stay on screen.
+      this.logout();
+      void this.router.navigate(['/auth/sign-in']);
+      return;
+    }
+    // Another person or workspace: lock. The same session renewed elsewhere: keep its timer.
+    if (this.holdsStoredSession()) this.scheduleRefresh();
+  }
+
+  /** The stored token belongs to `owner` (null: nothing to compare, as before PPS-269). */
+  private storedSessionIs(owner: string | null): boolean {
+    return owner === null || tokenOwner(this.accessToken) === owner;
+  }
+
+  private supersededFrom(renews: string | null): SessionSupersededError {
+    if (this.owner !== null && this.owner === renews) this.lock();
+    return new SessionSupersededError();
+  }
+
+  private lock(): void {
+    this.supersededState.set(true);
+    this.clearRefreshTimer();
   }
 
   private clearRefreshTimer(): void {
