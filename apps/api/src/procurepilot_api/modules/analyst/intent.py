@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import date
 from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -92,6 +93,7 @@ class IntentProvider(Protocol):
         *,
         question: str,
         prior_turn_context: PriorTurnContext | None = None,
+        today: date | None = None,
     ) -> IntentResult: ...
 
 
@@ -110,7 +112,7 @@ of these categories, or "unsupported" if it does not fit any of them:
 
 If the question falls outside these four categories, classify it as "unsupported".
 
-{prior_context_block}
+{today_block}{prior_context_block}
 
 Return a JSON object with exactly this schema — no markdown fences, no commentary:
 {{
@@ -125,6 +127,20 @@ Return a JSON object with exactly this schema — no markdown fences, no comment
 
 User question: {question}
 """
+
+
+def build_intent_prompt(question: str, prior_block: str, today: date | None) -> str:
+    """The classifier prompt. Today's date, in the workspace's calendar, lets the model resolve a
+    relative period the analyst's own resolver doesn't know (PPS-272)."""
+    today_block = (
+        f"Today is {today.isoformat()} in the workspace's calendar; resolve relative dates "
+        "against it.\n\n"
+        if today is not None
+        else ""
+    )
+    return _INTENT_PROMPT.format(
+        today_block=today_block, prior_context_block=prior_block, question=question
+    )
 
 
 class BedrockIntentProvider:
@@ -152,6 +168,7 @@ class BedrockIntentProvider:
         *,
         question: str,
         prior_turn_context: PriorTurnContext | None = None,
+        today: date | None = None,
     ) -> IntentResult:
         prior_block = ""
         if prior_turn_context is not None:
@@ -161,10 +178,7 @@ class BedrockIntentProvider:
                 f"entities={prior_turn_context.entities.model_dump(exclude_none=True)}\n\n"
             )
 
-        prompt = _INTENT_PROMPT.format(
-            prior_context_block=prior_block,
-            question=question,
-        )
+        prompt = build_intent_prompt(question, prior_block, today)
 
         session_kwargs: dict[str, Any] = {}
         if self._aws_profile:
@@ -173,8 +187,7 @@ class BedrockIntentProvider:
             import boto3  # noqa: PLC0415 — lazy: boto3 not in API project deps
         except ModuleNotFoundError as exc:
             raise IntentProviderError(
-                "boto3 is not installed. "
-                "Set ANALYST_INTENT_PROVIDER_MODE=stub for local/test use."
+                "boto3 is not installed. Set ANALYST_INTENT_PROVIDER_MODE=stub for local/test use."
             ) from exc
         session = boto3.Session(**session_kwargs)
         client = session.client("bedrock-runtime", region_name=self._aws_region)
@@ -261,6 +274,7 @@ class FakeIntentProvider:
         *,
         question: str,
         prior_turn_context: PriorTurnContext | None = None,
+        today: date | None = None,
     ) -> IntentResult:
         lower = question.lower()
 

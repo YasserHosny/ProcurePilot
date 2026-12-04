@@ -1254,6 +1254,8 @@ A grounded, cited question-and-answer assistant over your own tenant data — sp
 
 **Key concept — spend and savings:** spend is the total of the purchase orders that have been submitted, whatever happened next (confirmed, partially or fully received, or closed); drafts and cancelled orders are not spend. Submitting an order counts it, even before you share it with the supplier. Savings count only verified savings, as the verified delta (baseline − actual), never the amount paid.
 
+**Key concept — the period an answer covers:** a spend or savings answer starts with its period. A question that names one ("this month", "last quarter", "this year", "in the last 30 days", or in Arabic «هذا الشهر», «الشهر الماضي», «آخر ٣٠ يومًا») covers those calendar dates in the workspace's reporting time zone, and a follow-up question keeps the period. A question that names no period covers all time, and the answer says "All time". A saving falls in the period of its order's date, the same date spend uses. When the question names a product, spend counts only that product's order lines. Totals always cover every matching order; only the list of sources is capped.
+
 **Business value:** the analyst collapses the time it takes to answer a commercial question — "how much have we saved with Supplier X this quarter", "which suppliers are our biggest concentration risk" — from a manual spreadsheet exercise into a cited, checkable answer with a direct link to act on it. Because every answer shows its formula and sources (or explicitly refuses rather than guessing), it extends trust rather than spending it — see `docs/product/function-business-value.md` for the broader case.
 
 ---

@@ -616,7 +616,7 @@ def test_the_analyst_counts_only_verified_savings_never_the_amount_paid(case: Or
         settings=case.savings._settings, intent_provider=FakeIntentProvider()
     ).ask(
         member=case.member,
-        question_text="How much have we spent this month?",
+        question_text="How much have we spent?",  # all time: orders are dated 2026-09-30
         idempotency_key=uuid4(),
         bearer_token="unused-in-this-path",
     )
@@ -633,7 +633,7 @@ def test_the_analyst_counts_only_verified_savings_never_the_amount_paid(case: Or
         AnalystService(settings=case.savings._settings, intent_provider=FakeIntentProvider())
         .ask(
             member=case.member,
-            question_text="How much have we spent this month?",
+            question_text="How much have we spent?",  # all time: orders are dated 2026-09-30
             idempotency_key=uuid4(),
             bearer_token="unused-in-this-path",
         )
@@ -787,7 +787,7 @@ def test_the_analyst_counts_only_sent_orders_as_spend(case: OrderCase) -> None:
         AnalystService(settings=case.savings._settings, intent_provider=FakeIntentProvider())
         .ask(
             member=case.member,
-            question_text="How much have we spent this month?",
+            question_text="How much have we spent?",  # all time: orders are dated 2026-09-30
             idempotency_key=uuid4(),
             bearer_token="unused-in-this-path",
         )
@@ -812,7 +812,7 @@ def test_an_order_stays_in_spend_after_it_is_submitted(case: OrderCase, status: 
         AnalystService(settings=case.savings._settings, intent_provider=FakeIntentProvider())
         .ask(
             member=case.member,
-            question_text="How much have we spent this month?",
+            question_text="How much have we spent?",  # all time: orders are dated 2026-09-30
             idempotency_key=uuid4(),
             bearer_token="unused-in-this-path",
         )

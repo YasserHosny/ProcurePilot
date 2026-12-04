@@ -34,10 +34,11 @@ import base64
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import psycopg
 from psycopg.rows import dict_row
@@ -58,9 +59,11 @@ from procurepilot_api.modules.analyst.intent import (
     PriorTurnContext,
     get_intent_provider,
 )
+from procurepilot_api.modules.analyst.period import period_label, resolve_period
 from procurepilot_api.modules.analyst.retrieval import (
     CALCULATION_VERSION,
     AnalystResult,
+    CurrencyTotal,
     NoGroundingData,
     OrderRecord,
     OrdersQuotationsInput,
@@ -152,11 +155,28 @@ class AnalystService:
                         conn, member.tenant_id, conversation_id
                     )
 
-            # 1. Classify
+            # 1. Classify, in the workspace's calendar
+            today, timezone = _workspace_calendar(conn, member.tenant_id)
             intent: IntentResult = self._intent_provider.classify(
                 question=question_text,
                 prior_turn_context=prior_turn_context,
+                today=today,
             )
+            if intent.category == AnalystCategory.spend_savings:
+                # A period the question names wins over dates the model extracted; stored on the
+                # turn's entities so a follow-up keeps it (PPS-272).
+                named = resolve_period(question_text, today)
+                if named is not None:
+                    intent = intent.model_copy(
+                        update={
+                            "entities": intent.entities.model_copy(
+                                update={
+                                    "date_range_start": named[0].isoformat(),
+                                    "date_range_end": named[1].isoformat(),
+                                }
+                            )
+                        }
+                    )
 
             # 2. Retrieve (or produce refusal)
             if intent.category == "unsupported":
@@ -174,6 +194,7 @@ class AnalystService:
                     member=member,
                     category=resolved_category,
                     entities=intent.entities,
+                    timezone=timezone,
                 )
 
             # 3. Build the answer components
@@ -314,10 +335,11 @@ def _load_and_retrieve(
     member: CurrentMember,
     category: AnalystCategory,
     entities: object,  # IntentEntities
+    timezone: str = "UTC",
 ) -> AnalystResult:
     """Fetch pre-scoped records for the category and call the matching retrieval function."""
     if category == AnalystCategory.spend_savings:
-        return retrieve_spend_savings(_load_spend_savings(conn, member, entities))
+        return retrieve_spend_savings(_load_spend_savings(conn, member, entities, timezone))
     if category == AnalystCategory.supplier_performance_risk:
         return retrieve_supplier_performance_risk(
             _load_supplier_performance_risk(conn, member, entities)
@@ -330,54 +352,123 @@ def _load_and_retrieve(
     return NoGroundingData(reason="unsupported_category", explanation=_UNSUPPORTED_ANSWER)
 
 
+_SPEND_CITATIONS = 500
+
+# Spend: orders submitted or later (a draft isn't an order yet and a cancelled order won't be
+# paid, PPS-256), dated by the order date; for a product, its lines' gross totals (ADR-020).
+_SPEND_SQL = """
+    select po.id,
+           po.supplier_id,
+           po.order_date,
+           po.total_currency as currency,
+           case when %(product_id)s::uuid is null then po.total_amount
+                else (
+                  select sum(pol.line_total_amount)
+                  from purchase_order_line pol
+                  where pol.tenant_id = po.tenant_id
+                    and pol.purchase_order_id = po.id
+                    and pol.workspace_product_id = %(product_id)s::uuid
+                )
+           end as amount
+    from purchase_order po
+    where po.tenant_id = %(tenant_id)s
+      and (%(supplier_id)s::uuid is null or po.supplier_id = %(supplier_id)s::uuid)
+      and po.status in ('submitted', 'confirmed', 'partially_received', 'received', 'closed')
+      and (%(start)s::date is null or po.order_date >= %(start)s::date)
+      and (%(end)s::date is null or po.order_date <= %(end)s::date)
+      and (
+        %(product_id)s::uuid is null
+        or exists (
+          select 1 from purchase_order_line pol
+          where pol.tenant_id = po.tenant_id
+            and pol.purchase_order_id = po.id
+            and pol.workspace_product_id = %(product_id)s::uuid
+        )
+      )
+"""
+
+# Savings: the money saved is the verified delta (baseline - actual). actual_value is the amount
+# paid, and a pending saving (recorded when its order was submitted, ADR-029) isn't counted until
+# a person verifies it. A saving falls on its order's date, the date spend uses, or the day it was
+# recorded when there is no order.
+_SAVINGS_SQL = """
+    select * from (
+      select sr.id,
+             sr.workspace_product_id,
+             sr.supplier_id,
+             sr.delta_amount,
+             sr.delta_currency,
+             coalesce(
+               po.order_date,
+               (pr.ordered_at at time zone %(timezone)s)::date,
+               (sr.recorded_at at time zone %(timezone)s)::date
+             ) as recorded_on
+      from current_saving_record sr
+      join purchase_record pr
+        on pr.tenant_id = sr.tenant_id and pr.id = sr.purchase_record_id
+      left join purchase_order_line pol
+        on pol.tenant_id = pr.tenant_id and pol.id = pr.purchase_order_line_id
+      left join purchase_order po
+        on po.tenant_id = pol.tenant_id and po.id = pol.purchase_order_id
+      where sr.tenant_id = %(tenant_id)s
+        and sr.status = 'verified'
+        and sr.delta_amount is not null
+        and (%(supplier_id)s::uuid is null or sr.supplier_id = %(supplier_id)s::uuid)
+        and (%(product_id)s::uuid is null or sr.workspace_product_id = %(product_id)s::uuid)
+    ) d
+    where (%(start)s::date is null or d.recorded_on >= %(start)s::date)
+      and (%(end)s::date is null or d.recorded_on <= %(end)s::date)
+"""
+
+
 def _load_spend_savings(
     conn: psycopg.Connection,
     member: CurrentMember,
     entities: object,
+    timezone: str = "UTC",
 ) -> SpendSavingsInput:
+    """Spend and verified savings for the supplier, product and period the question names.
+
+    Totals cover every matching record; only the citations are capped (PPS-272).
+    """
     supplier_id = getattr(entities, "supplier_id", None)
+    product_id = getattr(entities, "product_id", None)
+    start = _iso_date(getattr(entities, "date_range_start", None))
+    end = _iso_date(getattr(entities, "date_range_end", None))
+    params = {
+        "tenant_id": member.tenant_id,
+        "supplier_id": supplier_id,
+        "product_id": product_id,
+        "start": start,
+        "end": end,
+        "timezone": timezone,
+        "citations": _SPEND_CITATIONS,
+    }
     with conn.cursor(row_factory=dict_row) as cur:
-        # Spend: orders submitted or later, scoped by tenant + optional supplier. A draft isn't an
-        # order yet and a cancelled order won't be paid (PPS-256).
+        # Totals over every matching record, then the newest few to cite: a currency whose
+        # records are all older than the cited ones still counts (FR-004 shows every currency).
         cur.execute(
-            """
-            select po.id,
-                   po.supplier_id,
-                   po.total_amount,
-                   po.total_currency,
-                   po.order_date
-            from purchase_order po
-            where po.tenant_id = %s
-              and (%s::uuid is null or po.supplier_id = %s::uuid)
-              and po.status in (
-                  'submitted', 'confirmed', 'partially_received', 'received', 'closed'
-              )
-            order by po.order_date desc
-            limit 500
-            """,
-            (member.tenant_id, supplier_id, supplier_id),
+            f"select currency, sum(amount) as total, count(*) as count "  # noqa: S608
+            f"from ({_SPEND_SQL}) f group by currency",
+            params,
+        )
+        spend_totals = _currency_totals(cur.fetchall())
+        cur.execute(
+            f"select * from ({_SPEND_SQL}) f "  # noqa: S608
+            "order by f.order_date desc, f.id limit %(citations)s",
+            params,
         )
         spend_rows = cur.fetchall()
-        # Savings: the money saved is the verified delta (baseline - actual). actual_value is the
-        # amount paid, and a pending saving (recorded when its order was submitted, ADR-029)
-        # isn't counted until a person verifies it.
         cur.execute(
-            """
-            select sr.id,
-                   sr.workspace_product_id,
-                   sr.supplier_id,
-                   sr.delta_amount,
-                   sr.delta_currency,
-                   sr.recorded_at::date as recorded_on
-            from current_saving_record sr
-            where sr.tenant_id = %s
-              and sr.status = 'verified'
-              and sr.delta_amount is not null
-              and (%s::uuid is null or sr.supplier_id = %s::uuid)
-            order by sr.recorded_at desc
-            limit 500
-            """,
-            (member.tenant_id, supplier_id, supplier_id),
+            f"select delta_currency as currency, sum(delta_amount) as total, count(*) as count "  # noqa: S608
+            f"from ({_SAVINGS_SQL}) f group by delta_currency",
+            params,
+        )
+        saving_totals = _currency_totals(cur.fetchall())
+        cur.execute(
+            f"select * from ({_SAVINGS_SQL}) f "  # noqa: S608
+            "order by f.recorded_on desc, f.id limit %(citations)s",
+            params,
         )
         saving_rows = cur.fetchall()
 
@@ -386,9 +477,9 @@ def _load_spend_savings(
             id=UUID(str(r["id"])),
             source_kind=CitationSourceKind.purchase_order,
             supplier_id=UUID(str(r["supplier_id"])) if r["supplier_id"] else None,
-            product_id=None,
-            amount=Decimal(str(r["total_amount"])),
-            currency=str(r["total_currency"]),
+            product_id=UUID(str(product_id)) if product_id else None,
+            amount=Decimal(str(r["amount"])),
+            currency=str(r["currency"]),
             recorded_on=_to_date(r["order_date"]),
         )
         for r in spend_rows
@@ -404,7 +495,43 @@ def _load_spend_savings(
         )
         for r in saving_rows
     )
-    return SpendSavingsInput(spend_records=spend_records, saving_records=saving_records)
+    return SpendSavingsInput(
+        spend_records=spend_records,
+        saving_records=saving_records,
+        spend_totals=spend_totals,
+        saving_totals=saving_totals,
+        period_label=period_label(start, end),
+    )
+
+
+def _currency_totals(rows: list[dict[str, object]]) -> dict[str, CurrencyTotal]:
+    return {
+        str(r["currency"]): CurrencyTotal(Decimal(str(r["total"])), int(str(r["count"])))
+        for r in rows
+    }
+
+
+def _iso_date(value: object) -> date | None:
+    """An ISO date from intent entities, or None when absent or unreadable."""
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+def _workspace_calendar(conn: psycopg.Connection, tenant_id: UUID) -> tuple[date, str]:
+    """Today in the workspace's reporting time zone, and that zone (UTC when unset or unknown)."""
+    row = conn.execute(
+        "select reporting_timezone from tenant where id = %s", (tenant_id,)
+    ).fetchone()
+    name = str(row[0]) if row and row[0] else "UTC"
+    try:
+        zone = ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        name, zone = "UTC", ZoneInfo("UTC")
+    return datetime.now(UTC).astimezone(zone).date(), name
 
 
 def _load_supplier_performance_risk(
@@ -461,9 +588,7 @@ def _load_supplier_performance_risk(
             risk_score=_extract_total_risk_score(r.get("risk_score")),
             state=str(r["state"]),
             window_end=_to_date(r["window_end"]),
-            latest_negotiation_brief_id=latest_brief_by_supplier.get(
-                UUID(str(r["supplier_id"]))
-            ),
+            latest_negotiation_brief_id=latest_brief_by_supplier.get(UUID(str(r["supplier_id"]))),
         )
         for r in rows
     )
@@ -908,6 +1033,7 @@ def _risk_level_from_score(risk_score_raw: object) -> str | None:
     if score < Decimal("0.65"):
         return "medium"
     return "high"
+
 
 def _encode_conversation_cursor(created_at: datetime, conversation_id: object) -> str:
     raw = json.dumps(
