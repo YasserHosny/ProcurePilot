@@ -54,17 +54,17 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
     if (!isOwnApi(request.url)) {
       const sendsToken = request.context.get(SEND_SESSION_TOKEN);
       // An upload carrying the session token is held to the same rule as our API (PPS-269).
-      if (sendsToken && !session.holdsStoredSession()) {
+      const token = sendsToken ? session.tokenToSend() : null;
+      if (sendsToken && !token) {
         return throwError(() => new SessionSupersededError());
       }
-      const token = sendsToken ? session.accessToken : null;
       return next(token ? request.clone({ setHeaders: { Authorization: `Bearer ${token}` } }) : request);
     }
     // A locked tab (another session stored, or signed out) sends nobody's token: what it asks
     // for goes out anonymously, so public calls (a password reset) work and the rest are refused
     // by the server, without a refresh or a sign-out here (PPS-269).
-    const anonymous = !session.holdsStoredSession();
-    const sentToken = anonymous ? null : session.accessToken;
+    const sentToken = session.tokenToSend();
+    const anonymous = sentToken === null && session.superseded();
     const authorised = sentToken
       ? request.clone({ setHeaders: { Authorization: `Bearer ${sentToken}` } })
       : request;

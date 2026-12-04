@@ -48,13 +48,16 @@ export function tokenTenant(token: string | null): string | null {
 }
 
 /**
- * Who a token acts as: its user (`sub`) in its workspace (`tenant_id`), or null if unreadable.
- * A refreshed token for the same person and workspace has the same owner; another sign-in on this
- * browser, or a workspace switch, does not (PPS-268).
+ * Which session a token belongs to: its user (`sub`), workspace (`tenant_id`) and sign-in
+ * (`session_id`, kept by Supabase across refreshes), or null if unreadable. A refreshed token of
+ * the same session has the same owner; another sign-in on this browser, even by the same person,
+ * or a workspace switch, does not (PPS-268, PPS-269).
  */
 export function tokenOwner(token: string | null): string | null {
   const claims = tokenClaims(token);
-  return claims ? JSON.stringify([claims['sub'] ?? null, claims['tenant_id'] ?? null]) : null;
+  return claims
+    ? JSON.stringify([claims['sub'] ?? null, claims['tenant_id'] ?? null, claims['session_id'] ?? null])
+    : null;
 }
 
 /**
@@ -86,6 +89,9 @@ export class SessionService {
   // Who this tab's session is (tokenOwner: person and workspace), set when it signs in, restores
   // or switches. The tokens in storage are shared by every tab and may come to hold another.
   private owner: string | null = null;
+  // Moves on every sign-out: what was asked before it (a workspace switch) belongs to a session
+  // that has ended, whoever signs in next.
+  private signOuts = 0;
 
   constructor() {
     const onVisibilityChange = (): void => {
@@ -140,6 +146,18 @@ export class SessionService {
    * Whether the stored token is still this tab's session. False once another tab signed in as
    * someone else or opened another workspace; the tab is then locked (superseded).
    */
+  /**
+   * The stored access token if this tab may send it (it is this tab's session), else null. Read
+   * once, so the token sent is the one that was checked.
+   */
+  tokenToSend(): string | null {
+    const token = this.accessToken;
+    if (this.lockReason() !== null) return null;
+    if (this.owner === null || tokenOwner(token) === this.owner) return token;
+    this.lock('other-session');
+    return null;
+  }
+
   holdsStoredSession(): boolean {
     // Once locked, stays locked, even if this tab's person is stored again meanwhile.
     if (this.lockReason() !== null) return false;
@@ -222,6 +240,7 @@ export class SessionService {
             refreshWasRejected(error) &&
             latestToken &&
             latestToken !== sentToken &&
+            this.lockReason() === null &&
             this.storedSessionIs(renews)
           ) {
             used = latestToken;
@@ -289,6 +308,9 @@ export class SessionService {
         body: { ...(req.body as Record<string, unknown>), refresh_token: this.refreshToken },
       }),
     );
+    // The session this switch was asked from: a sign-out and a fresh sign-in meanwhile (even the
+    // same person's) is another session, which the switch's answer must not replace.
+    const askedBefore = this.signOuts;
     const request: Observable<Session> = defer(() => {
       if (!this.holdsStoredSession()) return throwError(() => new SessionSupersededError());
       if (this.inFlightWorkspace) {
@@ -310,8 +332,11 @@ export class SessionService {
         }),
         tap((s) => {
           if (this.inFlightWorkspace === request) this.inFlightWorkspace = null;
-          // Someone else was stored while the switch was out: theirs stays.
-          if (!this.holdsStoredSession()) throw new SessionSupersededError();
+          // Someone else was stored while the switch was out, or this tab signed out and in again:
+          // theirs stays.
+          if (this.signOuts !== askedBefore || !this.holdsStoredSession()) {
+            throw new SessionSupersededError();
+          }
           this.adopt(s);
         }),
         finalize(() => {
@@ -342,6 +367,7 @@ export class SessionService {
     this.interactiveSignIn.set(false);
     this.member.set(null);
     this.owner = null;
+    this.signOuts += 1;
     if (ownsStorage) {
       localStorage.removeItem(ACCESS_TOKEN_KEY);
       localStorage.removeItem(REFRESH_TOKEN_KEY);

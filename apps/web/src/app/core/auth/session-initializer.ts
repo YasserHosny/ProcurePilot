@@ -24,6 +24,8 @@ export function restoreSessionOnStartup(): Observable<null> {
   const session = inject(SessionService);
 
   if (!session.accessToken && !session.refreshToken) {
+    // Starts signed out: a later sign-in in another tab doesn't sign this tab in (PPS-269).
+    session.logout();
     return of(null);
   }
 

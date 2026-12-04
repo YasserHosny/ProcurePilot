@@ -106,6 +106,12 @@ describe('tokenOwner (PPS-268)', () => {
     );
   });
 
+  it('differs for a new sign-in by the same person in the same workspace (PPS-269)', () => {
+    expect(tokenOwner(token({ sub: 'u1', tenant_id: 't1', session_id: 's1' }))).not.toBe(
+      tokenOwner(token({ sub: 'u1', tenant_id: 't1', session_id: 's2' })),
+    );
+  });
+
   it('differs for another person or another workspace', () => {
     const owner = tokenOwner(token({ sub: 'u1', tenant_id: 't1' }));
     expect(tokenOwner(token({ sub: 'u2', tenant_id: 't1' }))).not.toBe(owner);
