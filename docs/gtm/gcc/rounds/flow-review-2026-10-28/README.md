@@ -22,6 +22,10 @@ An automatic saving can be corrected through «Record outcome» while it is pend
 [#658](https://github.com/YasserHosny/ProcurePilot/pull/658), ADR-029 amendment); checked live on 2026-12-03 in
 [`fixes-pps-250/`](fixes-pps-250/README.md).
 
+A reversed saving's evidence page shows the reversal instead of Verify (PPS-254,
+[#667](https://github.com/YasserHosny/ProcurePilot/pull/667)); checked live on 2026-12-04 in
+[`fixes-pps-254/`](fixes-pps-254/README.md).
+
 ## Flow at a glance
 
 The flow as it works on `main` today, not as it was recorded: matching reads the RFQ (spec 023), a split becomes
