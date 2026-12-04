@@ -12,6 +12,7 @@ Jira keys, and the handoff log.
 | [`gtm-execution-plan.md`](gtm-execution-plan.md) | Execution tracker and cold-start handoff for any model: Jira setup, tasks, dependencies, handoff log |
 | [`handoff-2026-11-04.md`](handoff-2026-11-04.md) | Cold-start handoff as of 2026-11-04 (`main` at `0f0ea32b`): vision, ICP and terms, the product today, environments, open work, rules, reading order |
 | [`handoff-2026-12-03.md`](handoff-2026-12-03.md) | Session handoff as of 2026-12-03 (`main` at `6c3b856d`): round-1 decisions, how automatic savings work (PPS-247, ADR-029), the open queue in order, and gotchas (ID and migration-version collisions, migrate hosted before merge) |
+| [`handoff-2026-12-04.md`](handoff-2026-12-04.md) | Session handoff as of 2026-12-04 (`main` at `1f6dc044`): correcting automatic savings (PPS-250), «Record outcome» hardening (PPS-266/267/268), one session per tab (PPS-269), the workspace switch fix (PPS-271), the open queue and gotchas (Codex limit, review rounds on races, Karma timers) |
 | [`one-pager/ProcurePilot-one-pager.pdf`](one-pager/ProcurePilot-one-pager.pdf) | Approved one-pager, 2 × A4 (Arabic, English) — PP-8 |
 | [`demo-tenant/`](demo-tenant/) | Demo tenants (PP-5 / G-1): plan, restaurant dataset «مطاعم سند» on hosted, findings from building it live, lookups review |
 | [`trial-workspaces.md`](trial-workspaces.md) | The three Saudi restaurant trial workspaces and the «مطاعم الواحة» demo workspace on hosted: slugs, language, owner login tags, state, open questions (PPS-261) |
