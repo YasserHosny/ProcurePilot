@@ -147,11 +147,11 @@ def test_a_product_question_counts_only_that_products_order_lines(case: OrderCas
     assert _spend(case, 1) in answer
 
 
-def test_spend_totals_every_matching_order_not_the_first_500(case: OrderCase) -> None:
-    today = _today()
-    template = _order(case, today)
+def _copy_order(template: UUID, times: int, **columns: str) -> None:
+    """`times` more sent orders like `template`, with SQL `columns` overridden; only their headers
+    matter to spend."""
     with db.connect(TEST_DATABASE_URL or "") as conn:
-        columns = [
+        names = [
             row[0]
             for row in conn.execute(
                 "select column_name from information_schema.columns "
@@ -161,6 +161,8 @@ def test_spend_totals_every_matching_order_not_the_first_500(case: OrderCase) ->
         ]
 
         def copy(column: str) -> str:
+            if column in columns:
+                return columns[column]
             if column == "id":
                 return "gen_random_uuid()"
             if column == "order_number":
@@ -169,15 +171,39 @@ def test_spend_totals_every_matching_order_not_the_first_500(case: OrderCase) ->
                 return "null"
             return column
 
-        # 500 more sent orders like the first; only their headers matter to spend.
         conn.execute("set local session_replication_role = replica")
         conn.execute(
-            f"insert into purchase_order ({', '.join(columns)}) "  # noqa: S608
-            f"select {', '.join(copy(c) for c in columns)} "
-            "from purchase_order, generate_series(1, 500) g where id = %s",
-            (template,),
+            f"insert into purchase_order ({', '.join(names)}) "  # noqa: S608
+            f"select {', '.join(copy(c) for c in names)} "
+            "from purchase_order, generate_series(1, %s) g where id = %s",
+            (times, template),
         )
+
+
+def test_spend_totals_every_matching_order_not_the_first_500(case: OrderCase) -> None:
+    template = _order(case, _today())
+    _copy_order(template, 500)
 
     answer = _ask(case, "How much have we spent this month?")
 
     assert _spend(case, 501) in answer
+
+
+def test_a_currency_older_than_the_newest_500_orders_is_still_totalled(case: OrderCase) -> None:
+    """Only the citations are capped: older SAR orders behind 500 newer USD ones still count, so
+    the answer shows both currencies instead of a USD-only total."""
+    template = _order(case, _today())
+    _copy_order(template, 500)
+    _copy_order(
+        template,
+        2,
+        total_currency="'SAR'",
+        tax_currency="'SAR'",
+        order_date="order_date - 400",
+        order_number="order_number || '-sar-' || g",
+    )
+
+    answer = _ask(case, "How much have we spent?")
+
+    assert "Records span multiple currencies (SAR, USD)" in answer
+    assert "SAR: spend 125.0000" in answer
