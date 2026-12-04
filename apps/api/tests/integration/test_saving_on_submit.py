@@ -690,3 +690,58 @@ def test_supplier_iq_counts_an_orders_saving_only_once_verified(case: OrderCase)
     assert savings_sample() == 0
     case.verify(saving.id)
     assert savings_sample() == 1
+
+
+def _evidence_reversal(case: OrderCase, saving_id: UUID) -> object:
+    return (
+        EvidenceService(case.savings._settings)
+        .get_evidence(member=case.member, saving_id=saving_id)
+        .reversal
+    )
+
+
+@pytest.mark.parametrize(
+    ("ending", "reason"), [("cancel", "order_cancelled"), ("withdraw", "order_withdrawn")]
+)
+def test_a_reversed_savings_evidence_shows_its_reversal(
+    case: OrderCase, ending: str, reason: str
+) -> None:
+    """PPS-254: an old link to the evidence of a saving its order reversed shows why and when."""
+    order_id = case.create()
+    case.submit(order_id)
+    [saving] = case.recorded_savings(order_id)
+    assert _evidence_reversal(case, saving.id) is None
+
+    getattr(case, ending)(order_id)
+
+    reversal = _evidence_reversal(case, saving.id)
+    assert reversal is not None
+    assert (
+        reversal.reason,
+        reversal.purchase_order_id,
+        reversal.order_number,
+        reversal.reversed_by,
+        reversal.replaced_by_saving_id,
+    ) == (reason, order_id, case.order_numbers[order_id], case.member.membership_id, None)
+    assert reversal.reversed_at is not None
+
+
+def test_a_corrected_savings_evidence_names_the_saving_that_replaced_it(case: OrderCase) -> None:
+    order_id = case.create()
+    case.submit(order_id)
+    [automatic] = case.recorded_savings(order_id)
+    [line] = case.savings.purchase_prefill(member=case.member, purchase_order_id=order_id).lines
+    outcome, _created = case.savings.record_purchase(
+        member=case.member,
+        payload=_outcome(line, quantity="4", total="48.00"),
+        idempotency_key=uuid4(),
+    )
+
+    reversal = _evidence_reversal(case, automatic.id)
+
+    assert reversal is not None
+    assert (reversal.reason, reversal.replaced_by_saving_id) == (
+        "corrected",
+        outcome.saving_record.id,
+    )
+    assert _evidence_reversal(case, outcome.saving_record.id) is None

@@ -7,7 +7,7 @@ from psycopg.rows import dict_row
 from procurepilot_api.config import Settings, get_settings
 from procurepilot_api.deps import CurrentMember
 from procurepilot_api.modules.offers.service import _authenticated_db
-from procurepilot_api.modules.savings.schemas import Money, SavingEvidence
+from procurepilot_api.modules.savings.schemas import Money, SavingEvidence, SavingReversal
 from procurepilot_api.modules.savings.service import (
     _saving,
     _saving_row,
@@ -43,6 +43,7 @@ class EvidenceService:
                     ],
                     "calculation_inputs": saving.calculation_inputs,
                 },
+                reversal=_reversal(conn, saving.id, purchase.purchase_order_line_id),
             )
 
 
@@ -54,6 +55,41 @@ def _money_dump(value: Money | None) -> dict[str, object] | None:
     if value is None:
         return None
     return value.model_dump(mode="json")
+
+
+def _reversal(
+    conn: object, saving_id: UUID, purchase_order_line_id: UUID | None
+) -> SavingReversal | None:
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            select rv.reason, rv.purchase_order_id, po.order_number, rv.reversed_by, rv.reversed_at
+            from saving_reversal rv
+            join purchase_order po
+              on po.tenant_id = rv.tenant_id and po.id = rv.purchase_order_id
+            where rv.saving_record_id = %s
+            """,
+            (saving_id,),
+        )
+        row = cur.fetchone()
+        if row is None:
+            return None
+        replaced_by = None
+        if row["reason"] == "corrected" and purchase_order_line_id is not None:
+            # The correction recorded the line afresh; that saving is the line's current one.
+            cur.execute(
+                """
+                select s.id
+                from current_saving_record s
+                join current_purchase_record pr
+                  on pr.tenant_id = s.tenant_id and pr.id = s.purchase_record_id
+                where pr.purchase_order_line_id = %s
+                """,
+                (purchase_order_line_id,),
+            )
+            current = cur.fetchone()
+            replaced_by = None if current is None else current["id"]
+    return SavingReversal(**row, replaced_by_saving_id=replaced_by)
 
 
 def _quotation(conn: object, quotation_line_id: UUID | None) -> dict[str, object] | None:

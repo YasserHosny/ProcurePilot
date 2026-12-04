@@ -111,6 +111,18 @@ class SavingList(BaseModel):
     next_cursor: str | None
 
 
+class SavingReversal(BaseModel):
+    """Why a saving no longer counts (ADR-029): its order was cancelled or withdrawn, or «Record
+    outcome» corrected it, in which case `replaced_by_saving_id` is the line's saving now."""
+
+    reason: Literal["order_cancelled", "order_withdrawn", "corrected"]
+    purchase_order_id: UUID
+    order_number: str
+    reversed_by: UUID
+    reversed_at: datetime
+    replaced_by_saving_id: UUID | None = None
+
+
 class SavingEvidence(BaseModel):
     saving_record: SavingRecord
     purchase_record: PurchaseRecord
@@ -118,6 +130,8 @@ class SavingEvidence(BaseModel):
     match_decision: dict[str, Any] | None = None
     competing_offers: list[dict[str, Any]]
     calculation: dict[str, Any]
+    # Set when the saving is reversed: the page shows it instead of Verify (PPS-254).
+    reversal: SavingReversal | None = None
 
 
 class PurchaseOutcomePrefillLine(BaseModel):
