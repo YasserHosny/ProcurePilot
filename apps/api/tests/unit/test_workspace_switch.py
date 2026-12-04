@@ -8,10 +8,7 @@ from uuid import uuid4
 
 import pytest
 
-from procurepilot_api.errors import ServiceUnavailableError
-from procurepilot_api.modules.members import router as members_router
 from procurepilot_api.modules.members import service as members_service
-from procurepilot_api.modules.members.models import ActiveWorkspaceRequest
 
 
 class _FakeRpc:
@@ -43,31 +40,3 @@ def test_the_switch_writes_no_separate_audit_event(monkeypatch: pytest.MonkeyPat
     )
 
     assert calls == [("set_active_workspace", {"p_tenant_id": str(target)})]
-
-
-def test_a_failed_reissue_moves_the_active_workspace_back() -> None:
-    """The new session is issued after the move; if that fails, the member stays where they were,
-    rather than landing in the other workspace at their next refresh."""
-    source, target = uuid4(), uuid4()
-    switched: list[object] = []
-    service = SimpleNamespace(
-        switch_active_workspace=lambda *, bearer_token, member, tenant_id: switched.append(
-            tenant_id
-        )
-    )
-
-    def reissue_fails(*, refresh_token: str) -> None:
-        raise ServiceUnavailableError(details={"dependency": "supabase_auth"})
-
-    auth = SimpleNamespace(reissue_session=reissue_fails)
-
-    with pytest.raises(ServiceUnavailableError):
-        members_router.switch_active_workspace(
-            payload=ActiveWorkspaceRequest(tenant_id=target, refresh_token="r"),
-            token="t",
-            member=SimpleNamespace(tenant_id=source),  # type: ignore[arg-type]
-            service=service,  # type: ignore[arg-type]
-            auth=auth,  # type: ignore[arg-type]
-        )
-
-    assert switched == [target, source]

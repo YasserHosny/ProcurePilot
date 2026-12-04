@@ -9,6 +9,7 @@ member in the other workspace.
 
 from __future__ import annotations
 
+import threading
 from uuid import UUID, uuid4
 
 import psycopg
@@ -113,3 +114,43 @@ def test_if_the_audit_event_cannot_be_written_the_active_workspace_does_not_move
 
     cur.execute("rollback to savepoint before_switch")
     assert _active(cur, user_id) == [source]
+
+
+def test_a_membership_removed_during_the_switch_is_not_made_active() -> None:
+    """The removal (an owner, committing while the switch runs) wins: the switch finds no active
+    membership there and changes nothing, rather than flagging a removed row active."""
+    with psycopg.connect(TEST_DATABASE_URL or "", autocommit=True) as setup:
+        cur = setup.cursor()
+        source, target = make_tenant(cur), make_tenant(cur)
+        _source_membership, user_id = add_member(cur, source, "owner")
+        target_membership = _join(cur, target, user_id, "buyer")
+
+    with (
+        psycopg.connect(TEST_DATABASE_URL or "") as remover,
+        psycopg.connect(TEST_DATABASE_URL or "") as switcher,
+    ):
+        remover.execute(
+            "update membership set status = 'removed', is_active_workspace = false where id = %s",
+            (target_membership,),
+        )
+        result: list[object] = []
+
+        def switch() -> None:
+            cur = switcher.cursor()
+            act_as(cur, source, user_id, "owner")
+            cur.execute("select set_active_workspace(%s)", (target,))
+            result.append(cur.fetchone()[0])
+            switcher.commit()
+
+        worker = threading.Thread(target=switch)
+        worker.start()
+        worker.join(timeout=2)
+        assert worker.is_alive(), "the switch should wait for the removal's row lock"
+        remover.commit()
+        worker.join(timeout=10)
+
+    assert result == [False]
+    with psycopg.connect(TEST_DATABASE_URL or "") as check:
+        cur = check.cursor()
+        assert _active(cur, user_id) == [source]
+        assert _switch_events(cur, target) == []

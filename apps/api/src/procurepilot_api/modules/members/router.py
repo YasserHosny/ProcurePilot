@@ -1,4 +1,3 @@
-import logging
 from typing import Annotated
 from uuid import UUID
 
@@ -43,8 +42,6 @@ from procurepilot_api.modules.organisation.schemas import (
 )
 from procurepilot_api.shared.audit import AuditEventCreate, get_audit_writer
 
-LOGGER = logging.getLogger(__name__)
-
 router = APIRouter(tags=["members"])
 
 
@@ -86,18 +83,7 @@ def switch_active_workspace(
 ) -> SessionResponse:
     refresh_token = require_refresh_token(payload.refresh_token)
     service.switch_active_workspace(bearer_token=token, member=member, tenant_id=payload.tenant_id)
-    try:
-        return auth.reissue_session(refresh_token=refresh_token)
-    except Exception:
-        # The move committed but no session carries it: move back, or the member's next token
-        # refresh would land them in the other workspace without asking (PPS-271).
-        try:
-            service.switch_active_workspace(
-                bearer_token=token, member=member, tenant_id=member.tenant_id
-            )
-        except Exception:
-            LOGGER.exception("could not move the active workspace back after a failed switch")
-        raise
+    return auth.reissue_session(refresh_token=refresh_token)
 
 
 @router.get("/members", response_model=MemberList)

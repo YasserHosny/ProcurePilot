@@ -27,11 +27,14 @@ begin
     raise exception 'not authenticated' using errcode = 'insufficient_privilege';
   end if;
 
+  -- Locked until commit, so a removal of this membership running at the same moment either
+  -- waits for the switch or wins first, and then this finds no active membership there.
   select m.id, m.email into target, target_email
     from membership m
    where m.user_id = caller
      and m.tenant_id = p_tenant_id
-     and m.status = 'active';
+     and m.status = 'active'
+     for update;
 
   -- Not a member: report it as absent, never as forbidden (FR-005). Whether a workspace exists
   -- is itself information.
