@@ -103,6 +103,9 @@ export class OutcomeFromOrderComponent implements OnInit {
   readonly recordedDifferently = signal<ReadonlyMap<string, string | null>>(new Map());
   // Lines a save stopped before sending because the session changed under it.
   readonly notSent = signal<ReadonlySet<string>>(new Set());
+  // Who the form was loaded as (the token's person and workspace): a save sends nothing once the
+  // sign-in on this browser differs.
+  private draftOwner: string | null = null;
   // Why the last save stopped (a saving that no longer counts, or other figures): kept in the
   // banner even if the reload that follows is refused.
   private explanation: string | null = null;
@@ -141,6 +144,7 @@ export class OutcomeFromOrderComponent implements OnInit {
   /** `keepEdits`: the reload after a failed save, which keeps what was entered (see below). */
   load(keepEdits = false): void {
     if (!this.orderId) return;
+    const owner = tokenOwner(this.session.accessToken);
     this.isLoading.set(true);
     this.savingsApi.getPurchasePrefill(this.orderId).subscribe({
       next: (value) => {
@@ -174,6 +178,7 @@ export class OutcomeFromOrderComponent implements OnInit {
         this.explanation = null;
         this.reloadFailed.set(false);
         this.reloadRequired.set(false);
+        this.draftOwner = owner;
         this.isLoading.set(false);
       },
       error: (err: unknown) => {
@@ -246,8 +251,8 @@ export class OutcomeFromOrderComponent implements OnInit {
     // Each request carries the token stored when it is sent. Another sign-in on this browser, or a
     // workspace switch, changes it: the lines still queued then stop rather than be recorded as
     // someone else. A refresh for the same person keeps the same owner.
-    const owner = tokenOwner(this.session.accessToken);
-    const sent = new Set<string>();
+    const owner = this.draftOwner;
+    const confirmed = new Set<string>();
     this.notSent.set(new Set());
     from(selected)
       .pipe(
@@ -256,13 +261,13 @@ export class OutcomeFromOrderComponent implements OnInit {
             if (tokenOwner(this.session.accessToken) !== owner) {
               return throwError(() => new SessionChangedError());
             }
-            sent.add(line.line.purchase_order_line_id);
             return this.savingsApi.recordPurchase(
               this.payload(order, line, deliveryResult),
               this.keyFor(line.line),
             );
           }).pipe(
             tap((created) => {
+              confirmed.add(line.line.purchase_order_line_id);
               if (created.saving_current === false) reversedSince = true;
               if (!this.recordedAsSent(line, created, deliveryResult)) {
                 const id = line.line.purchase_order_line_id;
@@ -302,13 +307,15 @@ export class OutcomeFromOrderComponent implements OnInit {
         error: (err: unknown) => {
           if (this.left) return;
           this.isSubmitting.set(false);
-          if (err instanceof SessionChangedError) {
+          // Also when a line failed after the sign-in changed: reloading would run as the new
+          // session and could let it save this form.
+          if (err instanceof SessionChangedError || tokenOwner(this.session.accessToken) !== owner) {
             // Not reloaded: that would run as whoever is signed in now. Saving stays off.
             this.notSent.set(
               new Set(
                 selected
                   .map((edit) => edit.line.purchase_order_line_id)
-                  .filter((id) => !sent.has(id)),
+                  .filter((id) => !confirmed.has(id)),
               ),
             );
             const warnings = this.saveExplanation(reversedSince, differing.size > 0);

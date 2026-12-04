@@ -1,7 +1,7 @@
 import { HttpContext, HttpErrorResponse } from '@angular/common/http';
 import { DestroyRef, Injectable, NgZone, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
-import { Observable, catchError, defer, finalize, of, shareReplay, switchMap, tap, throwError } from 'rxjs';
+import { Observable, catchError, defer, finalize, map, of, shareReplay, switchMap, tap, throwError } from 'rxjs';
 
 import { ApiService } from '../api/api.service';
 import type { Me, Role, Session, WorkspaceSummary } from '../api/models';
@@ -151,18 +151,26 @@ export class SessionService {
         return throwError(() => new Error('cannot refresh the session without a refresh token'));
       }
       return this.api.refreshSession(sentToken).pipe(
+        map((session) => ({ session, used: sentToken })),
         catchError((error: unknown) => {
           const latestToken = this.refreshToken;
           // Another tab or workspace operation may have rotated storage while we were out.
           // Retry only once; a rejection of the current token must still end the session.
           if (refreshWasRejected(error) && latestToken && latestToken !== sentToken) {
-            return this.api.refreshSession(latestToken);
+            return this.api
+              .refreshSession(latestToken)
+              .pipe(map((session) => ({ session, used: latestToken })));
           }
           return throwError(() => error);
         }),
       );
     }).pipe(
-      tap((s) => this.adopt(s)),
+      // Adopted only if storage still holds the session it renewed: another sign-in on this
+      // browser, a sign-out, or a newer refresh elsewhere replaced it meanwhile (PPS-268).
+      tap(({ session, used }) => {
+        if (this.refreshToken === used) this.adopt(session);
+      }),
+      map(({ session }) => session),
       finalize(() => {
         if (this.inFlightRefresh === request) this.inFlightRefresh = null;
       }),

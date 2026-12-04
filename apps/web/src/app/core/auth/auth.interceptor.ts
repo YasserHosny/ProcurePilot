@@ -68,6 +68,13 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
         // Credential endpoints own their errors. In particular, a refresh 401 must reach
         // SessionService before anything clears storage, so it can retry a rotated token.
         if (NO_REFRESH_PATHS.includes(apiPath(request.url))) return throwError(() => error);
+        // Sent as someone other than whoever is signed in now (another sign-in on this browser,
+        // or a workspace switch landed): that request's failure, not the current session's, so
+        // it neither refreshes nor signs anyone out.
+        const current = session.accessToken;
+        if (sentToken && current && tokenOwner(current) !== tokenOwner(sentToken)) {
+          return throwError(() => error);
+        }
         if (!mayRefresh(request) || !session.refreshToken) {
           signOut();
           return throwError(() => error);
@@ -86,7 +93,6 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
             ? attempt(replay())
             : throwError(() => error);
         // A refresh already landed while this request was out: replay with the new token.
-        const current = session.accessToken;
         if (current && current !== sentToken) {
           return replayInSameWorkspace();
         }

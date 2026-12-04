@@ -675,6 +675,43 @@ describe('OutcomeFromOrderComponent', () => {
     expect(unsent.length).toBe(1);
   });
 
+  it('does not save a form loaded by someone else after a sign-in on this browser', () => {
+    TestBed.inject(TranslateService).setTranslation('en', enCatalog, true);
+    storedToken = tokenFor('buyer-2');
+
+    component.submit();
+    fixture.detectChanges();
+
+    expect(api.recordPurchase).not.toHaveBeenCalled();
+    expect(component.errorMessage()).toContain('You were signed in as someone else');
+    expect(
+      (fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="line-not-sent"]').length,
+    ).toBe(1);
+    expect(component.canSubmit()).toBeFalse();
+  });
+
+  it('treats a failed line after a sign-in change as not saved, without reloading as the new session', () => {
+    TestBed.inject(TranslateService).setTranslation('en', enCatalog, true);
+    const second = { ...prefill.lines[0], purchase_order_line_id: 'line-3', line_number: 3 };
+    api.getPurchasePrefill.and.returnValue(of({ ...prefill, lines: [prefill.lines[0], second] }));
+    component.load();
+    const pending = new Subject<PurchaseOutcomeCreated>();
+    api.recordPurchase.and.returnValue(pending);
+    const loads = api.getPurchasePrefill.calls.count();
+    component.submit();
+
+    storedToken = tokenFor('buyer-2');
+    pending.error(new HttpErrorResponse({ status: 500 }));
+    fixture.detectChanges();
+
+    expect(api.getPurchasePrefill.calls.count()).toBe(loads);
+    expect(component.errorMessage()).toContain('You were signed in as someone else');
+    expect(
+      (fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="line-not-sent"]').length,
+    ).toBe(2);
+    expect(component.canSubmit()).toBeFalse();
+  });
+
   it('keeps saving across a token refresh for the same person', () => {
     const second = { ...prefill.lines[0], purchase_order_line_id: 'line-3', line_number: 3 };
     api.getPurchasePrefill.and.returnValue(of({ ...prefill, lines: [prefill.lines[0], second] }));
