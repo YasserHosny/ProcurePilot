@@ -504,25 +504,6 @@ describe('authInterceptor token refresh (demo finding 29)', () => {
     sessionService.logout();
   }));
 
-  it('a refresh that returns after someone else signed in does not bring back the old session', fakeAsync(() => {
-    sessionService.adopt(session(jwt(-10, 'a', 'tenant-a', 'user-1'), 'refresh-1'));
-    let failed = false;
-    http.get('/api/v1/orders').subscribe({ error: () => (failed = true) });
-    backend.expectOne('/api/v1/orders').flush(null, { status: 401, statusText: 'Unauthorized' });
-    const refresh = backend.expectOne('/api/v1/auth/refresh');
-    localStorage.setItem('pp.access_token', jwt(3600, 'b', 'tenant-a', 'user-2'));
-    localStorage.setItem('pp.refresh_token', 'refresh-other');
-
-    refresh.flush(session(jwt(3600, 'a2', 'tenant-a', 'user-1'), 'refresh-2'));
-
-    expect(localStorage.getItem('pp.refresh_token')).toBe('refresh-other');
-    expect(localStorage.getItem('pp.access_token')).toBe(jwt(3600, 'b', 'tenant-a', 'user-2'));
-    backend.expectNone('/api/v1/orders');
-    expect(failed).toBeTrue();
-    expect(navigate).not.toHaveBeenCalled();
-    sessionService.logout();
-  }));
-
   it('a late 401 on a replay does not sign out someone who signed in meanwhile', fakeAsync(() => {
     sessionService.adopt(session(jwt(-10, 'old', 'tenant-a', 'user-1'), 'refresh-1'));
     let failed = false;

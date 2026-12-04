@@ -145,6 +145,11 @@ export class OutcomeFromOrderComponent implements OnInit {
   load(keepEdits = false): void {
     if (!this.orderId) return;
     const owner = tokenOwner(this.session.accessToken);
+    // Kept edits belong to the person who made them: not reloaded as someone else.
+    if (keepEdits && this.draftOwner !== null && owner !== this.draftOwner) {
+      this.stopForSessionChange();
+      return;
+    }
     this.isLoading.set(true);
     this.savingsApi.getPurchasePrefill(this.orderId).subscribe({
       next: (value) => {
@@ -377,6 +382,13 @@ export class OutcomeFromOrderComponent implements OnInit {
       sameDecimal(record.total_paid.amount, edit.total) &&
       record.delivery_result === deliveryResult
     );
+  }
+
+  private stopForSessionChange(): void {
+    this.reloadFailed.set(false);
+    this.reloadRequired.set(true);
+    this.isLoading.set(false);
+    this.errorMessage.set(this.translate.instant('savings.fromOrder.sessionChanged'));
   }
 
   private saveExplanation(reversedSince: boolean, differs: boolean): string | null {

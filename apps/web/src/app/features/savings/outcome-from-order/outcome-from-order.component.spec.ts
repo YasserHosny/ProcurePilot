@@ -712,6 +712,26 @@ describe('OutcomeFromOrderComponent', () => {
     expect(component.canSubmit()).toBeFalse();
   });
 
+  it('does not let Retry reload the form as someone who signed in after a failed save', () => {
+    TestBed.inject(TranslateService).setTranslation('en', enCatalog, true);
+    api.recordPurchase.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
+    api.getPurchasePrefill.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
+    component.submit();
+    fixture.detectChanges();
+    const loads = api.getPurchasePrefill.calls.count();
+    api.getPurchasePrefill.and.returnValue(of(prefill));
+
+    storedToken = tokenFor('buyer-2');
+    (fixture.nativeElement as HTMLElement)
+      .querySelector<HTMLButtonElement>('[data-testid="reload-after-save-error"]')
+      ?.click();
+    fixture.detectChanges();
+
+    expect(api.getPurchasePrefill.calls.count()).toBe(loads);
+    expect(component.errorMessage()).toContain('You were signed in as someone else');
+    expect(component.canSubmit()).toBeFalse();
+  });
+
   it('keeps saving across a token refresh for the same person', () => {
     const second = { ...prefill.lines[0], purchase_order_line_id: 'line-3', line_number: 3 };
     api.getPurchasePrefill.and.returnValue(of({ ...prefill, lines: [prefill.lines[0], second] }));
