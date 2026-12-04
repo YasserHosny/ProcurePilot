@@ -41,12 +41,19 @@ test.describe('Grounded Procurement Analyst Accessibility @a11y', () => {
     workspace = credentials();
     ownerToken = await signInOwner();
 
-    // Seed one purchase order so a spend_savings question is grounded with a real citation.
+    // Seed one sent purchase order so a spend_savings question is grounded with a real citation.
+    // Spend counts only orders sent to the supplier, not drafts (PPS-256).
     const product = await createTestProduct(ownerToken, {
       tenant_name: `A11y Analyst Item ${Date.now()}`,
     });
     const supplier = await createTestSupplier(ownerToken, `A11y Analyst Supplier ${Date.now()}`);
-    await createTestOrder(ownerToken, { supplier_id: supplier.id, product_id: product.id });
+    const order = await createTestOrder(ownerToken, {
+      supplier_id: supplier.id,
+      product_id: product.id,
+    });
+    await apiAsUser(ownerToken, 'POST', `/orders/${order.id}/submit`, undefined, {
+      'Idempotency-Key': crypto.randomUUID(),
+    });
 
     // Seed one past conversation so the history page has a real item to render.
     await apiAsUser(

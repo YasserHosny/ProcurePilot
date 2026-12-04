@@ -772,3 +772,53 @@ def test_a_corrected_saving_still_names_its_replacement_after_the_order_is_cance
     replacement = _evidence_reversal(case, outcome.saving_record.id)
     assert replacement is not None
     assert (replacement.reason, replacement.replaced_by_saving_id) == ("order_cancelled", None)
+
+
+def test_the_analyst_counts_only_sent_orders_as_spend(case: OrderCase) -> None:
+    """PPS-256: a draft hasn't been sent to the supplier and a cancelled order won't be paid."""
+    case.create()  # a draft
+    cancelled = case.create()
+    case.submit(cancelled)
+    case.cancel(cancelled)
+    sent = case.create()
+    case.submit(sent)
+
+    answer = (
+        AnalystService(settings=case.savings._settings, intent_provider=FakeIntentProvider())
+        .ask(
+            member=case.member,
+            question_text="How much have we spent this month?",
+            idempotency_key=uuid4(),
+            bearer_token="unused-in-this-path",
+        )
+        .turns[0]
+        .answer_text
+    )
+
+    total = case.payload.total
+    assert f"Total spend: {total.currency} {total.amount:,.2f} across 1 record(s)" in answer
+
+
+@pytest.mark.parametrize("status", ["confirmed", "partially_received", "received", "closed"])
+def test_an_order_stays_in_spend_after_it_is_submitted(case: OrderCase, status: str) -> None:
+    sent = case.create()
+    case.submit(sent)
+    with db.connect(TEST_DATABASE_URL or "") as conn:
+        # Only the status matters to spend; the confirmation and receipt that move it are not.
+        conn.execute("set local session_replication_role = replica")
+        conn.execute("update purchase_order set status = %s where id = %s", (status, sent))
+
+    answer = (
+        AnalystService(settings=case.savings._settings, intent_provider=FakeIntentProvider())
+        .ask(
+            member=case.member,
+            question_text="How much have we spent this month?",
+            idempotency_key=uuid4(),
+            bearer_token="unused-in-this-path",
+        )
+        .turns[0]
+        .answer_text
+    )
+
+    total = case.payload.total
+    assert f"Total spend: {total.currency} {total.amount:,.2f} across 1 record(s)" in answer

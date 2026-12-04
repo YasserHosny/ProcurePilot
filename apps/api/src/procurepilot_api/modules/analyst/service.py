@@ -337,7 +337,8 @@ def _load_spend_savings(
 ) -> SpendSavingsInput:
     supplier_id = getattr(entities, "supplier_id", None)
     with conn.cursor(row_factory=dict_row) as cur:
-        # Spend: purchase orders scoped by tenant + optional supplier
+        # Spend: orders submitted or later, scoped by tenant + optional supplier. A draft isn't an
+        # order yet and a cancelled order won't be paid (PPS-256).
         cur.execute(
             """
             select po.id,
@@ -348,6 +349,9 @@ def _load_spend_savings(
             from purchase_order po
             where po.tenant_id = %s
               and (%s::uuid is null or po.supplier_id = %s::uuid)
+              and po.status in (
+                  'submitted', 'confirmed', 'partially_received', 'received', 'closed'
+              )
             order by po.order_date desc
             limit 500
             """,

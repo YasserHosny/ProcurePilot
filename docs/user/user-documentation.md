@@ -1252,6 +1252,8 @@ A grounded, cited question-and-answer assistant over your own tenant data — sp
 | 4 | **Load More button** | Cursor-paginated in pages of 50. |
 | 5 | **Empty state** | "No past conversations found" when nothing has been asked yet. |
 
+**Key concept — spend and savings:** spend is the total of the purchase orders that have been submitted, whatever happened next (confirmed, partially or fully received, or closed); drafts and cancelled orders are not spend. Submitting an order counts it, even before you share it with the supplier. Savings count only verified savings, as the verified delta (baseline − actual), never the amount paid.
+
 **Business value:** the analyst collapses the time it takes to answer a commercial question — "how much have we saved with Supplier X this quarter", "which suppliers are our biggest concentration risk" — from a manual spreadsheet exercise into a cited, checkable answer with a direct link to act on it. Because every answer shows its formula and sources (or explicitly refuses rather than guessing), it extends trust rather than spending it — see `docs/product/function-business-value.md` for the broader case.
 
 ---
