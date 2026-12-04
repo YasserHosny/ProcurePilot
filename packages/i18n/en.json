@@ -2325,7 +2325,16 @@
       "noCompetingOffers": "No competing offers recorded in the comparison context.",
       "calculationCard": "Calculation Snapshot",
       "formula": "Formula: Baseline Value − Actual Paid = Net Saving",
-      "baselineSourceOrder": "Baseline purchase order"
+      "baselineSourceOrder": "Baseline purchase order",
+      "statusReversed": "Reversed",
+      "reversal": {
+        "order_cancelled": "Reversed: order cancelled",
+        "order_withdrawn": "Reversed: order withdrawn",
+        "corrected": "Reversed: corrected",
+        "on": "On {{date}}",
+        "notCounted": "This saving no longer counts in the ledger, exports or reports.",
+        "viewReplacement": "View the saving that replaced it"
+      }
     },
     "fromOrder": {
       "title": "Record outcome — {{order}}",

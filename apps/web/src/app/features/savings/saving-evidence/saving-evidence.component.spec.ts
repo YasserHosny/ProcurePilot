@@ -164,4 +164,91 @@ describe('SavingEvidenceComponent (T022, T033)', () => {
     component.onVerify();
     expect(mockSavingsApiService.verifySaving).not.toHaveBeenCalled();
   });
+
+  describe('A reversed saving (PPS-254)', () => {
+    const reversed = (
+      reason: 'order_cancelled' | 'order_withdrawn' | 'corrected',
+      status: 'pending' | 'verified' = 'pending',
+    ): SavingEvidence => ({
+      ...pendingEvidence,
+      saving_record: { ...pendingEvidence.saving_record, status },
+      reversal: {
+        reason,
+        purchase_order_id: 'po-20',
+        order_number: 'PO-000020',
+        reversed_by: 'member-1',
+        reversed_at: '2026-12-03T09:30:00Z',
+        replaced_by_saving_id: reason === 'corrected' ? 'sav-2' : null,
+      },
+    });
+
+    const show = (evidence: SavingEvidence): HTMLElement => {
+      mockSavingsApiService.getSavingEvidence.and.returnValue(of(evidence));
+      component.fetchEvidence('sav-1');
+      fixture.detectChanges();
+      return fixture.nativeElement as HTMLElement;
+    };
+
+    it('shows why the order reversed it and links the order, with no Verify', () => {
+      const page = show(reversed('order_cancelled'));
+
+      const banner = page.querySelector('[data-testid="reversal-banner"]');
+      expect(banner?.textContent).toContain('savings.evidence.reversal.order_cancelled');
+      expect(page.querySelector('[data-testid="reversal-order"]')?.getAttribute('href')).toBe(
+        '/orders/po-20',
+      );
+      expect(page.querySelector('.verify-action-btn')).toBeNull();
+      expect(page.querySelector('.pending-banner')).toBeNull();
+      expect(page.querySelector('[data-testid="evidence-status"]')?.textContent).toContain(
+        'savings.evidence.statusReversed',
+      );
+    });
+
+    it('wins over a verified saving the cancel reversed', () => {
+      const page = show(reversed('order_cancelled', 'verified'));
+
+      expect(page.querySelector('[data-testid="reversal-banner"]')).not.toBeNull();
+      expect(page.querySelector('.immutable-banner')).toBeNull();
+    });
+
+    it('names a withdrawn order', () => {
+      const page = show(reversed('order_withdrawn'));
+
+      expect(page.querySelector('[data-testid="reversal-banner"]')?.textContent).toContain(
+        'savings.evidence.reversal.order_withdrawn',
+      );
+    });
+
+    it('links a corrected saving to the saving that replaced it', () => {
+      const page = show(reversed('corrected'));
+
+      expect(page.querySelector('[data-testid="reversal-banner"]')?.textContent).toContain(
+        'savings.evidence.reversal.corrected',
+      );
+      expect(page.querySelector('[data-testid="reversal-replacement"]')?.getAttribute('href')).toBe(
+        '/savings/sav-2/evidence',
+      );
+    });
+
+    it('names the order without a link for a role that cannot open orders', () => {
+      (mockSessionService['role'] as ReturnType<typeof signal<Role | null>>).set('viewer');
+      const page = show(reversed('order_cancelled'));
+
+      expect(page.querySelector('[data-testid="reversal-order"]')).toBeNull();
+      expect(page.querySelector('[data-testid="reversal-banner"]')?.textContent).toContain(
+        'PO-000020',
+      );
+    });
+
+    it('renders the reversal right to left', () => {
+      document.documentElement.setAttribute('dir', 'rtl');
+      try {
+        const page = show(reversed('order_withdrawn'));
+        expect(page.querySelector('[data-testid="reversal-banner"]')).not.toBeNull();
+        expect(page.querySelector('.verify-action-btn')).toBeNull();
+      } finally {
+        document.documentElement.setAttribute('dir', 'ltr');
+      }
+    });
+  });
 });
