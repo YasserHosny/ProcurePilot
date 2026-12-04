@@ -52,8 +52,10 @@ export function restoreSessionOnStartup(): Observable<null> {
       }
       // A refused token ends the session. A refresh that was merely rate-limited or could not
       // reach the server keeps the tokens for the next load; the guard still sends the person
-      // to sign-in for now, since no member was restored.
+      // to sign-in for now, since no member was restored, and the tab stays signed out (locked)
+      // so another tab's later sign-in isn't used from here (PPS-269).
       if (refreshWasRejected(error)) session.logout();
+      else session.leaveSignedOut();
       return of(null);
     }),
   );

@@ -99,7 +99,7 @@ describe('ShellComponent account menu', () => {
 
       expect(banner()?.getAttribute('role')).toBe('alert');
       expect(banner()?.textContent).toContain(
-        'Someone else signed in, or another workspace was opened, in another tab of this browser.',
+        'This browser was signed in again, by someone else or by you, or switched to another workspace, in another tab.',
       );
       expect(banner()?.querySelector('button')?.textContent?.trim()).toBe('Reload');
       expect(

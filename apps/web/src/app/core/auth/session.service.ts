@@ -251,6 +251,9 @@ export class SessionService {
         map((session) => {
           // Locked meanwhile (another session, or signed out): a late renewal never unlocks it.
           if (this.lockReason() !== null) throw new SessionSupersededError();
+          // Nothing readable to compare (a start with only a refresh token): the refresh token
+          // itself tells whether another session was stored meanwhile.
+          if (renews === null && this.refreshToken !== used) throw new SessionSupersededError();
           // Another session was stored meanwhile (another person or workspace, or a sign-out):
           // this renewal must not overwrite it.
           if (!this.storedSessionIs(renews)) throw this.supersededFrom(renews);
@@ -362,12 +365,7 @@ export class SessionService {
     const ownsStorage =
       this.lockReason() === null &&
       (this.owner === null || tokenOwner(this.accessToken) === this.owner);
-    this.clearRefreshTimer();
-    this.inFlightRefresh = null;
-    this.interactiveSignIn.set(false);
-    this.member.set(null);
-    this.owner = null;
-    this.signOuts += 1;
+    this.forgetSession();
     if (ownsStorage) {
       localStorage.removeItem(ACCESS_TOKEN_KEY);
       localStorage.removeItem(REFRESH_TOKEN_KEY);
@@ -453,6 +451,28 @@ export class SessionService {
   private supersededFrom(renews: string | null): SessionSupersededError {
     if (this.owner !== null && this.owner === renews) this.lock('other-session');
     return new SessionSupersededError();
+  }
+
+  /**
+   * Leaves this tab signed out but keeps the stored tokens: a start that couldn't reach the
+   * server keeps them for the next load. Locked like any signed-out tab, so another tab's later
+   * sign-in isn't used from here.
+   */
+  leaveSignedOut(): void {
+    this.forgetSession();
+    this.lock('signed-out');
+  }
+
+  private forgetSession(): void {
+    this.clearRefreshTimer();
+    this.inFlightRefresh = null;
+    // A switch still out belongs to the session that ends here; the next one doesn't wait on it.
+    this.inFlightWorkspace = null;
+    this.switching = false;
+    this.interactiveSignIn.set(false);
+    this.member.set(null);
+    this.owner = null;
+    this.signOuts += 1;
   }
 
   private lock(reason: 'other-session' | 'signed-out-elsewhere' | 'signed-out'): void {

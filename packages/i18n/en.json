@@ -208,7 +208,7 @@
   },
   "shell": {
     "toggleNav": "Toggle navigation",
-    "sessionSuperseded": "Someone else signed in, or another workspace was opened, in another tab of this browser. This tab can't save anything until it reloads.",
+    "sessionSuperseded": "This browser was signed in again, by someone else or by you, or switched to another workspace, in another tab. This tab can't save anything until it reloads.",
     "signedOutElsewhere": "You signed out in another tab of this browser. This tab can't save anything; reload to sign in again.",
     "signedOut": "You signed out. This tab can't save anything; reload to sign in again.",
     "reload": "Reload",

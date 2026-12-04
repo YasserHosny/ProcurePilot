@@ -1003,6 +1003,50 @@ describe('another session on this browser (PPS-269)', () => {
     expect(sessionService.isAuthenticated()).toBeFalse();
   }));
 
+  it('a startup refresh without a readable access token does not overwrite a newer sign-in', async () => {
+    localStorage.setItem('pp.refresh_token', 'refresh-a');
+    const restored = firstValueFrom(TestBed.runInInjectionContext(() => restoreSessionOnStartup()));
+    const refresh = backend.expectOne('/api/v1/auth/refresh');
+    otherTabStores(bob, 'refresh-b');
+
+    refresh.flush(session(alice(3600, 'a2'), 'refresh-a2'));
+    backend.expectOne('/api/v1/me').flush(session(bob, 'refresh-b').user);
+
+    expect(await restored).toBeNull();
+    expect(localStorage.getItem('pp.refresh_token')).toBe('refresh-b');
+  });
+
+  it('a tab left at sign-in by a failed start is not signed in by another tab later', async () => {
+    localStorage.setItem('pp.access_token', alice(-10));
+    localStorage.setItem('pp.refresh_token', 'refresh-a');
+    const restored = firstValueFrom(TestBed.runInInjectionContext(() => restoreSessionOnStartup()));
+    backend.expectOne('/api/v1/auth/refresh').flush(null, { status: 503, statusText: 'Unavailable' });
+    expect(await restored).toBeNull();
+    // Kept for the next load.
+    expect(localStorage.getItem('pp.refresh_token')).toBe('refresh-a');
+
+    otherTabStores(bob, 'refresh-b');
+
+    expectSentWithoutToken('/api/v1/orders');
+  });
+
+  it('a switch still pending at sign-out does not hold up the next sign-in\'s switch', () => {
+    sessionService.adopt(session(alice(), 'refresh-a'));
+    sessionService.switchWorkspace('tenant-b').subscribe({ error: () => undefined });
+    const stale = backend.expectOne('/api/v1/me/active-workspace');
+    sessionService.logout();
+    sessionService.adopt(session(alice(3600, 'new', 's2'), 'refresh-new'));
+
+    sessionService.switchWorkspace('tenant-c').subscribe({ error: () => undefined });
+
+    const next = backend.match('/api/v1/me/active-workspace');
+    expect(next.length).toBe(1);
+    expect(next[0].request.body).toEqual({ tenant_id: 'tenant-c', refresh_token: 'refresh-new' });
+    stale.flush(session(jwt(3600, 'old-b', 'tenant-b', 'user-1', 's1'), 'refresh-old-b'));
+    next[0].flush(session(jwt(3600, 'new-c', 'tenant-c', 'user-1', 's2'), 'refresh-new-c'));
+    expect(localStorage.getItem('pp.refresh_token')).toBe('refresh-new-c');
+  });
+
   it('at startup, restores whoever signed in while this tab was renewing its stored session', async () => {
     localStorage.setItem('pp.access_token', alice(-10));
     localStorage.setItem('pp.refresh_token', 'refresh-a');
