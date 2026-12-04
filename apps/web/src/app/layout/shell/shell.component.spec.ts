@@ -49,6 +49,7 @@ describe('ShellComponent account menu', () => {
       role: userRole,
       superseded,
       signedOutElsewhere,
+      signedOut: signal(false),
       workspaces: () => of({ items: [] }),
       logout: jasmine.createSpy('logout'),
     };
@@ -616,6 +617,7 @@ describe('ShellComponent nested route landmarks (PPS-162 / H2)', () => {
       role: signal('buyer'),
       superseded: signal(false),
       signedOutElsewhere: signal(false),
+      signedOut: signal(false),
       workspaces: () => of({ items: [] }),
       logout: jasmine.createSpy('logout'),
       hasRole: () => true,

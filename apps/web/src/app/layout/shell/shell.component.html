@@ -234,7 +234,7 @@
       @if (superseded()) {
         <div class="session-superseded" role="alert" data-testid="session-superseded">
           <mat-icon aria-hidden="true">sync_problem</mat-icon>
-          <p>{{ (signedOutElsewhere() ? 'shell.signedOutElsewhere' : 'shell.sessionSuperseded') | translate }}</p>
+          <p>{{ (signedOutElsewhere() ? 'shell.signedOutElsewhere' : signedOut() ? 'shell.signedOut' : 'shell.sessionSuperseded') | translate }}</p>
           <button mat-flat-button color="primary" type="button" (click)="reload()">
             {{ 'shell.reload' | translate }}
           </button>

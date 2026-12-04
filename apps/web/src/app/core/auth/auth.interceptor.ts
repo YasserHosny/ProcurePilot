@@ -60,19 +60,18 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
       const token = sendsToken ? session.accessToken : null;
       return next(token ? request.clone({ setHeaders: { Authorization: `Bearer ${token}` } }) : request);
     }
-    // Another tab signed in as someone else or opened another workspace: nothing is sent from
-    // here as that session (PPS-269). Credential endpoints (sign-in, refresh) still go through.
-    if (!NO_REFRESH_PATHS.includes(apiPath(request.url)) && !session.holdsStoredSession()) {
-      return throwError(() => new SessionSupersededError());
-    }
-    const sentToken = session.accessToken;
+    // A locked tab (another session stored, or signed out) sends nobody's token: what it asks
+    // for goes out anonymously, so public calls (a password reset) work and the rest are refused
+    // by the server, without a refresh or a sign-out here (PPS-269).
+    const anonymous = !session.holdsStoredSession();
+    const sentToken = anonymous ? null : session.accessToken;
     const authorised = sentToken
       ? request.clone({ setHeaders: { Authorization: `Bearer ${sentToken}` } })
       : request;
 
     return next(authorised).pipe(
       catchError((error: unknown) => {
-        if (!(error instanceof HttpErrorResponse) || error.status !== 401) {
+        if (!(error instanceof HttpErrorResponse) || error.status !== 401 || anonymous) {
           return throwError(() => error);
         }
         // Credential endpoints own their errors. In particular, a refresh 401 must reach

@@ -112,16 +112,19 @@ export class SessionService {
 
   private readonly member = signal<Me | null>(null);
   private readonly interactiveSignIn = signal(false);
-  // Why this tab is locked: another session is stored, or it was signed out in another tab. Only
-  // a fresh sign-in or restore in this tab (adopt/restore) unlocks it.
-  private readonly lockReason = signal<'other-session' | 'signed-out' | null>(null);
+  // Why this tab is locked: another session is stored, or it was signed out (here or in another
+  // tab). A locked tab sends nobody's token. Only a sign-in or restore in this tab unlocks it.
+  private readonly lockReason = signal<'other-session' | 'signed-out-elsewhere' | 'signed-out' | null>(
+    null,
+  );
 
   readonly currentMember = this.member.asReadonly();
   readonly isAuthenticated = computed(() => this.member() !== null);
   readonly signedInInteractively = this.interactiveSignIn.asReadonly();
   /** Another tab holds the stored session now, or signed out; this tab sends nothing. */
   readonly superseded = computed(() => this.lockReason() !== null);
-  readonly signedOutElsewhere = computed(() => this.lockReason() === 'signed-out');
+  readonly signedOutElsewhere = computed(() => this.lockReason() === 'signed-out-elsewhere');
+  readonly signedOut = computed(() => this.lockReason() === 'signed-out');
   readonly role = computed<Role | null>(() => this.member()?.role ?? null);
   readonly tenant = computed(() => this.member()?.tenant ?? null);
   readonly homeCurrency = computed(() => this.tenant()?.currency ?? undefined);
@@ -204,7 +207,7 @@ export class SessionService {
       }
       // Never send a refresh token that isn't this tab's session: the server would rotate it and
       // the tab holding it would be left with a spent one.
-      if (this.owner !== null && !this.holdsStoredSession()) {
+      if (this.lockReason() !== null || (this.owner !== null && !this.holdsStoredSession())) {
         return throwError(() => new SessionSupersededError());
       }
       // The session this renews: the tab's, or at startup the stored token's (PPS-269).
@@ -227,6 +230,8 @@ export class SessionService {
           return throwError(() => error);
         }),
         map((session) => {
+          // Locked meanwhile (another session, or signed out): a late renewal never unlocks it.
+          if (this.lockReason() !== null) throw new SessionSupersededError();
           // Another session was stored meanwhile (another person or workspace, or a sign-out):
           // this renewal must not overwrite it.
           if (!this.storedSessionIs(renews)) throw this.supersededFrom(renews);
@@ -327,14 +332,23 @@ export class SessionService {
    * another tab's session (or are already gone), and it stays locked until it signs in again.
    */
   logout(): void {
+    // Only this tab's own session may be removed from storage: one another tab stored, even one
+    // this tab hasn't heard about yet, stays.
+    const ownsStorage =
+      this.lockReason() === null &&
+      (this.owner === null || tokenOwner(this.accessToken) === this.owner);
     this.clearRefreshTimer();
     this.inFlightRefresh = null;
     this.interactiveSignIn.set(false);
     this.member.set(null);
     this.owner = null;
-    if (this.lockReason() !== null) return;
-    localStorage.removeItem(ACCESS_TOKEN_KEY);
-    localStorage.removeItem(REFRESH_TOKEN_KEY);
+    if (ownsStorage) {
+      localStorage.removeItem(ACCESS_TOKEN_KEY);
+      localStorage.removeItem(REFRESH_TOKEN_KEY);
+    }
+    // Signed out: a page kept open (a cancelled leave prompt) must not act as whoever signs in
+    // next, so the tab stays locked until it signs in or restores again.
+    this.lock(ownsStorage ? 'signed-out' : 'other-session');
   }
 
   adopt(session: Session, interactive = false): void {
@@ -396,7 +410,7 @@ export class SessionService {
     if (!this.accessToken && !this.refreshToken) {
       // Signed out in another tab: nothing of this session may stay on screen, and nothing is
       // sent from here, even if a guarded page cancels the move or someone signs in again there.
-      this.lock('signed-out');
+      this.lock('signed-out-elsewhere');
       this.logout();
       void this.router.navigate(['/auth/sign-in']);
       return;
@@ -415,7 +429,7 @@ export class SessionService {
     return new SessionSupersededError();
   }
 
-  private lock(reason: 'other-session' | 'signed-out'): void {
+  private lock(reason: 'other-session' | 'signed-out-elsewhere' | 'signed-out'): void {
     if (this.lockReason() === null) this.lockReason.set(reason);
     this.clearRefreshTimer();
   }

@@ -210,6 +210,7 @@
     "toggleNav": "Toggle navigation",
     "sessionSuperseded": "Someone else signed in, or another workspace was opened, in another tab of this browser. This tab can't save anything until it reloads.",
     "signedOutElsewhere": "You signed out in another tab of this browser. This tab can't save anything; reload to sign in again.",
+    "signedOut": "You signed out. This tab can't save anything; reload to sign in again.",
     "reload": "Reload",
     "navSectionMain": "Main Navigation",
     "navHome": "Overview",
