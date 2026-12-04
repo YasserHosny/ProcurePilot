@@ -337,8 +337,8 @@ def _load_spend_savings(
 ) -> SpendSavingsInput:
     supplier_id = getattr(entities, "supplier_id", None)
     with conn.cursor(row_factory=dict_row) as cur:
-        # Spend: orders sent to the supplier, scoped by tenant + optional supplier. A draft hasn't
-        # been sent and a cancelled order won't be paid (PPS-256).
+        # Spend: orders submitted or later, scoped by tenant + optional supplier. A draft isn't an
+        # order yet and a cancelled order won't be paid (PPS-256).
         cur.execute(
             """
             select po.id,
