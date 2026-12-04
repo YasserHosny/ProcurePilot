@@ -148,25 +148,35 @@ def _process_job(settings: Settings, job: dict[str, object]) -> str:
     job_type = str(job["job_type"])
     if job_type == "guardrail_eval":
         try:
-            quotation_id = UUID(str(payload["quotation_id"])) if isinstance(payload, dict) else None
-            if quotation_id is None:
-                raise ValueError("guardrail_eval payload missing quotation_id")
+            fields = payload if isinstance(payload, dict) else {}
+            quotation_id = UUID(str(fields["quotation_id"])) if "quotation_id" in fields else None
+            rfq_id = UUID(str(fields["rfq_id"])) if "rfq_id" in fields else None
+            if quotation_id is None and rfq_id is None:
+                raise ValueError("guardrail_eval payload missing quotation_id or rfq_id")
             with db.connect(settings.database_url.get_secret_value()) as conn:
                 with conn.cursor(row_factory=dict_row) as cur:
-                    cur.execute(
-                        """
-                        select rec.rfq_id
-                        from quotation q
-                        join rfq_response response
-                          on response.quotation_id = q.id and response.tenant_id = q.tenant_id
-                        join rfq_recipient rec
-                          on rec.id = response.rfq_recipient_id
-                         and rec.tenant_id = response.tenant_id
-                        where q.id = %s and q.tenant_id = %s
-                        limit 1
-                        """,
-                        (quotation_id, tenant_id),
-                    )
+                    if quotation_id is not None:
+                        cur.execute(
+                            """
+                            select rec.rfq_id
+                            from quotation q
+                            join rfq_response response
+                              on response.quotation_id = q.id and response.tenant_id = q.tenant_id
+                            join rfq_recipient rec
+                              on rec.id = response.rfq_recipient_id
+                             and rec.tenant_id = response.tenant_id
+                            where q.id = %s and q.tenant_id = %s
+                            limit 1
+                            """,
+                            (quotation_id, tenant_id),
+                        )
+                    else:
+                        # Spec 026: queued after an unlink. The payload is a hint; only an RFQ
+                        # of the job's own tenant is evaluated.
+                        cur.execute(
+                            "select id as rfq_id from rfq where id = %s and tenant_id = %s",
+                            (rfq_id, tenant_id),
+                        )
                     mapping = cur.fetchone()
                     if mapping:
                         _evaluate_guardrails_for_rfq(

@@ -58,6 +58,8 @@ Each of these came from a real failure in this project's delegation history.
 | Check | Why |
 |---|---|
 | Free disk and memory floors (`FACTORY_MIN_DISK_GB`, `FACTORY_MIN_MEM_GB`) | the root disk hit 100% mid-dispatch, twice |
+| Reserve `FACTORY_CLONE_GB` (default 1.5 GB) above the disk floor for each other job still `created` and less than 30 minutes old | on 2026-11-23, three W2 parts all read 8.0 GB free and were refused. A shared snapshot could also let concurrent clones overcommit disk. |
+| `FACTORY_MAX_PARALLEL` caps `new` based on the number of in-flight clones and jobs running or gating with a live supervisor (unset or `0` disables it) | the 2026-11-23 W2 refusals exposed how easily a burst of submissions can hit shared limits. |
 | Clone from **origin**, objects shared with the local checkout | clones based on a stale local `main` rebuilt a commit that reverted newer work |
 | `lfs.fetchexclude docs/gtm/video` | demo video stays as pointers; git-lfs is installed, so they are never re-committed as raw files |
 | Git identity copied into the clone | fresh clones had none, and the checkpoint check failed |
@@ -67,6 +69,43 @@ Each of these came from a real failure in this project's delegation history.
 | Relay launched with stdin closed, in its own session | Codex hangs forever reading stdin when backgrounded |
 | Brief footer: do the work yourself, no destructive commands, the gates are listed | repo `AGENTS.md` makes Codex hand frontend work to Agy and stop |
 
+`new` holds `$FACTORY_HOME/resource-admission.lock` from the resource check through recording the
+reservation in `job.json`, then releases it before cloning.
+
+## Codex quota gate
+
+The account is on ChatGPT Plus. On 2026-11-23 four parallel Codex jobs used up the 5-hour window
+in 25 minutes: three were cut off mid-run, and Agy then finished all three. Before a job on a
+Codex lane starts, `new` reads the latest quota reading from `$CODEX_HOME/sessions` and refuses
+the job when any of these holds:
+
+| Rule | Default | Env |
+|---|---|---|
+| Codex jobs already running | 2 | `FACTORY_CODEX_MAX_PARALLEL` |
+| 5-hour used + job cost x (running + 1) | over 85% | `FACTORY_CODEX_CEILING`, `FACTORY_CODEX_JOB_COST` (25) |
+| The brief already failed on an earlier job (same brief file, the implementer ran) | 5-hour at 60% or more | `FACTORY_CODEX_RETRY_CEILING` |
+| Weekly used | 90% or more | `FACTORY_CODEX_WEEKLY_CEILING` |
+
+A Codex job counts against the cap from the moment `new` admits it: while it clones, while it is
+staged with `--no-start` (for up to 30 minutes), and while its supervisor or its relay is alive.
+Admission takes a lock (`$FACTORY_HOME/codex-admission.lock`) from the check until `job.json` is
+written, so concurrent submissions see each other. `start` re-checks a Codex job and reserves its
+slot under the same lock before launching it. The readings come from the `CODEX_HOME` the relay will get (the env file's, else the caller's,
+else `~/.codex`), looking back 8 days so an unexpired weekly reading still counts.
+
+A refused job goes to `FACTORY_CODEX_FALLBACK_LANE` (default `ui`, Agy, whose relay always runs
+with `--dangerously-skip-permissions` under the standing approval; the reroute message says so).
+The reason is printed, and `job.json` records it as `requested_lane` and `codex_quota`. A job
+with `--relay-arg` is refused rather than rerouted, since those arguments were written for the
+Codex relay. `--no-reroute` fails instead; `--ignore-quota` (on `new` or `start`) skips the check.
+An empty `FACTORY_CODEX_FALLBACK_LANE` turns rerouting off.
+
+`dispatch.py usage` (or `scripts/factory/codex_usage.py`) prints both windows, when each resets, and each
+session's share of every 5-hour window. The percentages are account-wide: usage from another
+device appears as `(not seen locally)` once a local reading follows it, and is invisible until
+then. A job's cost is assumed, not measured: about 20-25 points for an implementation job, 8 for a
+`debate-review` run.
+
 ## Lanes and relays
 
 Lanes come from `~/.config/delegate-skills/config.json` (the same file `delegate-setup`
@@ -74,7 +113,14 @@ writes). The runner maps the lane's implementer to its relay at
 `~/.claude/skills/<implementer>-delegate/scripts/relay.mjs` and passes `--lane`, so model and
 effort dials still apply. Supported implementers: `codex`, `agy`, `opencode`, `claude`. The
 `agy` relay gets `--dangerously-skip-permissions` (standing approval; headless Agy auto-denies
-otherwise). Add anything else per job with `--relay-arg`.
+otherwise). Claude lanes whose model contains `haiku` (case-insensitive) get `--max-turns 40`
+and `--max-budget-usd 3`. Set `FACTORY_HAIKU_MAX_TURNS` and `FACTORY_HAIKU_MAX_BUDGET_USD` to
+change the defaults. Per-job `--relay-arg=` values come last so they can override the caps.
+
+On those lanes the runner also appends a Haiku footer after the gate footer: the implementer
+edits code and tests in the clone only, leaves DB migrations, hosted environments, `.env` and
+credential files, commits and pushes alone, and reports work touching money, currency,
+`audit_event`, RLS or tenancy back unstarted.
 
 ## Writing a gate
 
@@ -92,6 +138,9 @@ otherwise). Add anything else per job with `--relay-arg`.
 
 ## After a job
 
+`gate <job>` on a clone identical to its checkpoint ends `no_changes` with exit 1, even when
+every gate passes: gates run against the checkpoint prove nothing the implementer did.
+
 The runner never commits or pushes. Read `summary.md`, read the patch, run the gates yourself if
 anything looks off, then commit from the clone or apply `changes.patch` onto a branch in the main
 checkout. `clean --done` removes finished clones; the patch stays in the job directory.
@@ -101,4 +150,8 @@ checkout. `clean --done` removes finished clones; the patch stays in the job dir
 Point `FACTORY_HOME`, `FACTORY_SKILLS_DIR` and `FACTORY_LANES` at scratch locations with a fake
 `<implementer>-delegate/scripts/relay.mjs` that writes `result.json` and a file in `--cd`. That
 exercises clone, checkpoint, gate pass and fail, `no_changes`, `stop` and `clean` without
-spending quota.
+spending quota. Add `CODEX_HOME` pointing at a scratch `sessions/` with one hand-written
+`token_count` line to drive the quota gate.
+
+`apps/api/.venv/bin/pytest scripts/factory/tests -q` covers the quota gate and `codex_usage`,
+replayed against the 2026-11-23 numbers.

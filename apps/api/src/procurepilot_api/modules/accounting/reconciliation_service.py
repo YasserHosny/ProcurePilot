@@ -84,6 +84,8 @@ def _format_discrepancy_row(r: dict[str, Any]) -> dict[str, Any]:
             "order_number": r["po_order_number"],
             "status": r["po_status"],
             "order_date": r["po_order_date"],
+            "total_amount": r.get("po_total_amount"),
+            "total_currency": r.get("po_total_currency"),
         }
 
     return {
@@ -127,11 +129,13 @@ class ReconciliationService:
         Runs on the SAME tenant-scoped worker connection as SyncService's pipeline.
         Derives all three shapes:
         - unmatched_bill: every synced_bill for this connection with no purchase_bill_match row.
-        - unmatched_purchase: every purchase_record for this tenant with no purchase_bill_match,
-          whose supplier has a synced_vendor on this connection (decision #2), and whose date
-          (coalesce(ordered_at, recorded_at)) is > 30 days old (FR-010).
-        - amount_mismatch: every purchase_bill_match on this connection where bill amount
-          and purchase_record total_paid_amount differ by > $0.01 OR differ in currency.
+        - unmatched_purchase: every sent, uncancelled purchase order with no bill match (on the
+          order or one of its purchase records), and every purchase recorded without an order
+          with none, whose supplier has a synced_vendor on this connection (decision #2) and
+          whose date is > 30 days old (FR-010). An order is flagged once, not per line (PPS-253).
+        - amount_mismatch: every purchase_bill_match on this connection where the bill amount
+          and the matched order's total (tax included) or purchase record's total_paid_amount
+          differ by > $0.01 OR differ in currency.
 
         Lifecycle:
         - If new condition: INSERT with status='open', detected_at=now().
@@ -141,7 +145,8 @@ class ReconciliationService:
         - If existing OPEN condition no longer holds: auto-resolve with status='resolved',
           resolved_at=now(), resolved_by=null (decision #3).
         """
-        current_conditions: dict[tuple[str, UUID | None, UUID | None], Any] = {}
+        # (type, synced_bill_id, purchase_record_id, purchase_order_id) -> underlying updated_at
+        current_conditions: dict[tuple[str, UUID | None, UUID | None, UUID | None], Any] = {}
 
         with conn.cursor(row_factory=dict_row) as cur:
             # 1. unmatched_bill
@@ -161,15 +166,45 @@ class ReconciliationService:
                 {"tenant_id": tenant_id, "connection_id": connection_id},
             )
             for row in cur.fetchall():
-                key = ("unmatched_bill", UUID(str(row["synced_bill_id"])), None)
+                key = ("unmatched_bill", UUID(str(row["synced_bill_id"])), None, None)
                 current_conditions[key] = row["updated_at"]
 
             # 2. unmatched_purchase (decision #2: scoped to suppliers linked via synced_vendor)
             cur.execute(
                 """
-                select pr.id as purchase_record_id, pr.updated_at
-                from purchase_record pr
+                select null::uuid as purchase_record_id, po.id as purchase_order_id,
+                       po.updated_at
+                from purchase_order po
+                where po.tenant_id = %(tenant_id)s
+                  and po.status in (
+                      'submitted', 'confirmed', 'partially_received', 'received', 'closed'
+                  )
+                  and not exists (
+                      select 1 from purchase_bill_match m
+                      where m.tenant_id = po.tenant_id and m.purchase_order_id = po.id
+                  )
+                  and not exists (
+                      select 1
+                      from purchase_bill_match m
+                      join purchase_record pr
+                        on pr.tenant_id = m.tenant_id and pr.id = m.purchase_record_id
+                      join purchase_order_line pol
+                        on pol.tenant_id = pr.tenant_id and pol.id = pr.purchase_order_line_id
+                      where m.tenant_id = po.tenant_id and pol.purchase_order_id = po.id
+                  )
+                  and exists (
+                      select 1
+                      from synced_vendor sv
+                      where sv.tenant_id = po.tenant_id
+                        and sv.connection_id = %(connection_id)s
+                        and sv.matched_supplier_id = po.supplier_id
+                  )
+                  and po.order_date < (now() - interval '30 days')::date
+                union all
+                select pr.id, null::uuid, pr.updated_at
+                from current_purchase_record pr
                 where pr.tenant_id = %(tenant_id)s
+                  and pr.purchase_order_line_id is null
                   and not exists (
                       select 1
                       from purchase_bill_match m
@@ -188,26 +223,34 @@ class ReconciliationService:
                 {"tenant_id": tenant_id, "connection_id": connection_id},
             )
             for row in cur.fetchall():
-                key = ("unmatched_purchase", None, UUID(str(row["purchase_record_id"])))
+                key = (
+                    "unmatched_purchase",
+                    None,
+                    _uuid_or_none(row["purchase_record_id"]),
+                    _uuid_or_none(row["purchase_order_id"]),
+                )
                 current_conditions[key] = row["updated_at"]
 
-            # 3. amount_mismatch
+            # 3. amount_mismatch: a match to an order compares the order's total (tax included)
             cur.execute(
                 """
                 select
                     m.synced_bill_id,
                     m.purchase_record_id,
-                    greatest(b.updated_at, pr.updated_at) as updated_at
+                    m.purchase_order_id,
+                    greatest(b.updated_at, pr.updated_at, po.updated_at) as updated_at
                 from purchase_bill_match m
                 join synced_bill b
                     on b.tenant_id = m.tenant_id and b.id = m.synced_bill_id
-                join purchase_record pr
+                left join purchase_record pr
                     on pr.tenant_id = m.tenant_id and pr.id = m.purchase_record_id
+                left join purchase_order po
+                    on po.tenant_id = m.tenant_id and po.id = m.purchase_order_id
                 where m.tenant_id = %(tenant_id)s
                   and b.connection_id = %(connection_id)s
                   and (
-                      b.currency <> pr.total_paid_currency
-                      or abs(b.amount - pr.total_paid_amount) > 0.01
+                      b.currency <> coalesce(po.total_currency, pr.total_paid_currency)
+                      or abs(b.amount - coalesce(po.total_amount, pr.total_paid_amount)) > 0.01
                   )
                 """,
                 {"tenant_id": tenant_id, "connection_id": connection_id},
@@ -216,7 +259,8 @@ class ReconciliationService:
                 key = (
                     "amount_mismatch",
                     UUID(str(row["synced_bill_id"])),
-                    UUID(str(row["purchase_record_id"])),
+                    _uuid_or_none(row["purchase_record_id"]),
+                    _uuid_or_none(row["purchase_order_id"]),
                 )
                 current_conditions[key] = row["updated_at"]
 
@@ -224,7 +268,8 @@ class ReconciliationService:
             cur.execute(
                 """
                 select d.id, d.discrepancy_type, d.synced_bill_id, d.purchase_record_id,
-                       d.status, d.detected_at, d.resolved_at, d.resolved_by, d.resolution_note
+                       d.purchase_order_id, d.status, d.detected_at, d.resolved_at,
+                       d.resolved_by, d.resolution_note
                 from reconciliation_discrepancy d
                 where d.tenant_id = %(tenant_id)s
                   and (
@@ -242,11 +287,16 @@ class ReconciliationService:
             )
             existing_rows = cur.fetchall()
 
-            existing_map: dict[tuple[str, UUID | None, UUID | None], dict[str, Any]] = {}
+            existing_map: dict[
+                tuple[str, UUID | None, UUID | None, UUID | None], dict[str, Any]
+            ] = {}
             for r in existing_rows:
-                b_id = UUID(str(r["synced_bill_id"])) if r["synced_bill_id"] else None
-                p_id = UUID(str(r["purchase_record_id"])) if r["purchase_record_id"] else None
-                key = (str(r["discrepancy_type"]), b_id, p_id)
+                key = (
+                    str(r["discrepancy_type"]),
+                    _uuid_or_none(r["synced_bill_id"]),
+                    _uuid_or_none(r["purchase_record_id"]),
+                    _uuid_or_none(r["purchase_order_id"]),
+                )
                 existing_map[key] = dict(r)
 
             inserted_count = 0
@@ -255,17 +305,17 @@ class ReconciliationService:
 
             # Insert new or reopen stale-resolved
             for key, underlying_updated_at in current_conditions.items():
-                disc_type, bill_id, pr_id = key
+                disc_type, bill_id, pr_id, po_id = key
                 if key not in existing_map:
                     cur.execute(
                         """
                         insert into reconciliation_discrepancy (
                             tenant_id, discrepancy_type, synced_bill_id, purchase_record_id,
-                            status, detected_at
+                            purchase_order_id, status, detected_at
                         ) values (
                             %(tenant_id)s, %(discrepancy_type)s,
                             %(synced_bill_id)s, %(purchase_record_id)s,
-                            'open', now()
+                            %(purchase_order_id)s, 'open', now()
                         )
                         """,
                         {
@@ -273,6 +323,7 @@ class ReconciliationService:
                             "discrepancy_type": disc_type,
                             "synced_bill_id": bill_id,
                             "purchase_record_id": pr_id,
+                            "purchase_order_id": po_id,
                         },
                     )
                     inserted_count += 1
@@ -322,13 +373,13 @@ class ReconciliationService:
                     auto_resolved_count += 1
 
         unmatched_bills_count = sum(
-            1 for (t, _, _) in current_conditions if t == "unmatched_bill"
+            1 for (t, *_rest) in current_conditions if t == "unmatched_bill"
         )
         unmatched_purchases_count = sum(
-            1 for (t, _, _) in current_conditions if t == "unmatched_purchase"
+            1 for (t, *_rest) in current_conditions if t == "unmatched_purchase"
         )
         amount_mismatches_count = sum(
-            1 for (t, _, _) in current_conditions if t == "amount_mismatch"
+            1 for (t, *_rest) in current_conditions if t == "amount_mismatch"
         )
 
         return {
@@ -449,7 +500,9 @@ class ReconciliationService:
                         po.id as po_id,
                         po.order_number as po_order_number,
                         po.status as po_status,
-                        po.order_date as po_order_date
+                        po.order_date as po_order_date,
+                        po.total_amount as po_total_amount,
+                        po.total_currency as po_total_currency
                     from reconciliation_discrepancy d
                     left join synced_bill b
                         on b.tenant_id = d.tenant_id and b.id = d.synced_bill_id
@@ -545,7 +598,10 @@ class ReconciliationService:
                 po.id as po_id,
                 po.order_number as po_order_number,
                 po.status as po_status,
-                po.order_date as po_order_date
+                po.order_date as po_order_date,
+                po.total_amount as po_total_amount,
+                po.total_currency as po_total_currency,
+                count(*) over () as total_count
             from reconciliation_discrepancy d
             left join synced_bill b
                 on b.tenant_id = d.tenant_id and b.id = d.synced_bill_id
@@ -586,10 +642,18 @@ class ReconciliationService:
             ReconciliationDiscrepancy.model_validate(_format_discrepancy_row(r))
             for r in page_rows
         ]
-        return ReconciliationDiscrepancyList(items=items, next_cursor=next_cursor)
+        return ReconciliationDiscrepancyList(
+            items=items,
+            next_cursor=next_cursor,
+            total=rows[0]["total_count"] if rows else (0 if offset == 0 else None),
+        )
 
 
 def get_reconciliation_service(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> ReconciliationService:
     return ReconciliationService(settings)
+
+
+def _uuid_or_none(value: object) -> UUID | None:
+    return None if value is None else UUID(str(value))

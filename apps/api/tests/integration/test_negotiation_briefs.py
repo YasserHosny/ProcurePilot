@@ -9,7 +9,12 @@ from uuid import uuid4
 import psycopg
 import pytest
 
-from integration.catalogue_helpers import TEST_DATABASE_URL, act_as, make_workspace_product
+from integration.catalogue_helpers import (
+    TEST_DATABASE_URL,
+    act_as,
+    act_as_ledger_app,
+    make_workspace_product,
+)
 from integration.smart_compare_helpers import (
     add_costed_offer,
     committed_smart_context,
@@ -168,7 +173,7 @@ def _seed_orders(context: object, product_ids: list) -> None:
 
     with psycopg.connect(TEST_DATABASE_URL or "", prepare_threshold=None) as conn:
         with conn.cursor() as cur:
-            act_as(cur, context.workspace)
+            act_as_ledger_app(cur, context.workspace)
             for supplier_index, supplier_id in enumerate(context.supplier_ids):
                 for order_index in range(4):
                     order_id = uuid4()
@@ -299,7 +304,7 @@ def _seed_service_risk_rows(context: object) -> None:
                     """,
                     (context.workspace.tenant_id, order_id, f"test-{order_id}"),
                 )
-            act_as(cur, context.workspace)
+            act_as_ledger_app(cur, context.workspace)
             # committed_smart_context() never creates a branch -- it's built for
             # smart-compare/offers tests, which have no branch concept.
             branch_id = uuid4()

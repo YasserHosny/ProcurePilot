@@ -32,8 +32,11 @@ from procurepilot_api.modules.quotations.schemas import (
     ReviewTaskPriority,
     ReviewTaskPriorityPatch,
     ReviewTaskReason,
+    RfqLink,
+    RfqLinkRequest,
 )
 from procurepilot_api.modules.quotations.service import QuotationService, get_quotation_service
+from procurepilot_api.modules.rfq.link_service import RfqLinkService, get_rfq_link_service
 
 router = APIRouter(tags=["quotations"])
 WRITE_ROLES = (MemberRole.owner, MemberRole.buyer)
@@ -60,10 +63,48 @@ def create_quotation(
 def get_quotation(
     quotation_id: UUID,
     token: Annotated[str, Depends(bearer_token)],
-    _member: Annotated[CurrentMember, Depends(current_member)],
+    member: Annotated[CurrentMember, Depends(current_member)],
     service: Annotated[QuotationService, Depends(get_quotation_service)],
+    links: Annotated[RfqLinkService, Depends(get_rfq_link_service)],
 ) -> QuotationDetail:
-    return service.get_quotation(bearer_token=token, quotation_id=quotation_id)
+    detail = service.get_quotation(bearer_token=token, quotation_id=quotation_id)
+    detail.rfq_link = links.quotation_link(member=member, quotation_id=quotation_id)
+    return detail
+
+
+@router.put("/quotations/{quotation_id}/rfq-link", response_model=RfqLink)
+def link_quotation_to_rfq(
+    quotation_id: UUID,
+    payload: Annotated[RfqLinkRequest, Body()],
+    member: Annotated[CurrentMember, Depends(require_role(*WRITE_ROLES))],
+    links: Annotated[RfqLinkService, Depends(get_rfq_link_service)],
+    idempotency_key: Annotated[UUID | None, Header(alias="Idempotency-Key")] = None,
+) -> RfqLink:
+    """Spec 026: link the quotation to the RFQ it answers, or move its link, until authorize.
+
+    A replayed Idempotency-Key returns the first call's link and changes nothing.
+    """
+    return links.link(
+        member=member,
+        quotation_id=quotation_id,
+        rfq_id=payload.rfq_id,
+        idempotency_key=idempotency_key,
+    )
+
+
+@router.delete("/quotations/{quotation_id}/rfq-link", status_code=status.HTTP_204_NO_CONTENT)
+def unlink_quotation_from_rfq(
+    quotation_id: UUID,
+    member: Annotated[CurrentMember, Depends(require_role(*WRITE_ROLES))],
+    links: Annotated[RfqLinkService, Depends(get_rfq_link_service)],
+    idempotency_key: Annotated[UUID | None, Header(alias="Idempotency-Key")] = None,
+) -> Response:
+    """Spec 026: remove a member link before authorize. No link: nothing to do.
+
+    A replayed Idempotency-Key changes nothing.
+    """
+    links.unlink(member=member, quotation_id=quotation_id, idempotency_key=idempotency_key)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/quotations/{quotation_id}/audit-trail", response_model=AuditTrailResponse)
@@ -170,11 +211,15 @@ def patch_quotation_review(
     token: Annotated[str, Depends(bearer_token)],
     member: Annotated[CurrentMember, Depends(require_role(*WRITE_ROLES))],
     service: Annotated[QuotationReviewService, Depends(get_quotation_review_service)],
+    links: Annotated[RfqLinkService, Depends(get_rfq_link_service)],
     _idempotency_key: Annotated[UUID | None, Header(alias="Idempotency-Key")] = None,
 ) -> QuotationDetail:
-    return service.apply_review_patch(
+    detail = service.apply_review_patch(
         bearer_token=token, member=member, quotation_id=quotation_id, patch=payload
     )
+    # Spec 026: the same answer as GET, so a save doesn't drop the link from the screen.
+    detail.rfq_link = links.quotation_link(member=member, quotation_id=quotation_id)
+    return detail
 
 
 @router.post("/quotations/{quotation_id}/confirm", response_model=Quotation)

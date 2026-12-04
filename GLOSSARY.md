@@ -18,6 +18,26 @@ _Avoid_: pre-tax price, ex-VAT price
 What one quoted line would cost delivered: the price plus VAT, delivery and other charges, less discounts. Used to compare suppliers.
 _Avoid_: total cost, all-in price
 
+### Sourcing
+
+**Split**:
+An order for one RFQ divided between suppliers, each line going to the supplier with its lowest landed cost. It becomes one request group, approved as one.
+_Avoid_: basket split (that is the screen), multi-supplier order
+
+**Auto-preparation guardrail**:
+A workspace's rule for preparing a purchase request from an RFQ's cheapest qualifying reply without the buyer comparing first. It prepares a single-supplier request, never a split, and a human still approves it.
+_Avoid_: auto-buy, auto-order
+
+### Savings
+
+**Saving**:
+What one purchase-order line cost against its baseline, the last purchase-order price for the product. Recorded as pending when the order is submitted, and counted once a person verifies it.
+_Avoid_: discount, price difference
+
+**Saving reversal**:
+The record that a saving no longer counts because its order was cancelled or withdrawn. The saving itself is kept unchanged.
+_Avoid_: voided saving, deleted saving
+
 ### Feedback and operations
 
 **Feedback submission**:

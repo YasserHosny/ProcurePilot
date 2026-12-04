@@ -11,6 +11,7 @@ import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatTableModule } from '@angular/material/table';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
+import type { Subscription } from 'rxjs';
 
 import { ApiService } from '../../../core/api/api.service';
 import type { ApiError, Product, Supplier } from '../../../core/api/models';
@@ -104,13 +105,21 @@ export class SavingEvidenceComponent implements OnInit {
     });
   }
 
+  /** The saving the page is showing; a reversal links to another one on the same route. */
+  private requestedId: string | null = null;
+  private evidenceRequest?: Subscription;
+
   fetchEvidence(id: string): void {
+    this.requestedId = id;
+    this.evidenceRequest?.unsubscribe();
+    this.savingEvidence.set(null);
     this.isLoading.set(true);
     this.errorMessage.set(null);
     this.errorTraceId.set(null);
 
-    this.savingsApi.getSavingEvidence(id).subscribe({
+    this.evidenceRequest = this.savingsApi.getSavingEvidence(id).subscribe({
       next: (evidence) => {
+        if (evidence.saving_record.id !== this.requestedId) return;
         this.savingEvidence.set(evidence);
         this.isLoading.set(false);
       },
@@ -123,7 +132,15 @@ export class SavingEvidenceComponent implements OnInit {
 
   onVerify(): void {
     const evidence = this.savingEvidence();
-    if (!evidence || evidence.saving_record.status === 'verified' || !this.isWriter()) return;
+    if (
+      !evidence ||
+      evidence.saving_record.status === 'verified' ||
+      evidence.reversal ||
+      evidence.saving_record.id !== this.requestedId ||
+      !this.isWriter()
+    ) {
+      return;
+    }
 
     this.isVerifying.set(true);
     const savingId = evidence.saving_record.id;
@@ -132,7 +149,7 @@ export class SavingEvidenceComponent implements OnInit {
       next: (updatedSaving) => {
         this.isVerifying.set(false);
         this.savingEvidence.update((prev) => {
-          if (!prev) return null;
+          if (!prev || prev.saving_record.id !== savingId) return prev;
           return {
             ...prev,
             saving_record: { ...updatedSaving },

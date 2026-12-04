@@ -42,12 +42,16 @@ export interface SyncedBill {
   bill_date: string;
   provider_status: 'open' | 'paid' | 'void';
   matched: boolean;
+  /** A bill matches a whole order (PPS-253), or a purchase recorded without one. */
   purchase_record_id: string | null;
+  purchase_order_id?: string | null;
+  order_number?: string | null;
 }
 
 export interface SyncedBillList {
   items: SyncedBill[];
   next_cursor: string | null;
+  readonly total?: number | null;
 }
 
 export interface ListBillsParams {
@@ -94,6 +98,9 @@ export interface PurchaseOrderDetail {
   order_number: string;
   status: string;
   order_date: string;
+  /** The order's total, tax included: what a bill matched to the order is compared with. */
+  total_amount?: string | null;
+  total_currency?: string | null;
 }
 
 export type ThreeWayMatchResult =
@@ -147,6 +154,7 @@ export interface ReconciliationDiscrepancy {
 export interface ReconciliationDiscrepancyList {
   items: ReconciliationDiscrepancy[];
   next_cursor: string | null;
+  readonly total?: number | null;
 }
 
 export interface ListDiscrepanciesParams {

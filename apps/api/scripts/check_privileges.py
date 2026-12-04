@@ -16,7 +16,17 @@ while CI stays green. The checks mirror the schema-wide privilege tests in
 4. no client role can SELECT or UPDATE integration access/refresh tokens;
 5. the default privileges of role postgres grant nothing to anon or authenticated;
 6. every other table a client role can access has row-level security enabled and forced;
-7. no client role can UPDATE, DELETE or TRUNCATE audit_event (it is append-only).
+7. no client role can UPDATE, DELETE or TRUNCATE audit_event (it is append-only);
+8. no client role can INSERT into tenant_email_config or UPDATE its server-managed columns (the
+   workspace's inbound address, its tenant and creator, and the daily counter), and none is a
+   member of ingestion_app, the role the API inserts that row as;
+9. no stored inbound address sits under another workspace's slug. (An address that is merely not
+   the one the API would mint is a warning.)
+10. no client role can change an invitation's tenant, address, role or issuer, or delete one, and
+    anon cannot write invitations at all (migration 20261203150000);
+11. no client role can INSERT, UPDATE or DELETE the ledger tables (purchase_order,
+    purchase_order_line, purchase_record, saving_record, saving_reversal), and none is a member
+    of ledger_app, the role the API writes them as (PPS-252).
 
 Checks 2, 3, 6 and 7 use effective privileges (``has_table_privilege``), so a right reaching a
 client role through PUBLIC or through an inherited role counts the same as a direct grant.
@@ -54,6 +64,21 @@ REFERENCE_TABLES = (
 )
 
 TABLE_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
+
+# tenant_email_config columns only the server writes (migration 20261203120000).
+EMAIL_CONFIG_SERVER_COLUMNS = (
+    "id",
+    "tenant_id",
+    "forwarding_address",
+    "daily_count",
+    "daily_count_date",
+    "created_at",
+    "created_by",
+)
+
+
+# member_invitation columns fixed once an invitation is written (migration 20261203150000).
+INVITATION_FIXED_COLUMNS = ("id", "tenant_id", "email", "role", "invited_by", "created_at")
 
 
 def migration_versions(directory: Path) -> set[str]:
@@ -143,6 +168,136 @@ def run(conn: psycopg.Connection[Any], migrations_dir: Path | None) -> tuple[lis
         ):
             if granted:
                 failures.append(f"{role} can {privilege} {table}.{column}")
+
+        for column, role, granted in _rows(
+            cur,
+            f"""
+            select col, r, has_column_privilege(r, 'tenant_email_config', col, 'UPDATE')
+            from unnest(array[{", ".join(f"'{c}'" for c in EMAIL_CONFIG_SERVER_COLUMNS)}]) col
+            cross join unnest(array['anon', 'authenticated']) r
+            order by 1, 2
+            """,
+        ):
+            if granted:
+                failures.append(f"{role} can UPDATE tenant_email_config.{column}")
+
+        for (role,) in _rows(
+            cur,
+            """
+            select r
+            from unnest(array['anon', 'authenticated']) r
+            where has_table_privilege(r, 'tenant_email_config', 'INSERT')
+               or has_any_column_privilege(r, 'tenant_email_config', 'INSERT')
+            order by 1
+            """,
+        ):
+            failures.append(f"{role} can INSERT into tenant_email_config")
+
+        for (role,) in _rows(
+            cur,
+            """
+            select r.rolname
+            from pg_roles r
+            join pg_roles api on api.rolname = 'ingestion_app'
+            where r.rolname in ('anon', 'authenticated', 'service_role', 'authenticator')
+              and pg_has_role(r.oid, api.oid, 'MEMBER')
+            order by 1
+            """,
+        ):
+            failures.append(f"{role} is a member of ingestion_app, the API's own role")
+
+        for column, role, granted in _rows(
+            cur,
+            f"""
+            select col, r, has_column_privilege(r, 'member_invitation', col, 'UPDATE')
+            from unnest(array[{", ".join(f"'{c}'" for c in INVITATION_FIXED_COLUMNS)}]) col
+            cross join unnest(array['anon', 'authenticated']) r
+            order by 1, 2
+            """,
+        ):
+            if granted:
+                failures.append(f"{role} can UPDATE member_invitation.{column}")
+
+        for (role,) in _rows(
+            cur,
+            """
+            select r from unnest(array['anon', 'authenticated']) r
+            where has_table_privilege(r, 'member_invitation', 'DELETE')
+            order by 1
+            """,
+        ):
+            failures.append(f"{role} can DELETE member_invitation")
+
+        for (role,) in _rows(
+            cur,
+            """
+            select 'anon' where has_table_privilege('anon', 'member_invitation', 'INSERT')
+               or has_any_column_privilege('anon', 'member_invitation', 'INSERT')
+            """,
+        ):
+            failures.append(f"{role} can INSERT into member_invitation")
+
+        # The ledger tables are written only by the API, as ledger_app (PPS-252).
+        for role, table, privilege in _rows(
+            cur,
+            """
+            select r, t, p
+            from unnest(array['anon', 'authenticated']) r,
+                 unnest(array['purchase_order', 'purchase_order_line', 'purchase_record',
+                              'saving_record', 'saving_reversal']) t,
+                 unnest(array['INSERT', 'UPDATE', 'DELETE']) p
+            where has_table_privilege(r, t, p)
+               or (p <> 'DELETE' and has_any_column_privilege(r, t, p))
+            order by 1, 2, 3
+            """,
+        ):
+            failures.append(f"{role} can {privilege} {table}; only ledger_app writes it")
+
+        for (role,) in _rows(
+            cur,
+            """
+            select r.rolname
+            from pg_roles r
+            join pg_roles api on api.rolname = 'ledger_app'
+            where r.rolname in ('anon', 'authenticated', 'service_role', 'authenticator')
+              and pg_has_role(r.oid, api.oid, 'MEMBER')
+            order by 1
+            """,
+        ):
+            failures.append(f"{role} is a member of ledger_app, the API's own role")
+
+        # Stored addresses. One whose local part is another workspace's slug would take that
+        # workspace's inbound mail: a failure. Any other address the API would not have minted
+        # is only reported, since it cannot reach another workspace.
+        for (tenant_id,) in _rows(
+            cur,
+            """
+            select c.tenant_id
+            from tenant_email_config c
+            join tenant other
+              on other.slug = lower(split_part(c.forwarding_address, '@', 1))
+             and other.id <> c.tenant_id
+            order by 1
+            """,
+        ):
+            failures.append(
+                f"tenant_email_config for workspace {tenant_id} holds an address under another "
+                "workspace's slug"
+            )
+        cur.execute(
+            """
+            select count(*)
+            from tenant_email_config c
+            join tenant t on t.id = c.tenant_id
+            where split_part(c.forwarding_address, '@', 1) <> t.slug
+            """
+        )
+        row = cur.fetchone()
+        if row is not None and row[0]:
+            warnings.append(
+                f"{row[0]} tenant_email_config row(s) hold an address whose local part is not "
+                "the workspace's slug; the API never writes one, so review them by hand"
+            )
 
         default_acl = """
             select d.defaclobjtype, a.grantee::regrole::text, a.privilege_type

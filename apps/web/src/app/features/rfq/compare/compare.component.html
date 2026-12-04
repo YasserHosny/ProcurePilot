@@ -207,11 +207,18 @@
             <mat-card-title>{{ supplierName(response) }}</mat-card-title>
             <mat-card-subtitle>
               {{ 'rfq.compare.submittedAt' | translate }}: {{ response.submitted_at | formatDate }}
+              <span class="response-source" data-testid="response-source" dir="auto">{{ responseSource(response) }}</span>
             </mat-card-subtitle>
           </mat-card-header>
           <mat-card-content>
             @if (coverageLabel(response); as coverage) {
               <span class="coverage-badge" data-testid="coverage-badge">{{ coverage }}</span>
+            }
+            @if (quoteExpiredNote(response); as expiredNote) {
+              <p class="quote-expired-note" data-testid="quote-expired-note">
+                <mat-icon class="quote-expired-icon" aria-hidden="true">event_busy</mat-icon>
+                <span>{{ expiredNote }}</span>
+              </p>
             }
             @if (response.quotation_status === 'refused') {
               <div role="status">

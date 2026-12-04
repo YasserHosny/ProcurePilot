@@ -10,7 +10,12 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
-from integration.catalogue_helpers import TEST_DATABASE_URL, act_as, make_workspace
+from integration.catalogue_helpers import (
+    TEST_DATABASE_URL,
+    act_as,
+    act_as_ledger_app,
+    make_workspace,
+)
 from integration.quotation_helpers import (
     PsycopgSupabaseClient,
     make_extracted_quotation,
@@ -200,6 +205,7 @@ def test_ordered_withdrawal_api_and_committed_spend(
                 (request_id,),
             )
             if po_status:
+                act_as_ledger_app(cur, ws)  # only the API writes orders (PPS-252)
                 cur.execute(
                     "insert into purchase_order "
                     "(tenant_id,order_number,supplier_id,status,order_date,total_amount,"

@@ -186,20 +186,31 @@
                       <mat-icon aria-hidden="true">compare_arrows</mat-icon>
                     </div>
 
-                    <div class="mismatch-side purchase-side">
-                      <span class="mismatch-tag">{{ 'accounting.discrepancies.details.purchaseRecord' | translate }}</span>
-                      <span class="mismatch-name" data-testid="purchase-supplier">
-                        {{ disc.purchase_record_detail?.supplier_name }}
-                      </span>
-                      <span class="mismatch-amount purchase-amount" data-testid="purchase-amount">
-                        {{ disc.purchase_record_detail | formatMoney }}
-                      </span>
-                      @if (disc.purchase_record_detail?.date) {
-                        <span class="mismatch-date">
-                          {{ $safeNavigationMigration(disc.purchase_record_detail?.date) | formatDate }}
+                    @if (!disc.purchase_record_detail && disc.purchase_order_detail; as order) {
+                      <div class="mismatch-side purchase-side" data-testid="purchase-order-side">
+                        <span class="mismatch-tag">{{ 'accounting.discrepancies.details.purchaseOrder' | translate }}</span>
+                        <span class="mismatch-name" data-testid="purchase-order-number">{{ order.order_number }}</span>
+                        <span class="mismatch-amount purchase-amount" data-testid="purchase-amount">
+                          {{ { amount: order.total_amount, currency: order.total_currency } | formatMoney }}
                         </span>
-                      }
-                    </div>
+                        <span class="mismatch-date">{{ order.order_date | formatDate }}</span>
+                      </div>
+                    } @else {
+                      <div class="mismatch-side purchase-side">
+                        <span class="mismatch-tag">{{ 'accounting.discrepancies.details.purchaseRecord' | translate }}</span>
+                        <span class="mismatch-name" data-testid="purchase-supplier">
+                          {{ disc.purchase_record_detail?.supplier_name }}
+                        </span>
+                        <span class="mismatch-amount purchase-amount" data-testid="purchase-amount">
+                          {{ disc.purchase_record_detail | formatMoney }}
+                        </span>
+                        @if (disc.purchase_record_detail?.date) {
+                          <span class="mismatch-date">
+                            {{ $safeNavigationMigration(disc.purchase_record_detail?.date) | formatDate }}
+                          </span>
+                        }
+                      </div>
+                    }
                   </div>
                 }
 
@@ -222,8 +233,23 @@
                   </div>
                 }
 
+                <!-- Unmatched Purchase Order (PPS-253: an order is flagged once, not per line) -->
+                @if (disc.discrepancy_type === 'unmatched_purchase' && !disc.purchase_record_id && disc.purchase_order_detail; as order) {
+                  <div class="unmatched-detail" data-testid="unmatched-order-detail">
+                    <div class="unmatched-main">
+                      <span class="unmatched-name" data-testid="unmatched-order-number">
+                        {{ 'accounting.discrepancies.details.purchaseOrder' | translate }} {{ order.order_number }}
+                      </span>
+                      <span class="unmatched-amount" data-testid="unmatched-order-amount">
+                        {{ { amount: order.total_amount, currency: order.total_currency } | formatMoney }}
+                      </span>
+                    </div>
+                    <span class="unmatched-date">{{ order.order_date | formatDate }}</span>
+                  </div>
+                }
+
                 <!-- Unmatched Purchase Record -->
-                @if (disc.discrepancy_type === 'unmatched_purchase') {
+                @if (disc.discrepancy_type === 'unmatched_purchase' && disc.purchase_record_id) {
                   <div class="unmatched-detail" data-testid="unmatched-purchase-detail">
                     <div class="unmatched-main">
                       <span class="unmatched-name" data-testid="unmatched-purchase-supplier">
@@ -369,36 +395,15 @@
             <tr mat-row *matRowDef="let row; columns: displayedColumns" class="discrepancy-row" data-testid="discrepancy-row"></tr>
           </table>
         </div>
+      }
 
-        <!-- Pagination Footer -->
-        <div class="pagination-footer">
-          @if (nextCursor()) {
-            <button
-              mat-stroked-button
-              type="button"
-              class="load-more-btn"
-              [disabled]="isLoadingMore()"
-              (click)="loadMore()"
-              data-testid="load-more-btn"
-            >
-              @if (isLoadingMore()) {
-                <ng-container>
-                  <mat-spinner diameter="18" [attr.aria-label]="'accounting.discrepancies.pagination.loadingMore' | translate" />
-                  <span>{{ 'accounting.discrepancies.pagination.loadingMore' | translate }}</span>
-                </ng-container>
-              } @else {
-                <ng-container>
-                  <mat-icon aria-hidden="true">expand_more</mat-icon>
-                  <span>{{ 'accounting.discrepancies.pagination.loadMore' | translate }}</span>
-                </ng-container>
-              }
-            </button>
-          } @else {
-            <span class="no-more-text" data-testid="no-more-discrepancies">
-              {{ 'accounting.discrepancies.pagination.noMore' | translate }}
-            </span>
-          }
-        </div>
+      @if (pager.needed()) {
+        <app-list-pager
+          [pager]="pager"
+          [label]="'accounting.discrepancies.pagerLabel' | translate"
+          [busy]="isLoading() || isResolving()"
+          (pageChange)="loadDiscrepancies()"
+        />
       }
     </div>
   </mat-card>

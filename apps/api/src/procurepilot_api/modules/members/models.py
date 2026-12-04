@@ -42,6 +42,7 @@ class Member(BaseModel):
 class MemberList(BaseModel):
     items: list[Member]
     next_cursor: str | None = None
+    total: int | None = Field(default=None, ge=0)
 
 
 class MemberUpdate(BaseModel):
@@ -81,6 +82,16 @@ class MemberInvitationCreate(BaseModel):
 class MemberInvitationAccept(BaseModel):
     token: str = Field(min_length=32)
     password: str | None = Field(default=None, min_length=12)
+
+
+class MemberInvitationPreviewRequest(BaseModel):
+    token: str = Field(min_length=32)
+
+
+class MemberInvitationPreview(BaseModel):
+    """What the accept page may show before the invitee signs in: the address it was sent to."""
+
+    email: str
 
 
 class Me(BaseModel):

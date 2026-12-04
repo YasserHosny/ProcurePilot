@@ -326,6 +326,7 @@ paths:
                     type: array
                     items: { $ref: '#/components/schemas/Member' }
                   next_cursor: { type: string, nullable: true }
+                  total: { type: [integer, 'null'], minimum: 0 }
 
   /members/{member_id}:
     parameters:
@@ -471,6 +472,38 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
 
+  /invitations/preview:
+    post:
+      summary: Show whom a member invitation was sent to
+      description: >
+        Lets the accept page tell an invitee which account the invitation is for before they
+        enter a password. Refused on the same terms as accept.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string, minLength: 32 }
+      responses:
+        '200':
+          description: The invited address
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [email]
+                properties:
+                  email: { type: string, format: email }
+        '403':
+          description: Invitation unknown, expired, or revoked
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
   /invitations/accept:
     post:
       summary: Accept a member invitation
@@ -487,7 +520,7 @@ paths:
               required: [token]
               properties:
                 token: { type: string }
-                password: { type: string, minLength: 12, description: Required only if the invitee has no account yet }
+                password: { type: string, minLength: 12, description: "A new password for a new account, or the existing account's current password; required to issue the session" }
       responses:
         '200':
           description: Membership active; session issued

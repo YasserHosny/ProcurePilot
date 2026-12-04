@@ -7,13 +7,15 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatChipsModule } from '@angular/material/chips';
 import { MatDividerModule } from '@angular/material/divider';
+import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
+import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
-import { Subscription, interval, switchMap } from 'rxjs';
+import { Observable, Subscription, catchError, interval, map, of, switchMap } from 'rxjs';
 
 import { ApiService } from '../../../core/api/api.service';
 import type {
@@ -23,10 +25,14 @@ import type {
   PresignMimeType,
   PresignResponse,
   Quotation,
+  QuotationCreate,
+  Supplier,
 } from '../../../core/api/models';
 import { SessionService } from '../../../core/auth/session.service';
 import { FormatDatePipe } from '../../../core/format/date.pipe';
 import { FormatMoneyPipe } from '../../../core/format/money.pipe';
+import { RfqApi, RfqLink, formatRfqReference, rfqLinkErrorReason } from '../../rfq/rfq-api';
+import { RfqLinkPickerComponent } from '../shared/rfq-link-picker.component';
 
 export type UploadState =
   | 'idle'
@@ -77,9 +83,12 @@ function isUuid(val: unknown): val is string {
     MatIconModule,
     MatChipsModule,
     MatDividerModule,
+    MatFormFieldModule,
     MatProgressBarModule,
     MatProgressSpinnerModule,
+    MatSelectModule,
     MatSnackBarModule,
+    RfqLinkPickerComponent,
     SlicePipe,
     TranslatePipe,
     FormatDatePipe,
@@ -97,6 +106,7 @@ export class QuotationUploadComponent {
   private readonly snackBar = inject(MatSnackBar);
   private readonly translate = inject(TranslateService);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly rfqApi = inject(RfqApi);
 
   readonly uploadState = signal<UploadState>('idle');
   readonly selectedFile = signal<File | null>(null);
@@ -109,6 +119,14 @@ export class QuotationUploadComponent {
   readonly potentialDuplicates = signal<readonly PotentialDuplicate[]>([]);
 
   readonly requoteFrom = signal<string | null>(null);
+
+  // Spec 026: the supplier and the RFQ the quote answers, chosen before the upload starts.
+  readonly suppliers = signal<readonly Supplier[]>([]);
+  readonly supplierId = signal<string | null>(null);
+  readonly rfqId = signal<string | null>(null);
+  readonly linkedRfq = signal<RfqLink | null>(null);
+  readonly linkError = signal<string | null>(null);
+  readonly formatRfqReference = formatRfqReference;
 
   readonly isWriter = computed<boolean>(() => this.session.hasRole('owner', 'buyer'));
 
@@ -131,6 +149,51 @@ export class QuotationUploadComponent {
           this.requoteFrom.set(null);
         }
       });
+    if (this.isWriter()) {
+      this.loadSuppliers();
+    }
+  }
+
+  private loadSuppliers(): void {
+    const fetchPage = (cursor?: string, loaded: Supplier[] = []): Observable<Supplier[]> =>
+      // `all`: the list returns only `active` suppliers by default, which hides preferred ones.
+      this.api.suppliers({ limit: 100, status: 'all', ...(cursor ? { cursor } : {}) }).pipe(
+        switchMap((page) => {
+          const next = [...loaded, ...page.items];
+          return page.next_cursor ? fetchPage(page.next_cursor, next) : of(next);
+        }),
+      );
+    fetchPage()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (all) =>
+          this.suppliers.set(all.filter((s) => s.status !== 'archived' && s.status !== 'blocked')),
+        error: () => this.suppliers.set([]),
+      });
+  }
+
+  /** A new supplier never inherits the previous supplier's RFQ: the picker preselects again. */
+  onSupplierChange(supplierId: string | null): void {
+    this.supplierId.set(supplierId);
+    this.rfqId.set(null);
+  }
+
+  /** Link the new quotation to the chosen RFQ. A failure keeps the upload and says why. */
+  private linkChosenRfq(quotationId: string): Observable<void> {
+    const rfqId = this.rfqId();
+    if (!rfqId || !this.supplierId()) return of(undefined);
+    return this.rfqApi.linkQuotation(quotationId, rfqId, crypto.randomUUID()).pipe(
+      map((link) => {
+        this.linkedRfq.set(link);
+      }),
+      catchError((err: unknown) => {
+        const reason = this.translate.instant(
+          `quotations.rfqLink.errors.${rfqLinkErrorReason(err)}`,
+        );
+        this.linkError.set(this.translate.instant('quotations.rfqLink.linkFailed', { reason }));
+        return of(undefined);
+      }),
+    );
   }
 
   onFileSelected(event: Event): void {
@@ -276,13 +339,18 @@ export class QuotationUploadComponent {
     this.api
       .uploadFileToStorage(presign.upload_url, file, presign.upload_fields)
       .pipe(
-        switchMap(() =>
-          this.api.createQuotation({
-            document_id: presign.document_id,
-          }),
-        ),
+        switchMap(() => {
+          const supplierId = this.supplierId();
+          const body: QuotationCreate = supplierId
+            ? { document_id: presign.document_id, supplier_id: supplierId }
+            : { document_id: presign.document_id };
+          return this.api.createQuotation(body);
+        }),
         switchMap((quotation) => {
           this.createdQuotation.set(quotation);
+          return this.linkChosenRfq(quotation.id).pipe(map(() => quotation));
+        }),
+        switchMap((quotation) => {
           this.uploadState.set('processing');
           return this.api.extractQuotation(quotation.id);
         }),
@@ -353,6 +421,10 @@ export class QuotationUploadComponent {
     this.errorMessage.set(null);
     this.errorTraceId.set(null);
     this.requoteFrom.set(null);
+    this.supplierId.set(null);
+    this.rfqId.set(null);
+    this.linkedRfq.set(null);
+    this.linkError.set(null);
     void this.router.navigate([], {
       queryParams: { requote_from: null },
       queryParamsHandling: 'merge',

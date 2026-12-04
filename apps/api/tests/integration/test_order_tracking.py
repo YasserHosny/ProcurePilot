@@ -1022,7 +1022,9 @@ def test_order_list_filters_searches_sorts_and_counts(monkeypatch: pytest.Monkey
         def numbers(**params: object) -> list[str]:
             res = client.get("/api/v1/orders", params=params)
             assert res.status_code == 200, res.text
-            return [item["order_number"] for item in res.json()["items"]]
+            page = res.json()
+            assert page["total"] == page["total_count"] == len(page["items"])
+            return [item["order_number"] for item in page["items"]]
 
         assert sorted(numbers()) == ["PO-ALPHA-1", "PO-BRAVO-2", "PO-CHARLIE-3"]
         assert numbers(q="alpha") == ["PO-ALPHA-1"]
@@ -1044,7 +1046,7 @@ def test_order_list_filters_searches_sorts_and_counts(monkeypatch: pytest.Monkey
         first = client.get(
             "/api/v1/orders", params={"limit": 2, "sort": "order_number", "dir": "asc"}
         )
-        assert first.json()["total_count"] == 3
+        assert first.json()["total"] == first.json()["total_count"] == 3
         second = client.get(
             "/api/v1/orders",
             params={
@@ -1057,6 +1059,7 @@ def test_order_list_filters_searches_sorts_and_counts(monkeypatch: pytest.Monkey
         listed = [i["order_number"] for i in first.json()["items"] + second.json()["items"]]
         assert listed == ["PO-ALPHA-1", "PO-BRAVO-2", "PO-CHARLIE-3"]
         assert second.json()["next_cursor"] is None
+        assert second.json()["total"] == second.json()["total_count"] == 3
         assert first.json()["items"][0]["supplier_name"]
         assert len(first.json()["items"][0]["lines"]) == 1
 
@@ -1263,6 +1266,8 @@ def test_order_list_paging_is_stable_when_an_order_is_created_between_pages(
         )
         assert [i["order_number"] for i in second.json()["items"]] == ["PO-K1"]
         assert second.json()["next_cursor"] is None
+        assert first.json()["total"] == 3
+        assert second.json()["total"] == 4
 
 
 @pytest.mark.parametrize(
@@ -1727,9 +1732,11 @@ def test_a_late_retry_of_a_withdraw_does_not_withdraw_a_resubmitted_order(
         assert retry.json()["status"] == "submitted"
 
 
-def test_an_order_with_a_recorded_purchase_outcome_cannot_be_withdrawn(
+def test_an_order_with_a_verified_saving_cannot_be_withdrawn(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Submitting records a pending saving (ADR-029), which a withdraw reverses. Once a person has
+    verified it, the saving is evidence and the order can no longer go back to a draft."""
     with (
         committed_smart_context("order-withdraw-outcome") as context,
         psycopg.connect(TEST_DATABASE_URL, autocommit=True) as reader,
@@ -1740,18 +1747,12 @@ def test_an_order_with_a_recorded_purchase_outcome_cannot_be_withdrawn(
         order_id, order_line_id, _ = _submitted_order(client, context, TEST_DATABASE_URL)
         with psycopg.connect(TEST_DATABASE_URL) as conn, conn.cursor() as cur:
             cur.execute(
-                "insert into purchase_record (tenant_id,workspace_product_id,supplier_id,"
-                "recorded_by,quantity,base_unit,unit_price_amount,unit_price_currency,"
-                "total_paid_amount,total_paid_currency,delivery_result,purchase_order_line_id) "
-                "values (%s,%s,%s,%s,1,'each',1,'GBP',1,'GBP','delivered',%s)",
-                (
-                    context.workspace.tenant_id,
-                    context.product_id,
-                    context.supplier_ids[0],
-                    context.workspace.membership_id,
-                    order_line_id,
-                ),
+                "update saving_record sr set status='verified', verified_at=now(), verified_by=%s "
+                "from purchase_record pr where pr.id = sr.purchase_record_id "
+                "and pr.purchase_order_line_id = %s",
+                (context.workspace.membership_id, order_line_id),
             )
+            assert cur.rowcount == 1
             conn.commit()
 
         res = client.post(

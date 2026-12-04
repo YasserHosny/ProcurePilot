@@ -12,6 +12,7 @@ import {
 } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
+import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
@@ -21,9 +22,14 @@ import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import type { FieldExtraction, QuotationDetail } from '../../../core/api/models';
 import { FormatDatePipe } from '../../../core/format/date.pipe';
 import { FormatExtractionPipe, isExtractionJsonFallback } from '../../../core/format/extraction-value.pipe';
+import { QuotationImageViewerComponent, type QuotationImageViewerData } from './quotation-image-viewer.component';
 
 export function isDocumentPreviewable(mimeType: string): boolean {
   return ['application/pdf', 'image/png', 'image/jpeg', 'text/plain'].includes(mimeType);
+}
+
+function isImagePreview(mimeType: string): boolean {
+  return mimeType === 'image/png' || mimeType === 'image/jpeg';
 }
 
 @Component({
@@ -45,6 +51,7 @@ export function isDocumentPreviewable(mimeType: string): boolean {
 })
 export class QuotationDocPreviewComponent {
   readonly isPreviewable = isDocumentPreviewable;
+  readonly isImage = isImagePreview;
   @Input() documentPreviewError = false;
   @Output() readonly retry = new EventEmitter<void>();
 
@@ -74,6 +81,7 @@ export class QuotationDocPreviewComponent {
   @Output() readonly download = new EventEmitter<void>();
 
   private readonly sanitizer = inject(DomSanitizer);
+  private readonly dialog = inject(MatDialog);
   private readonly translate = inject(TranslateService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly elementRef = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -85,6 +93,19 @@ export class QuotationDocPreviewComponent {
   constructor() {
     this.destroyRef.onDestroy(() => {
       this.closeGuardWindow();
+    });
+  }
+
+  /** A photo quote at full size, to read what the fitted preview can't show (PPS-264). */
+  openFullSize(): void {
+    if (!this.safePreviewUrl) return;
+    const data: QuotationImageViewerData = { src: this.safePreviewUrl, name: this.documentFileName };
+    this.dialog.open(QuotationImageViewerComponent, {
+      data,
+      width: '95vw',
+      maxWidth: '95vw',
+      height: '90vh',
+      autoFocus: 'dialog',
     });
   }
 

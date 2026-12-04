@@ -32,6 +32,13 @@
       "skipToContent": "Skip to main content",
       "mainNavigation": "Main navigation",
       "homeLink": "ProcurePilot"
+    },
+    "pager": {
+      "pageSize": "Rows per page",
+      "previous": "Previous",
+      "next": "Next",
+      "range": "{{from}}–{{to}} of {{total}}",
+      "rangeOpen": "{{from}}–{{to}}"
     }
   },
   "auth": {
@@ -164,6 +171,11 @@
       "passwordPlaceholder": "Enter a secure password",
       "passwordHint": "Must be at least 12 characters",
       "passwordRequired": "Password is required for new accounts",
+      "invitedEmailLabel": "Invitation for:",
+      "existingPasswordLabel": "Your current password",
+      "existingPasswordPlaceholder": "Enter your ProcurePilot password",
+      "existingPasswordHint": "The password you already sign in with",
+      "existingPasswordRequired": "Enter your current password to join this workspace",
       "passwordMinLength": "Password must be at least 12 characters",
       "submitButton": "Accept Invitation & Join",
       "submittingButton": "Joining Workspace...",
@@ -196,6 +208,10 @@
   },
   "shell": {
     "toggleNav": "Toggle navigation",
+    "sessionSuperseded": "This browser was signed in again, by someone else or by you, or switched to another workspace, in another tab. This tab can't save anything until it reloads.",
+    "signedOutElsewhere": "You signed out in another tab of this browser. This tab can't save anything; reload to sign in again.",
+    "signedOut": "You signed out. This tab can't save anything; reload to sign in again.",
+    "reload": "Reload",
     "navSectionMain": "Main Navigation",
     "navHome": "Overview",
     "navProducts": "Products",
@@ -289,7 +305,7 @@
       "empty": "No past conversations found.",
       "turns": "{{count}} turn(s)",
       "noTurns": "Empty conversation",
-      "loadMore": "Load More"
+      "pagerLabel": "Conversation history pages"
     }
   },
   "forecasting": {
@@ -438,6 +454,7 @@
     "subtitle": "Manage workspace members, invite colleagues, and configure role-based access.",
     "inviteButton": "Invite Member",
     "membersTab": "Members",
+    "pagerLabel": "Team member pages",
     "invitationsTab": "Pending Invitations",
     "membersSectionTitle": "Workspace Members",
     "invitationsSectionTitle": "Pending Invitations",
@@ -947,7 +964,7 @@
       "selectTaskLabel": "Select quotation {{id}}",
       "readOnlyBadge": "Read-Only Access",
       "readOnlyNotice": "Your role has read-only access. Only Owners and Buyers can correct and confirm quotations.",
-      "loadMore": "Load More",
+      "pagerLabel": "Quotation review pages",
       "emptyTitle": "No Review Tasks Found",
       "emptyMessage": "There are no quotation review tasks matching your current filters.",
       "noFilterResults": "No results match your filters",
@@ -976,6 +993,19 @@
     },
     "review": {
       "preview": {
+        "imageAlt": "Supplier quotation: {{name}}",
+        "openFullSize": "Open full size",
+        "openFullSizeLabel": "Open full size: {{name}}",
+        "viewer": {
+          "toolbar": "Zoom",
+          "zoomIn": "Zoom in",
+          "zoomOut": "Zoom out",
+          "fit": "Fit to window",
+          "fitLevel": "Fit",
+          "zoomLevel": "{{percent}}%",
+          "close": "Close",
+          "stage": "Quotation image. Scroll to move around it."
+        },
         "unavailable": "The preview could not be loaded.",
         "unsupported": "No preview for this file type.",
         "retry": "Retry"
@@ -1244,7 +1274,10 @@
         "arithmetic_mismatch_unresolved": "Resolve or acknowledge the arithmetic mismatch before confirming.",
         "low_confidence_unresolved": "Review or confirm the flagged extraction fields before confirming.",
         "currency_unresolved": "Set the quotation currency before confirming.",
-        "previous_quotation_self_reference": "A quotation cannot supersede itself."
+        "previous_quotation_self_reference": "A quotation cannot supersede itself.",
+        "supplier_fixed_by_rfq_reply": "This reply came in the RFQ's email thread, so its supplier can't change.",
+        "link_in_use": "A purchase request was prepared from this quote, so its supplier can't change.",
+        "link_not_yours": "Only the RFQ's creator or an owner can change this linked quote's supplier."
       },
       "flagged": {
         "title": "Flagged fields",
@@ -1300,6 +1333,9 @@
         "matchingTaskRouted": "Line routed for product matching review",
         "matchingAutoAccepted": "Product match accepted automatically",
         "matchingResolved": "Product match resolved by reviewer",
+        "rfqLinked": "Linked to an RFQ",
+        "rfqUnlinked": "RFQ link removed",
+        "rfqRecipientAdded": "Supplier added to the RFQ",
         "unknown": "Action performed"
       },
       "details": {
@@ -1314,6 +1350,41 @@
         "addedLines": "{{count}} line(s) added",
         "removedLines": "{{count}} line(s) removed"
       }
+    },
+    "rfqLink": {
+      "label": "RFQ this quote answers",
+      "supplierLabel": "Supplier",
+      "supplierHint": "Choose the supplier to link the quote to one of your RFQs.",
+      "noSupplier": "Not chosen",
+      "none": "Not linked to an RFQ",
+      "loading": "Loading RFQs…",
+      "loadError": "Couldn't load the RFQs. Try again.",
+      "retry": "Try again",
+      "empty": "No open RFQ for this supplier.",
+      "option": "{{reference}} · sent {{sent}} · needed by {{needed}}",
+      "optionNotSent": "{{reference}} · needed by {{needed}}",
+      "items": "{{items}}",
+      "itemsMore": "{{items}} and {{count}} more",
+      "suggested": "Suggested: this supplier hasn't replied to this RFQ yet.",
+      "willBeAdded": "This RFQ wasn't sent to this supplier. They'll be added to it.",
+      "replied": "This supplier has already replied to this RFQ.",
+      "expired": "Its needed-by date has passed.",
+      "linkFailed": "The quote was uploaded but couldn't be linked to the RFQ: {{reason}}",
+      "openReview": "Open the review page",
+      "errors": {
+        "rfq_not_linkable": "This RFQ can no longer take replies.",
+        "quotation_not_editable": "This quote has already been authorized.",
+        "link_from_email_thread": "This quote came in the RFQ's email thread, so its RFQ is fixed.",
+        "link_in_use": "A purchase request was already prepared from this quote.",
+        "supplier_required": "Choose the supplier first.",
+        "not_found": "This RFQ wasn't found.",
+        "generic": "Something went wrong."
+      },
+      "linkedTo": "Linked to {{reference}}",
+      "fixedByEmail": "This reply came in the RFQ's email thread, so its RFQ is fixed.",
+      "saveSupplierFirst": "Save the supplier first to link this quote to an RFQ.",
+      "saveLink": "Link to RFQ",
+      "removeLink": "Remove link"
     }
   },
   "matching": {
@@ -1410,7 +1481,7 @@
       "noFilterResults": "No match tasks match the active filters",
       "clearFilters": "Clear Filters",
       "retry": "Retry",
-      "loadMore": "Load More",
+      "pagerLabel": "Match resolution pages",
       "emptyTitle": "No match tasks found",
       "emptyMessage": "There are no quotation lines currently awaiting match resolution.",
       "allLinesMatchedTitle": "All lines of this quote are matched",
@@ -1951,13 +2022,13 @@
     "history": {
       "title": "Recent splits",
       "items": "{{count}} items",
-      "loadMore": "Show older splits",
       "status": {
         "queued": "Queued",
         "running": "Running",
         "completed": "Completed",
         "failed": "Failed"
-      }
+      },
+      "pagerLabel": "Basket split history pages"
     }
   },
   "alerts": {
@@ -2090,8 +2161,14 @@
     "list": {
       "myTitle": "My feedback",
       "myIntro": "Feedback you sent, with its current status.",
+      "mine": {
+        "pagerLabel": "My feedback pages"
+      },
       "workspaceTitle": "Workspace feedback",
       "workspaceIntro": "Feedback sent by members of this workspace. This list is read-only; the ProcurePilot team reviews every item.",
+      "workspace": {
+        "pagerLabel": "Workspace feedback pages"
+      },
       "viewWorkspace": "Workspace feedback",
       "viewMine": "My feedback",
       "empty": "You have not sent any feedback yet. Use the Send feedback button at any time.",
@@ -2099,7 +2176,6 @@
       "loading": "Loading feedback…",
       "loadError": "Feedback could not be loaded.",
       "retry": "Try again",
-      "loadMore": "Load more",
       "filterStatus": "Status",
       "filterCategory": "Category",
       "all": "All",
@@ -2253,7 +2329,16 @@
       "noCompetingOffers": "No competing offers recorded in the comparison context.",
       "calculationCard": "Calculation Snapshot",
       "formula": "Formula: Baseline Value − Actual Paid = Net Saving",
-      "baselineSourceOrder": "Baseline purchase order"
+      "baselineSourceOrder": "Baseline purchase order",
+      "statusReversed": "Reversed",
+      "reversal": {
+        "order_cancelled": "Reversed: order cancelled",
+        "order_withdrawn": "Reversed: order withdrawn",
+        "corrected": "Reversed: corrected",
+        "on": "On {{date}}",
+        "notCounted": "This saving no longer counts in the ledger, exports or reports.",
+        "viewReplacement": "View the saving that replaced it"
+      }
     },
     "fromOrder": {
       "title": "Record outcome — {{order}}",
@@ -2267,14 +2352,24 @@
       "taxExcludedHint": "Excludes tax {{tax}}",
       "submit": "Save {{count}} outcomes",
       "success": "{{count}} purchase outcomes recorded.",
+      "successOne": "1 purchase outcome recorded.",
       "loadError": "This order could not be loaded.",
       "saveError": "Some outcomes could not be saved. Saved lines are marked below; try the rest again.",
       "notRecordable": "Outcomes can only be recorded for a submitted, confirmed or received order.",
       "alreadyRecorded": "An outcome was already recorded for one of these order lines.",
+      "recordedDiffers": "A line was already recorded with other figures, so what you entered for it was not saved. Open «View saving» on that line to see what was recorded.",
+      "recordedDifferentlyLine": "Recorded earlier with other figures; what you entered was not saved.",
+      "reversedSince": "This order was cancelled meanwhile: an outcome was recorded for a line but no longer counts.",
+      "sessionChanged": "You were signed in as someone else, or into another workspace, while saving. The lines marked below were not saved: sign in again and check this order.",
+      "notSentLine": "Not saved: the sign-in changed while saving.",
+      "reloadRequired": "Saving was interrupted and this order could not be reloaded. Some lines may have been saved: reload it to see what was recorded before saving again.",
+      "savingChanged": "A saving on this order changed since the page was opened. Check the lines below and save again.",
       "viewSaving": "View saving",
+      "correction": "Recorded automatically when the order was submitted. Tick to replace it with the figures below.",
       "reasons": {
         "no_product": "Not linked to a catalogue product",
         "zero_quantity": "Nothing ordered on this line",
+        "quantity_out_of_range": "Quantity too large to record",
         "already_recorded": "Outcome already recorded"
       },
       "submitOne": "Save 1 outcome"
@@ -2535,8 +2630,6 @@
     },
     "list": {
       "newRequestButton": "New request",
-      "loadMore": "Load more",
-      "loadedCount": "{{count}} requests loaded",
       "searchLabel": "Search requests",
       "searchPlaceholder": "Supplier, product or note",
       "clearSearch": "Clear search",
@@ -2549,7 +2642,9 @@
         "total_desc": "Total (highest)",
         "total_asc": "Total (lowest)"
       },
-      "mineToggle": "My requests"
+      "mineToggle": "My requests",
+      "pagerLabel": "Purchase request pages",
+      "loadedCount": "{{count}} requests loaded"
     },
     "table": {
       "caption": "Purchase requests"
@@ -2815,7 +2910,6 @@
     "pagination": {
       "loadMore": "Load more",
       "loading": "Loading...",
-      "showingOf": "Showing {{loaded}} of {{total}}",
       "showing": {
         "zero": "Showing 0 requests",
         "one": "Showing 1 request",
@@ -2824,6 +2918,9 @@
         "many": "Showing {{count}} requests",
         "other": "Showing {{count}} requests"
       },
+      "loadError": "Unable to load more requests. Please try again.",
+      "pageLoadError": "Unable to load pending requests. Please try again.",
+      "pagerLabel": "Approval queue pages",
       "showingMore": {
         "zero": "Showing 0 requests, more available",
         "one": "Showing 1 request, more available",
@@ -2832,8 +2929,7 @@
         "many": "Showing {{count}} requests, more available",
         "other": "Showing {{count}} requests, more available"
       },
-      "loadError": "Unable to load more requests. Please try again.",
-      "pageLoadError": "Unable to load pending requests. Please try again."
+      "showingOf": "Showing {{loaded}} of {{total}}"
     },
     "requestCount": {
       "zero": "{{count}} requests",
@@ -3361,10 +3457,7 @@
       "running": "Recomputing",
       "success": "Recomputed {{count}} supplier snapshot(s)."
     },
-    "pagination": {
-      "more": "Load more",
-      "loading": "Loading more"
-    },
+    "pagerLabel": "Supplier risk pages",
     "empty": {
       "title": "No supplier risk snapshots yet",
       "message": "An owner or buyer can compute the first evidence-based snapshots."
@@ -3581,7 +3674,8 @@
       },
       "scopeAll": "All branches & suppliers",
       "notApplicable": "—",
-      "rows": "{{count}} rows"
+      "rows": "{{count}} rows",
+      "pagerLabel": "Report artifact pages"
     },
     "schedules": {
       "table": {
@@ -3601,7 +3695,8 @@
       "scopeAll": "All branches & suppliers",
       "notApplicable": "—",
       "never": "Never",
-      "newSchedule": "New Schedule"
+      "newSchedule": "New Schedule",
+      "pagerLabel": "Report schedule pages"
     },
     "scheduleForm": {
       "title": "New Scheduled Report",
@@ -3617,11 +3712,6 @@
       "errors": {
         "conflict": "A schedule with these exact parameters already exists."
       }
-    },
-    "pagination": {
-      "loadMore": "Load More",
-      "loadingMore": "Loading more...",
-      "noMore": "All records loaded"
     },
     "error": {
       "title": "Unable to load reports",
@@ -3973,14 +4063,6 @@
       "unmatchedSupplier": "Unmatched",
       "supplierId": "Supplier #{{id}}",
       "noSubject": "(No subject)",
-      "pagination": {
-        "loadMore": "Load More",
-        "loadingMore": "Loading more emails...",
-        "noMore": "All emails loaded"
-      },
-      "loadMore": "Load More",
-      "loadingMore": "Loading more emails...",
-      "noMore": "All emails loaded",
       "empty": {
         "title": "No emails found",
         "message": "No inbound emails match the specified filters."
@@ -3994,7 +4076,8 @@
         "generic": "An unexpected error occurred while loading email logs.",
         "retry": "Retry"
       },
-      "matchedSupplier": "Matched supplier"
+      "matchedSupplier": "Matched supplier",
+      "pagerLabel": "Inbound email pages"
     },
     "capture": {
       "title": "Quotation Capture",
@@ -4109,7 +4192,6 @@
     "subtitle": "Follow purchase orders from submission through confirmation, delivery, and invoice evidence.",
     "refresh": "Refresh",
     "retry": "Retry",
-    "loadMore": "Load more",
     "loadError": "Unable to load purchase orders. Please try again.",
     "saveError": "Unable to save order evidence. Please try again.",
     "backToOrders": "Back to orders",
@@ -4277,7 +4359,6 @@
       "withdrawn": "Order is a draft again."
     },
     "resultCount": "{{count}} orders",
-    "loadMoreError": "More orders could not be loaded. The orders above are still shown.",
     "filters": {
       "search": "Search",
       "searchPlaceholder": "Order number or supplier",
@@ -4303,7 +4384,8 @@
       "order_number_desc": "Order number, Z to A"
     },
     "expectedDate": "Expected {{date}}",
-    "overdue": "Overdue"
+    "overdue": "Overdue",
+    "pagerLabel": "Purchase order pages"
   },
   "accounting": {
     "nav": "Accounting",
@@ -4378,6 +4460,7 @@
       "matched": "Matched",
       "unmatched": "Unmatched",
       "purchaseRecordId": "Purchase Record: {{id}}",
+      "matchedOrder": "Order {{number}}",
       "empty": {
         "title": "No synced bills found",
         "description": "No bills match the current filter. Try selecting another filter or trigger a sync."
@@ -4391,11 +4474,7 @@
       "syncAlreadyRunning": "A sync is already running. Please wait for it to complete.",
       "syncNoConnection": "Connect an accounting system first before syncing bills.",
       "syncFailed": "Failed to trigger sync. Please try again.",
-      "pagination": {
-        "loadMore": "Load more",
-        "loadingMore": "Loading more...",
-        "noMore": "All bills loaded"
-      }
+      "pagerLabel": "Bill pages"
     },
     "discrepancies": {
       "title": "Reconciliation Discrepancies",
@@ -4448,6 +4527,7 @@
       "details": {
         "syncedBill": "Synced Bill",
         "purchaseRecord": "Purchase Record",
+        "purchaseOrder": "Purchase Order",
         "vendor": "Vendor",
         "supplier": "Supplier",
         "amount": "Amount",
@@ -4484,11 +4564,7 @@
       "resolveSuccess": "Discrepancy resolved successfully.",
       "resolveAlreadyResolved": "This discrepancy was already resolved by someone else. Please refresh.",
       "resolveFailed": "Failed to resolve discrepancy. Please try again.",
-      "pagination": {
-        "loadMore": "Load more",
-        "loadingMore": "Loading more...",
-        "noMore": "All discrepancies loaded"
-      }
+      "pagerLabel": "Discrepancy pages"
     }
   },
   "pos": {
@@ -4757,8 +4833,14 @@
       "splitSavingHintConverted": "Splitting this order between suppliers would have saved {{money}} (landed cost, VAT included).",
       "landedTotal": "Landed total",
       "coverage": "Covers {{covered}} of {{total}} products",
+      "quoteExpired": "Quote expired on {{date}}: not compared on landed cost",
+      "quoteExpiredUndated": "Quote expired: not compared on landed cost",
+      "quoteExpiredNoMarks": "No reply is marked Lowest landed cost.",
       "neededByLabel": "Needed by (from the RFQ)",
-      "neededByPast": "The RFQ's needed-by date has passed, so a request cannot be prepared from it. Create a new RFQ to order from these suppliers."
+      "neededByPast": "The RFQ's needed-by date has passed, so a request cannot be prepared from it. Create a new RFQ to order from these suppliers.",
+      "sourceEmail": "By email",
+      "sourceUploaded": "Uploaded by {{name}}",
+      "sourceUploadedUnnamed": "Uploaded"
     },
     "history": {
       "status_cancelled": "Cancelled",
@@ -4813,9 +4895,6 @@
       "recipientStatus_draft": "Not sent",
       "unknownSupplier": "Unknown supplier",
       "retry": "Retry",
-      "loadMore": "Load more",
-      "loadingMore": "Loading more RFQs...",
-      "loadMoreError": "Failed to load more RFQs.",
       "showingRfqs": "Showing {{count}} RFQs",
       "showingCount": {
         "zero": "Showing 0 RFQs",
@@ -4859,7 +4938,9 @@
         "needed_desc": "Needed by: latest",
         "reference_desc": "Reference: high to low",
         "reference_asc": "Reference: low to high"
-      }
+      },
+      "pagerLabel": "RFQ history pages",
+      "recipientStatus_manual": "Added manually"
     },
     "detail": {
       "cancelledAtLabel": "Cancelled",
@@ -5000,7 +5081,8 @@
         "few": "Needed in {{count}} days and some suppliers have not replied",
         "many": "Needed in {{count}} days and some suppliers have not replied",
         "other": "Needed in {{count}} days and some suppliers have not replied"
-      }
+      },
+      "recipientStatus_manual": "Added manually"
     },
     "guardrails": {
       "costCentresError": "Could not load cost centres.",
@@ -5116,6 +5198,9 @@
       "review": "Nothing has been ordered. Review the draft and submit it for approval if it is right.",
       "open": "Open the draft request",
       "why": "You receive this email because you created the guardrail."
+    },
+    "send": {
+      "replyCaptureOffWarning": "Email ingestion is off for this workspace, so supplier replies to this RFQ won't be captured automatically. Upload each quote yourself, or turn on email ingestion in Email Ingestion Settings before sending."
     }
   },
   "units": {
@@ -5362,7 +5447,7 @@
       "empty": "No feedback matches these filters.",
       "loadError": "Feedback could not be loaded.",
       "retry": "Try again",
-      "loadMore": "Load more",
+      "pagerLabel": "Platform feedback pages",
       "filters": {
         "title": "Filters",
         "status": "Status",

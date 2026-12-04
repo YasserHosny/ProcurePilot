@@ -91,7 +91,7 @@
 - **Consequences:**
   - Explicit, reviewable migrations.
   - No runtime ORM dependency; backend uses `supabase-py` and Pydantic schemas.
-- **Note 2026-11-19:** migrations live in `supabase/migrations/` (197 files), applied with
+- **Note 2026-11-19:** migrations live in `supabase/migrations/`, applied with
   `pnpm db:migrate` (Supabase CLI, then `pnpm db:check-privileges`); `apps/api/migrations/` is a
   pointer. The backend also talks to Postgres directly through psycopg 3
   (`procurepilot_api.db.connect`).
@@ -315,6 +315,23 @@
     a response-window cutoff (e.g. the RFQ's needed-by date) is the likely follow-on.
   - Fuller autonomy — auto-matching quotations whose extraction was fully high-confidence and
     reconciled, without human review — remains a separate, explicit product decision.
+- **Amended 2026-12-03 (owner decision, PPS-148):** a guardrail converted the RFQ as soon as its replies
+  were matched, and a converted RFQ can't be split (spec 024), so on a workspace with a guardrail the split
+  was unreachable, and its saving with it (SAR 74 on SAR 4,137 in the round-1 re-walk). Decided: the
+  guardrail **holds when a split is cheaper** (not built yet; PPS-148). Before firing, it will compare the best single qualifying reply's landed
+  total with the split, each RFQ line at its lowest landed cost across the settled replies, from the same
+  `current_landed_cost` the Responses grid shows. If the split saves more than the guardrail's threshold,
+  a new per-guardrail percentage of the best single total (proposed default 1%; empty means off), it
+  will not fire. The RFQ stays open and Responses gives the reason next to «Split between suppliers». When
+  any reply carries supplier terms (minimum order, delivery fee), the per-line comparison is unreliable and
+  the hold is skipped. This follows the settled-response-set reasoning above: don't auto-prepare ahead of
+  a cheaper option. Rejected: accepting the gap (weakens proven savings where automation is on), letting
+  the guardrail prepare the split (more autonomy over money; spec 024 kept it out), and reopening an RFQ
+  when its guardrail draft is withdrawn (breaks ADR-023's convert-once rule). Decided the same day, as a
+  separate change (PPS-244): the guardrail will also wait until every recipient the RFQ was sent to has
+  replied, or its needed-by date has passed (not built yet). Until then it fires on the first settled
+  reply when `min_response_count` is 1, and pending responses block it with no cutoff, as the decision
+  and consequences above describe; PPS-244 is the response-window cutoff they anticipated.
 
 ## ADR-020 — Quantities and Estimates Are in the Purchasing Unit (Pack), Not the Base Unit
 
@@ -338,7 +355,8 @@
   - Purchase-order prefill from a request carries the pack label and the per-pack estimate.
 - **Consequences:** `estimated_unit_price` on request lines now means "per pack". Existing draft
   requests prepared before this change should be withdrawn and re-prepared. Pre-filling the PO
-  supplier from the source response is not done yet (the request API does not expose it).
+  supplier from the source response has since shipped (#112: the request carries its source supplier,
+  and the order form pre-fills it).
 
 ## ADR-021 — VAT-Inclusive Quotes Keep Their Printed Prices; Orders and Savings Are Net + Tax
 
@@ -372,7 +390,8 @@
   - **Purchase orders are net + tax.** An order line priced from a VAT-inclusive quote gets
     net unit price = `gross / (1 + r)` rounded to 4 dp, and line tax = gross line total − net line
     total. The order total therefore equals the printed total exactly, with no cent drift.
-  - **Savings compare net to net.** Record outcome pre-fills the order's net line totals. Quoted
+  - **Savings compare net to net.** Record outcome pre-fills the order's net line totals (and since
+    ADR-029, submitting an order records those same figures automatically). Quoted
     baselines use the landed total minus its VAT. The last-PO-price baseline uses the PO's net unit
     price (`saving-baseline-v4`).
 - **Consequences:** Offers, Smart Compare and price history stay VAT-inclusive (landed cost);
@@ -442,7 +461,8 @@
   - A split result is compared with the quotations it was priced from; a stale one is refused.
 - **Consequences:** An enabled guardrail prepares a single request as soon as every reply is matched
   and converts the RFQ, so the split cannot be prepared on that RFQ. That is by design in 024's edge
-  cases and is tracked as a product decision (W2, PPS-148).
+  cases (W2). Decided 2026-12-03: the guardrail will hold back when a split is cheaper (ADR-019
+  amendment; PPS-148, not built yet).
 
 ## ADR-024 — The Requester Does Not Approve Their Own Request, Except a Sole Owner, Who Is Marked
 
@@ -472,7 +492,7 @@
     steps: this change ships the audit mark (`self_approved: true`) and the derived `self_approval`
     flag in API responses (the requester is the assignee, or the decider); the queue and
     request-page display (and a dedicated message for the 403 reason in the clients) ship in the
-    next web change tracked as P-173 part 2. No stored column is added: the flag is derived from the
+    next web change tracked as P-173 part 2 (shipped in #496). No stored column is added: the flag is derived from the
     step and the request, so there is no migration, and row-level security is unchanged.
   - **Existing steps.** Pending steps created before this change keep their assignee. The
     decision rule applies to them, so a requester-assigned step is decided by another owner or
@@ -553,7 +573,8 @@
   - **Owner can act.** An owner may send, retry and cancel a buyer's RFQ (`rfq_update` and
     `rfq_recipient_update` admit the owner); a buyer acts on RFQs they created.
   - **Per-supplier reply state.** Each recipient shows awaiting, replied or no reply; the list shows
-    the count of replies.
+    the count of replies. ADR-028 adds a fourth state, «Added manually», for a supplier added by linking
+    an uploaded quotation.
   - **Reminders are manual, per supplier, and bounded.** An owner, or a buyer on their own RFQ, may
     remind a supplier only while the RFQ is open (effective status `sent` or `responded`, needed-by
     date not passed), the send succeeded, there is no reply, at least 24 hours have passed since
@@ -645,3 +666,183 @@
   holds for every path, not just the API's. The same migration binds attachment paths to their own
   submission, requires live membership for own-feedback access, and forces `created_at` to the
   database's time; the member service writes its audit events on the submission's own transaction.
+
+## ADR-028 — A Member Links a Quotation to Its RFQ Only Through Definer Functions
+
+- **Status:** Accepted (2026-12-03, spec 026 / PPS-246; owner decisions 2026-12-03)
+- **Context:** An RFQ reply (`rfq_response`) was created only by the ingestion worker, as
+  `service_role`, when an inbound email threaded onto an RFQ recipient's message. Client writes on
+  `rfq_response` were revoked on purpose (20261018000009). A quote that reached the buyer outside the
+  thread — a WhatsApp photo, a PDF forwarded from their own inbox — could be uploaded and reviewed,
+  but never became one of the RFQ's replies: it was left out of Responses, RFQ-aware matching
+  (spec 023), the guardrail (ADR-019) and the split (spec 024), and the supplier still read as
+  "no reply". Recipient insert and delete are creator-only under RLS, so an owner couldn't add a
+  supplier to a buyer's RFQ either.
+- **Options considered:**
+  1. An insert policy with `WITH CHECK` on `rfq_response`. Rejected: a client could then insert a
+     reply for any quotation it can see, and the recipient and RFQ-status side effects would rest on
+     the API.
+  2. `service_role` writes from the API. Rejected: tenancy belongs in the database (constitution V);
+     a request running as `service_role` bypasses RLS.
+  3. A boolean `added_manually` beside status `sent` for a supplier added by a link. Rejected: `sent`
+     would then be false, and every reader of `sent` (reminders, delivered counts) would need a
+     second check.
+- **Decision:**
+  - **Two SECURITY DEFINER functions are the only member write path:** `link_quotation_to_rfq` and
+    `unlink_quotation_from_rfq` (migration 20261203100000), with a pinned search path and the
+    caller's tenant on every table they touch. Callers: an active owner, or the buyer who created
+    the RFQ (the cancel and reminder rule, ADR-026). Each takes the RFQ's preparation lock
+    (`rfq-prepare:<tenant>:<rfq>`), so a link can't interleave with prepare, split or cancel.
+  - **A reply records how it arrived:** `rfq_response.source` is `email_thread` or `member_link`,
+    with `linked_by_membership_id` for a member link. Only member links can be moved or removed, and
+    only while the quotation is in review; after authorize the link is fixed, because matching has
+    run against that RFQ (re-linking would need supersession, ADR-022). A supplier change on a
+    member-linked quote removes the link; on an emailed reply it is refused (the thread fixes the
+    supplier; owner, 2026-12-03).
+  - **Linkable RFQs:** stored status `sent` or `responded`, including past the needed-by date (a late
+    emailed reply is accepted too). Draft, converted and cancelled RFQs are refused.
+  - **A supplier the RFQ wasn't sent to** becomes a recipient with status `manual`: never emailed,
+    never reminded. Send (draft/failed only) and reminders (`sent` only) skip it with no code change.
+    The client recipient policies refuse to create, change or remove a `manual` row; unlinking the
+    last reply removes it.
+  - **One RFQ per quotation:** unique `(tenant_id, quotation_id)` on `rfq_response`.
+  - **The functions write their own side effects**, in the same transaction:
+    `rfq.response_linked`, `rfq.response_unlinked` and `rfq.recipient_added_manually`, and, when a
+    reply leaves an RFQ, a guardrail re-evaluation job for it (the job carries the RFQ; the worker
+    checks it against the job's tenant). They are exposed to members, so a direct call skips
+    nothing, and nothing is left to do after commit. A repeated link to the same RFQ changes and
+    writes nothing.
+  - **Ordering:** each function locks the quotation row first, then the RFQ's preparation lock and
+    row lock, so it runs after (and sees) another link of the same quotation, the quotation's
+    confirmation, a prepare, a split or `cancel_rfq`.
+  - **Client guards on what a reply hangs on:** a recipient's tenant, RFQ and supplier can't be
+    changed, and a recipient or an RFQ with a reply can't be deleted, by a client role. This also
+    closes the same gap for emailed replies, which a creator could delete or re-point before.
+  - **Keyed retries (20261203130000):** `PUT`/`DELETE /quotations/{id}/rfq-link` pass their
+    `Idempotency-Key` to keyed overloads of the two functions, which keep each key's first result in
+    `rfq_link_request` (RLS forced, no client grant) and return it on a replay without changing
+    anything, so a delayed retry can't move a link back or remove a newer one. A key reused for
+    another action, quotation or RFQ is refused (`idempotency_key_reused`), and the caller's role is
+    checked before a replay.
+  - **A supplier correction unlinks (20261203130000):** a `BEFORE UPDATE OF supplier_id` trigger on
+    `quotation` removes a member link with the change (audit `rfq.response_unlinked`,
+    `reason: supplier_changed`, and a guardrail re-evaluation) and refuses the change for an emailed
+    reply (`supplier_fixed_by_rfq_reply`), a link a request uses (`link_in_use`), an authorized
+    quotation (`quotation_not_editable`) and a member who may not act on the RFQ (`link_not_yours`):
+    the rules of `unlink_quotation_from_rfq`.
+- **Consequences:** a linked reply behaves like an emailed one everywhere downstream with no reader
+  changes. `rfq_recipient.status` has a fourth value that RFQ screens must show («Added manually»).
+  The functions bypass RLS like every definer here (20260915000005), so their tenant pinning is
+  covered by isolation tests (`test_rfq_link.py`, `test_rfq_isolation.py`).
+
+## ADR-029 — A Submitted Purchase Order Records Its Savings; Cancelling or Withdrawing Reverses Them
+
+- **Status:** Accepted (2026-12-03, owner decisions on PPS-103 item 2 and PPS-247)
+- **Context:** A saving was recorded only when someone used «Record outcome» on a purchase order, so
+  every order nobody recorded was missing from the ledger and from the savings figure the product is
+  judged on (round-1 UX audit R1-M12). Recording on submit ran into three rules: a withdraw (submitted
+  → draft) was refused whenever a purchase record existed for the order; a unique index allowed one
+  purchase record per order line, ever; and `saving_record` is pending or verified, with no way to
+  take a saving back. Outcome history is append-only (Constitution II).
+- **Options considered:**
+  1. Record on full receipt. Rejected: savings appear days later and partial receipts need a rule.
+  2. Keep it manual and prompt for it after submit. Rejected: the ledger still misses what people skip.
+  3. A `voided` status on `saving_record`. Rejected: it updates an outcome record, and a verified
+     saving could not be voided, so cancelling an order with one would have to be refused.
+  4. Record on submit; reverse with an append-only `saving_reversal` row. Chosen.
+- **Decision:**
+  - Submitting a purchase order records, in the same transaction, one purchase record and one
+    **pending** saving per line that has a product and a quantity, computed exactly as «Record outcome»
+    pre-fills it (net prices, ADR-021; `saving-baseline-v4`, excluding this order). `recorded_by` is the
+    submitter and `purchase_record.recording_source` is `order_submitted`. Verifying stays a human step
+    (Constitution III).
+  - `saving_reversal` holds at most one row per saving, with a reason (`order_cancelled`,
+    `order_withdrawn`), the order, who and when. No role may update, delete or truncate it. It is
+    written by a trigger on the order's status change, so cancelling or withdrawing reverses the
+    savings whichever path makes the change, the API or a direct write through the database API. A
+    member inserting one directly is held to the same rule: the order is already cancelled, or back
+    in draft with the saving automatic and pending. A reversed saving can't be verified.
+  - An automatic record carries the order date as `ordered_at` and the source request line's landed
+    cost, so bill matching dates it by the order. Reports, exports and digests attribute a purchase
+    to the branch of the request its own order line came from (else, as before, the newest request
+    priced from its compared offer), and filter by that one branch.
+  - Cancelling an order reverses every current saving on its lines, pending or verified. Withdrawing
+    reverses only automatic pending ones; a manual or verified saving, a confirmation or a receipt
+    still blocks the withdraw. A re-submitted order records afresh: the database now allows one
+    **current** purchase record per order line (trigger, serialised per line), not one ever. Editing
+    the withdrawn draft replaces its lines, which clears the reversed records' line link.
+  - Withdraw and cancel lock the order's current savings before deciding, and verification takes
+    the same row lock; recording an outcome by hand holds the order header. So a saving can't be
+    verified, reversed or recorded against an order that is changing state at the same moment.
+  - Purchase records are written only by owner or buyer, on a line only once its order is submitted,
+    and never updated or deleted by a client. Before, any member could write, change or delete one.
+  - The views `current_saving_record` and `current_purchase_record` (`security_invoker`) serve what
+    still counts. The ledger, digests, exports and reports, the analyst, supplier scorecards, alerts
+    and bill matching read them; a saving's evidence page and history read the tables.
+  - `savings.order_savings_recorded` and `savings.order_savings_reversed` are audited against the order.
+  - The analyst and Supplier IQ's savings contribution count verified savings only (the delta, never
+    the amount paid).
+  - Supplier IQ's fulfilment and quality metrics and the supplier dispute alert score only purchases
+    with a known delivery outcome. An `ordered` purchase, which is what submitting records, is an open
+    order, not a failed delivery. Spend still counts it.
+- **Consequences:** Every reader of savings or purchases must choose the view or the table on purpose,
+  as with ADR-022. Orders submitted before this shipped are not backfilled. A short delivery leaves
+  the saving as submitted until someone corrects it through «Record outcome» (PPS-250, amendment
+  below). New orders don't move the delivery score until PPS-251 scores
+  delivery from receipts. Owners and buyers can still submit an order directly through the database
+  API, which records no savings (PPS-252), and a supplier bill matched to a purchase that is later
+  reversed keeps its match (PPS-253, amendment below). A reversed saving's evidence page offered Verify
+  until PPS-254; it now shows the reversal (reason, date, order, and for a correction the saving that
+  replaced it).
+- **Amended 2026-12-03 (PPS-252):** the ledger tables are written only by the API. The new role
+  `ledger_app` holds the writes on `purchase_order`, `purchase_order_line`, `purchase_record`,
+  `saving_record` and `saving_reversal`. It is a member of `authenticated`, so every policy and trigger
+  applies to it unchanged, and it is never granted to `authenticator`, so no token can reach it (the
+  ADR-027 pattern, as `feedback_app` and `ingestion_app`). The orders service's transaction runs as
+  `ledger_app`; the savings service switches to it for «Record outcome» and verify (their row locks need
+  UPDATE) and back. It ships in two steps so no running API loses its writes: migration
+  `20261203170000` only adds the role and its grants, and the API switches to it in the same release;
+  `20261203180000` then revokes INSERT, UPDATE and DELETE on those tables from `authenticated`, the
+  role a member's own token gets against PostgREST, once every running API writes as `ledger_app`.
+  That second step closes the direct-write gaps above: a direct submit, cancel or withdraw, a forged
+  `recording_source`, a purchase without its saving, and the races between direct writes and the API.
+  Rejected: definer functions for every write (sound, but about ten functions and both services rebuilt
+  around them) and a transaction flag a trigger checks (any caller that can run SQL could set it).
+  `check_privileges.py` (check 11) fails when a client role can write these tables or is a member of
+  `ledger_app`.
+- **Amended 2026-12-03 (PPS-250):** an automatic saving can be corrected while it is pending.
+  «Record outcome» on such a line (the prefill marks it `correction`) names the saving it replaces
+  (`corrects_saving_id`), appends a `saving_reversal` with reason `corrected` and records the entered
+  figures as a new **manual** purchase record and pending saving, in one transaction; the original
+  stays in the history, unchanged, and the ledger counts the line once. The service takes the
+  saving's row lock (as verify, withdraw and cancel do) and decides after it: when the line's
+  automatic pending saving is no longer the one named (verified, reversed, or replaced by a withdraw
+  and resubmit since the form opened) it refuses with `saving_changed`. An outcome that names no
+  saving still finds the line already recorded. A verified saving, or a manual one, can't be
+  corrected this way. The insert policy allows
+  `corrected` only on an order submitted or later and not cancelled, for an automatic pending saving
+  recorded from that order's lines (migration `20261203190000`). The corrected saving is manual, so
+  it blocks a withdraw; cancelling reverses it like any other. `savings.saving_corrected` is audited
+  against the order. A supplier bill already matched to the corrected purchase keeps that match, as
+  after a cancel; PPS-253 covers both.
+- **Amended 2026-12-04 (PPS-253):** a supplier bill matches the **purchase order**, not one of its
+  purchase records. A bill is the supplier's total for the whole order, tax included (QuickBooks
+  `TotalAmt`, Xero `Total`), while this ADR records one purchase per line, net of tax, so a bill could
+  only ever match a single-line untaxed order. `purchase_bill_match` now links a bill to exactly one of
+  a `purchase_order` (compared on its `total_amount`, which is the sum of its lines' gross totals) or a
+  `purchase_record` recorded without an order; one match per order (migration `20261204100000`).
+  The matcher offers sent, uncancelled orders with no match on the order or on any of its records,
+  plus order-less records; the 14-day window uses the order date. Reconciliation flags an old
+  unmatched order once, not once per line, and checks a matched bill against the order's total.
+  Cancelling an order, or withdrawing it to draft, deletes its bill matches, including a line-level
+  one made before this change, in the same trigger-driven way as the savings reversal, and audits
+  `accounting.bill_match_ended` with what the match linked; the bill is unmatched and can match again
+  on the next sync. A correction (PPS-250) leaves the order's match alone: the order and its total
+  still stand. A match is refused for a void bill or an order not open for billing, and it waits
+  for an order status change in flight (a share lock on the order), so a cancel can't miss a match
+  made at the same moment. A bill the provider voids ends its automatic match (`bill_voided`).
+  Automatic matches are created and deleted only by the sync worker's session (no `member_role`
+  claim); before, a member's own token could create one, hiding the order from reconciliation, or
+  delete one with no audit (PPS-260 covers policies that trust the token's claims). Rejected: a status column on the match (the table is superseded by insert-then-delete,
+  never updated) and matching the order's net total (a bill always carries the tax). Existing
+  line-level matches stay as they are.

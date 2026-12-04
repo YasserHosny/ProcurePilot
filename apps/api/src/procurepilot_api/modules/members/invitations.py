@@ -632,6 +632,10 @@ class MemberInvitationService:
         self._validate_acceptance(invitation, accepting_email=accepting_email)
         return invitation
 
+    def preview_email(self, token: str) -> str:
+        """The address an acceptable invitation was sent to; refused like accept() otherwise."""
+        return self.require_acceptable_invitation(token=token).email
+
     def accept(
         self,
         *,

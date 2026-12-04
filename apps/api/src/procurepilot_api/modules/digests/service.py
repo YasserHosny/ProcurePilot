@@ -481,19 +481,32 @@ class DigestsService:
                   sr.delta_amount,
                   sr.delta_currency,
                   attr.branch_id
-                from saving_record sr
+                from current_saving_record sr
                 join purchase_record pc
                   on pc.id = sr.purchase_record_id and pc.tenant_id = %(tenant_id)s
                 join workspace_product wp
                   on wp.id = sr.workspace_product_id and wp.tenant_id = %(tenant_id)s
                 left join lateral (
-                  select pr.branch_id
-                  from purchase_request_line prl
-                  join purchase_request pr
-                    on pr.id = prl.purchase_request_id and pr.tenant_id = prl.tenant_id
-                  where prl.tenant_id = %(tenant_id)s
-                    and prl.estimated_unit_price_source_landed_cost_id = pc.landed_cost_id
-                  order by pr.created_at desc, pr.id desc
+                  -- As the reporting readers: the request the purchase's own order line came
+                  -- from, else the newest request priced from the same compared offer.
+                  select candidate.branch_id
+                  from (
+                    select 0 as provenance, pr.branch_id, pr.created_at, pr.id
+                    from purchase_order_line pol
+                    join purchase_request_line prl
+                      on prl.id = pol.source_request_line_id and prl.tenant_id = pol.tenant_id
+                    join purchase_request pr
+                      on pr.id = prl.purchase_request_id and pr.tenant_id = prl.tenant_id
+                    where pol.tenant_id = %(tenant_id)s and pol.id = pc.purchase_order_line_id
+                    union all
+                    select 1, pr.branch_id, pr.created_at, pr.id
+                    from purchase_request_line prl
+                    join purchase_request pr
+                      on pr.id = prl.purchase_request_id and pr.tenant_id = prl.tenant_id
+                    where prl.tenant_id = %(tenant_id)s
+                      and prl.estimated_unit_price_source_landed_cost_id = pc.landed_cost_id
+                  ) candidate
+                  order by candidate.provenance, candidate.created_at desc, candidate.id desc
                   limit 1
                 ) attr on true
                 where sr.tenant_id = %(tenant_id)s

@@ -141,11 +141,39 @@ class SavingRecord:
 
 
 @dataclass(frozen=True)
+class CurrencyTotal:
+    """The sum and count of every matching record in one currency."""
+
+    amount: Decimal
+    count: int
+
+
+@dataclass(frozen=True)
 class SpendSavingsInput:
-    """All pre-scoped spend and saving records for this tenant + query."""
+    """All pre-scoped spend and saving records for this tenant + query.
+
+    The records are what the answer cites. When the loader caps them, it passes the totals over
+    every matching record too, and the answer sums those (PPS-272). `period_label` names the
+    period the records cover («December 2026», «All time»).
+    """
 
     spend_records: tuple[SpendRecord, ...] = field(default_factory=tuple)
     saving_records: tuple[SavingRecord, ...] = field(default_factory=tuple)
+    spend_totals: dict[str, CurrencyTotal] | None = None
+    saving_totals: dict[str, CurrencyTotal] | None = None
+    period_label: str | None = None
+
+
+def _totals(
+    records: list[SpendRecord] | list[SavingRecord], given: dict[str, CurrencyTotal] | None
+) -> dict[str, CurrencyTotal]:
+    if given is not None:
+        return given
+    totals: dict[str, CurrencyTotal] = {}
+    for r in records:
+        prior = totals.get(r.currency, CurrencyTotal(Decimal(0), 0))
+        totals[r.currency] = CurrencyTotal(prior.amount + r.amount, prior.count + 1)
+    return totals
 
 
 @dataclass(frozen=True)
@@ -253,48 +281,45 @@ def retrieve_spend_savings(inputs: SpendSavingsInput) -> AnalystResult:
 
     Sums spend and savings amounts per currency.  If multiple currencies are
     present, surfaces the conflict rather than aggregating across currencies
-    (FR-004).  Returns NoGroundingData when no records are found.
+    (FR-004).  Returns NoGroundingData when no records are found.  The answer
+    starts with the period it covers when the loader names one.
     """
     spend = list(inputs.spend_records)
     savings = list(inputs.saving_records)
+    spend_totals = _totals(spend, inputs.spend_totals)
+    saving_totals = _totals(savings, inputs.saving_totals)
+    prefix = f"{inputs.period_label}: " if inputs.period_label else ""
 
-    if not spend and not savings:
+    if not spend_totals and not saving_totals:
         return NoGroundingData(
             reason="no_records",
             explanation=(
-                "No spend or savings records are available for this query. "
+                f"{prefix}No spend or savings records are available for this query. "
                 "This analyst never guesses when no data exists."
             ),
         )
 
-    # Group by currency — no cross-currency aggregation.
-    spend_by_currency: dict[str, list[SpendRecord]] = {}
-    for s in spend:
-        spend_by_currency.setdefault(s.currency, []).append(s)
-
-    savings_by_currency: dict[str, list[SavingRecord]] = {}
-    for s in savings:
-        savings_by_currency.setdefault(s.currency, []).append(s)
-
-    all_currencies = set(spend_by_currency) | set(savings_by_currency)
-    if len(all_currencies) > 1:
-        conflict_str = ", ".join(sorted(all_currencies))
-        # Surface both currencies per spec — do not silently pick one.
-        per_currency_lines = []
-        for ccy in sorted(all_currencies):
-            sp_total = sum((r.amount for r in spend_by_currency.get(ccy, [])), Decimal(0))
-            sv_total = sum((r.amount for r in savings_by_currency.get(ccy, [])), Decimal(0))
-            per_currency_lines.append(
-                f"{ccy}: spend {sp_total:,.4f}, savings {sv_total:,.4f}"
-            )
-        citation_list: list[AnalystCitationCreate] = [
-            AnalystCitationCreate(source_kind=r.source_kind, source_id=r.id) for r in spend
-        ] + [
+    citations = tuple(
+        [AnalystCitationCreate(source_kind=r.source_kind, source_id=r.id) for r in spend]
+        + [
             AnalystCitationCreate(source_kind=CitationSourceKind.saving_record, source_id=r.id)
             for r in savings
         ]
+    )
+    none = CurrencyTotal(Decimal(0), 0)
+
+    # Group by currency — no cross-currency aggregation.
+    all_currencies = set(spend_totals) | set(saving_totals)
+    if len(all_currencies) > 1:
+        conflict_str = ", ".join(sorted(all_currencies))
+        # Surface both currencies per spec — do not silently pick one.
+        per_currency_lines = [
+            f"{ccy}: spend {spend_totals.get(ccy, none).amount:,.4f}, "
+            f"savings {saving_totals.get(ccy, none).amount:,.4f}"
+            for ccy in sorted(all_currencies)
+        ]
         answer_text = (
-            f"Records span multiple currencies ({conflict_str}). "
+            f"{prefix}Records span multiple currencies ({conflict_str}). "
             "No cross-currency aggregation is performed. "
             "Per-currency breakdown: " + "; ".join(per_currency_lines) + "."
         )
@@ -305,49 +330,39 @@ def retrieve_spend_savings(inputs: SpendSavingsInput) -> AnalystResult:
                     {
                         "currency": ccy,
                         "record_count": (
-                            len(spend_by_currency.get(ccy, []))
-                            + len(savings_by_currency.get(ccy, []))
+                            spend_totals.get(ccy, none).count + saving_totals.get(ccy, none).count
                         ),
                     }
                     for ccy in sorted(all_currencies)
                 ],
                 formula="per-currency sum only — no cross-currency aggregation",
             ),
-            citations=tuple(citation_list),
+            citations=citations,
             next_step_url="/reports",
         )
 
     # Single currency path
-    ccy = next(iter(all_currencies)) if all_currencies else "XXX"
-    total_spend = sum((r.amount for r in spend), Decimal(0))
-    total_savings = sum((r.amount for r in savings), Decimal(0))
-
-    citations = tuple(
-        [
-            AnalystCitationCreate(source_kind=r.source_kind, source_id=r.id)
-            for r in spend
-        ]
-        + [
-            AnalystCitationCreate(source_kind=CitationSourceKind.saving_record, source_id=r.id)
-            for r in savings
-        ]
+    ccy = next(iter(all_currencies))
+    spend_total = spend_totals.get(ccy, none)
+    saving_total = saving_totals.get(ccy, none)
+    spend_str = format(spend_total.amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), ",.2f")
+    savings_str = format(
+        saving_total.amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), ",.2f"
     )
-    spend_str = format(total_spend.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), ",.2f")
-    savings_str = format(total_savings.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), ",.2f")
     answer_text = (
-        f"Total spend: {ccy} {spend_str} across {len(spend)} record(s). "
-        f"Total savings: {ccy} {savings_str} across {len(savings)} record(s)."
+        f"{prefix}Total spend: {ccy} {spend_str} across {spend_total.count} record(s). "
+        f"Total savings: {ccy} {savings_str} across {saving_total.count} record(s)."
     )
     return AnalystAnswer(
         answer_text=answer_text,
-        value=_money(total_spend, ccy),
+        value=_money(spend_total.amount, ccy),
         calculation=CalculationDetail(
             inputs=[
-                {"label": "spend records", "count": len(spend), "currency": ccy},
-                {"label": "savings records", "count": len(savings), "currency": ccy},
+                {"label": "spend records", "count": spend_total.count, "currency": ccy},
+                {"label": "savings records", "count": saving_total.count, "currency": ccy},
             ],
             formula="sum of all spend amounts; sum of all savings amounts",
-            result=_money(total_spend, ccy),
+            result=_money(spend_total.amount, ccy),
         ),
         citations=citations,
         next_step_url="/reports",

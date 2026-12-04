@@ -139,6 +139,8 @@ The final step of workspace creation: a summary card showing the workspace's pla
 | 6 | **Current User Authority card** | Shows your email, assigned role (Owner, Buyer, etc.), and MFA status. |
 | 7 | **What you can do** | A grid of links to the main modules — Quotations, RFQs, Compare offers, Purchase requests, Approvals, Orders, Savings, Procurement analyst, Products and Suppliers. Each card opens that module; cards are hidden for roles that cannot use the module (the same rules as the side navigation). |
 
+**Several tabs, one browser.** All tabs of a browser share one sign-in. If anyone signs in again in another tab (another person, or you with the same account) or opens another workspace there, the other open tabs stop and show «This browser was signed in again … or switched to another workspace, in another tab» with a **Reload** button; nothing can be saved from them until they reload, so nothing is recorded under the wrong name or in the wrong workspace. Signing out in one tab sends every other tab to the sign-in page; a tab whose unsaved changes you choose to keep stays open but locked, and can't save until you reload and sign in again.
+
 ### Authenticated app sidebar
 
 ![Authenticated Sidebar](screenshots/02b-sidebar-navigation.jpg)
@@ -617,6 +619,8 @@ Reached from **Create Order** on the order list (blank), **From approved request
 
 **Route:** `/savings`
 
+**Savings are recorded when an order is submitted.** Submitting a purchase order adds a pending saving to the ledger for each order line that is linked to a catalogue product and has a quantity — nobody has to record it. It is measured against the baseline described below (the last purchase-order price, else the last quoted price, else the 6-month quoted average); with none of those, the saving is recorded with no baseline and no amount saved. An owner or buyer then verifies it. Cancelling the order takes its savings out of the ledger (pending or verified), and withdrawing it back to a draft takes out its pending ones; both stay in the history and in the audit log. A verified saving stops an order being withdrawn.
+
 ![Savings Ledger](screenshots/13-savings-ledger.jpg)
 
 | # | Element | Description |
@@ -656,7 +660,8 @@ Reached from **Record Purchase** on any Smart Compare offer, or **+ Record Purch
 | 2 | **Delivery Outcome** | Pre-selected from the order status (Ordered, Partially Delivered, or Delivered); change it if needed. |
 | 3 | **One line per order line** | Each line shows the pack conversion (e.g. "2 × pack of 30 piece = 60 piece"), with the quantity in base units and the total paid (excluding tax) pre-filled without trailing zeros (e.g. «675», «1230») and editable; the value shown is the value saved. Untick a line to skip it. |
 | 4 | **Lines that cannot be recorded** | Lines not linked to a catalogue product, with nothing ordered, or already recorded are greyed out; an already-recorded line links to its saving. |
-| 5 | **Save outcomes** | Records one purchase outcome per selected line, each linked to its order line. A line can be recorded only once. |
+| 5 | **Correcting an automatic saving** | Submitting an order records a pending saving for each product line. Such a line reads «Recorded automatically when the order was submitted» and starts unticked. To enter what was really delivered or paid, tick it and edit the quantity or total: saving replaces the automatic saving with yours, and the automatic one stays in the saving's history, no longer counted. Once a saving is verified, or recorded by hand, the line is already recorded and can't be changed here. |
+| 6 | **Save outcomes** | Records one purchase outcome per selected line, each linked to its order line. A line holds one current saving. Withdrawing an order and submitting it again records fresh savings; a cancelled order can't be recorded again, and its reversed savings stay in its history. |
 
 ### Saving Evidence & Calculation
 
@@ -664,7 +669,7 @@ Reached from **Record Purchase** on any Smart Compare offer, or **+ Record Purch
 
 | # | Element | Description |
 |---|---------|-------------|
-| 1 | **Verification banner** | "Pending Verification" (amber, with a **Verify Saving** button) until an owner or buyer verifies it, after which it reads "Verified (Immutable)" (green, with a lock icon) and the record can no longer be edited or deleted. |
+| 1 | **Verification banner** | "Pending Verification" (amber, with a **Verify Saving** button) until an owner or buyer verifies it, after which it reads "Verified (Immutable)" (green, with a lock icon) and the record can no longer be edited or deleted. A saving that no longer counts shows instead why: "Reversed: order cancelled", "Reversed: order withdrawn" or "Reversed: corrected", with the date and the purchase order (a link for owners and buyers), and for a correction a link to the saving that replaced it. A reversed saving has no **Verify Saving** button, and its status reads "Reversed". |
 | 2 | **Saving Summary** | Net saving, actual vs. baseline total value, baseline unit price, baseline policy used, the purchase order the baseline came from (for "Last PO Price", linked), status, recorded/verified dates, and the calculation version. |
 | 3 | **Purchase Details** | The full purchase record as entered. |
 | 4 | **Calculation Snapshot** | The exact formula applied ("Baseline Value − Actual Paid = Net Saving") and the competing offers that were on the table at compare time — the full evidence chain from quotation → match → offer → purchase → saving. |
@@ -944,12 +949,12 @@ Configure automated inbound email forwarding and domain security to receive and 
 |---|---------|-------------|
 | 1 | **Inbound Forwarding Address** | Your workspace's unique ingestion email address. Forward supplier quote emails or PDF attachments to this address to begin automated quotation extraction. |
 | 2 | **Copy Address button** | Copies the inbound forwarding email address to your clipboard with one click so you can share it with buyers or set up automated email forwarding rules. |
-| 3 | **Email Ingestion Status toggle** | Turn email quotation processing on or off for the workspace. When enabled, incoming emails are processed into quotations; when disabled, incoming emails are rejected. Only workspace owners can turn this on or off (other roles see an informational notice). |
+| 3 | **Email Ingestion Status toggle** | Turn email quotation processing on or off for the workspace. When enabled, incoming emails are processed into quotations; when disabled, incoming emails are dropped and do not appear in the Email Ingestion Log (§29). Only workspace owners can turn this on or off (other roles see an informational notice). |
 | 4 | **Domain Allowlist input & chips** | Enter approved supplier domains (e.g. `supplier.com`) and click **Add Domain**. Each allowed domain appears as an interactive chip with a remove button. Leave empty to accept inbound emails from all domains. |
 | 5 | **Daily Processing Limit counter** | Shows your workspace's daily email volume and processing quota (e.g. "Processed 12 of 100 emails today") to monitor inbound activity and prevent accidental email loops. |
-| 6 | **SPF / DKIM Verification badge** | Displays whether strict sender identity verification is active, ensuring inbound messages legitimately originate from the sender's domain. |
+| 6 | **SPF / DKIM Verification badge** | Shows the workspace's stored SPF / DKIM setting. The setting is not enforced yet: inbound emails are not checked against SPF or DKIM, whichever way the badge reads. |
 
-**Security and spam controls:** the domain allowlist is a critical abuse-prevention control, not just a technical filter. When empty, emails from any sender domain are accepted; once one or more domains are added, ProcurePilot strictly rejects emails from unapproved domains. This prevents spam, unsolicited marketing messages, or unauthorized external emails from polluting your quotation review queue or consuming your workspace's daily processing allowance.
+**Security and spam controls:** the domain allowlist is a critical abuse-prevention control, not just a technical filter. When empty, emails from any sender domain are accepted; once one or more domains are added, ProcurePilot drops emails from unapproved domains as they arrive. A dropped email is not processed, does not count toward the daily limit, and does not appear in the Email Ingestion Log (§29). This prevents spam, unsolicited marketing messages, or unauthorized external emails from polluting your quotation review queue or consuming your workspace's daily processing allowance.
 
 **Business value:** email forwarding captures supplier quotes where they already arrive, instead of forcing buyers to download and re-upload every attachment manually. The controls reduce missed quotes, speed up comparison readiness, and keep the intake channel clean enough to trust.
 
@@ -961,12 +966,18 @@ Configure automated inbound email forwarding and domain security to receive and 
 
 ![Email Ingestion Log](screenshots/28-email-ingestion-log.jpg)
 
-An audit trail of every email received on your workspace's forwarding address, whether or not it
-was successfully turned into a quotation.
+An audit trail of the emails ProcurePilot processed from your workspace's forwarding address, one row per
+email, whether or not it was successfully turned into a quotation. If the same email arrives twice, the
+second copy is not listed again.
+
+Some emails are dropped as they arrive and never appear here: emails sent while email ingestion is turned off,
+emails from a domain that is not on the allowlist (§28), emails that arrive after the daily limit is reached, and
+emails larger than the size limit. An email with no message ID or no sender address cannot be read at all and
+is not listed either.
 
 | # | Element | Description |
 |---|---------|-------------|
-| 1 | **Status filter** | Filter by processing status (received, processing, completed, failed, duplicate, or rejected) or view all. |
+| 1 | **Status filter** | Filter by processing status (received, processing, completed, failed, duplicate, or rejected) or view all. No email is marked duplicate today: a second copy of an email is not listed (see above). |
 | 2 | **From Domain filter** | Restrict the log to emails from a specific sender domain. |
 | 3 | **Date From / Date To filters** | Restrict the log to a received-date range. |
 | 4 | **Reset filters button** | Clears all active filters at once; disabled when no filter is applied. |
@@ -975,11 +986,12 @@ was successfully turned into a quotation.
 | 7 | **Empty state** | Shown when no emails have been received yet. |
 
 **Tips:**
-- An email rejected for an unapproved sender domain (see §28's domain allowlist) still appears here with a rejected status, so you can confirm the block worked as expected rather than wondering if the email was simply lost.
+- A **rejected** status means ProcurePilot received the email but would not turn it into a quotation: it had no plain-text body and no attachments (an email written only in HTML counts as having no body), an attachment was too large or was not the file type it claimed to be, or the attachments together were too large. The error details column gives the reason.
+- An email blocked by the domain allowlist does **not** appear here (see above). If a supplier's quote never shows up, check that their domain is on the allowlist.
 - The quotation link only appears once an email has been successfully parsed into a quotation — use the error details column to see why a failed email didn't produce one.
 - Support can retry a failed email without asking you to forward it again.
 
-**Business value:** the log is what makes an automated, unattended intake channel trustworthy. Without it, a rejected or failed email is invisible; with it, a buyer can confirm every forwarded quote either became a quotation or has a clear, specific reason it didn't.
+**Business value:** the log is what makes an automated, unattended intake channel trustworthy. Without it, a rejected or failed email is invisible; with it, a buyer can confirm every listed email either became a quotation or has a clear, specific reason it didn't.
 
 ---
 
@@ -1069,7 +1081,7 @@ Connects your accounting software so supplier bills can be synced and reconciled
 | 1 | **Page title — "Synced Bills & Invoices"** | Supplier bills imported from your accounting software and their purchase-record matches. |
 | 2 | **Sync now button** | Owner/Buyer only. Triggers an on-demand sync from the provider; disabled while a sync is already running or no connection exists. |
 | 3 | **Match Status filter** | All, Matched, or Unmatched. |
-| 4 | **Bills table** | One row per synced bill: vendor/supplier name, amount (with currency), bill date, provider status (Open/Paid/Void), and reconciliation status (Matched/Unmatched). |
+| 4 | **Bills table** | One row per synced bill: vendor/supplier name, amount (with currency), bill date, provider status (Open/Paid/Void), and reconciliation status (Matched/Unmatched). A bill is matched to the **whole purchase order** it pays when the order's total (tax included) equals the bill's amount, within 0.01, and the order date is within 14 days of the bill date; a matched bill shows **Order PO-…**, which opens the order. A purchase recorded without an order is matched on its own amount. A void bill is never matched. Cancelling an order, or withdrawing it to draft, ends its bill's match, and the bill can match again on the next sync; a bill the provider voids ends its match, and another bill can then match the order. |
 | 5 | **Load more** | Cursor-paginated. |
 | 6 | **Empty state** | "No synced bills found" — shown until a sync has run and produced at least one bill. |
 
@@ -1083,7 +1095,7 @@ Connects your accounting software so supplier bills can be synced and reconciled
 | 2 | **Status filter** | Open or Resolved. |
 | 3 | **Discrepancy types** | Amount Mismatch, Unmatched Bill, Unmatched Purchase Record, Missing Supplier Confirmation, Missing Delivery Receipt, Quantity Variance, Price Variance, Currency Mismatch, Invoice Without Order, Ambiguous Order, Over-billed Quantity, and Over-billed Price. |
 | 4 | **Three-way comparison detail** | For discrepancies tied to a purchase order: the order number and status, then ordered/confirmed/received/invoiced quantities side by side (each confirmed/received cell showing its own evidence state — Pending/Available/Unavailable), the unit price before and after invoicing, the tolerance ruleset version applied, and when it was evaluated (and reopened, if applicable). |
-| 5 | **Amount-mismatch / unmatched detail** | For accounting-only discrepancies: the synced bill's vendor and amount side by side with the matching (or missing) purchase record. |
+| 5 | **Amount-mismatch / unmatched detail** | For accounting-only discrepancies: the synced bill's vendor and amount side by side with the matched purchase order (its number, total with tax, and order date) or, for a purchase recorded without an order, the purchase record. An order with no bill 30 days after its order date is one Unmatched Purchase, not one per line. |
 | 6 | **Resolve action** | Owner/Buyer only, on open discrepancies: an inline form with an optional resolution note, then **Resolve**. |
 | 7 | **Resolution info** | On resolved discrepancies: who resolved it (or a "System resolved" badge if it cleared automatically once the underlying data reconciled), when, and the note if one was left. |
 | 8 | **Load more** | Cursor-paginated. |
@@ -1240,6 +1252,10 @@ A grounded, cited question-and-answer assistant over your own tenant data — sp
 | 4 | **Load More button** | Cursor-paginated in pages of 50. |
 | 5 | **Empty state** | "No past conversations found" when nothing has been asked yet. |
 
+**Key concept — spend and savings:** spend is the total of the purchase orders that have been submitted, whatever happened next (confirmed, partially or fully received, or closed); drafts and cancelled orders are not spend. Submitting an order counts it, even before you share it with the supplier. Savings count only verified savings, as the verified delta (baseline − actual), never the amount paid.
+
+**Key concept — the period an answer covers:** a spend or savings answer starts with its period. A question that names one ("this month", "last quarter", "this year", "in the last 30 days", or in Arabic «هذا الشهر», «الشهر الماضي», «آخر ٣٠ يومًا») covers those calendar dates in the workspace's reporting time zone, and a follow-up question keeps the period. A question that names no period covers all time, and the answer says "All time". A saving falls in the period of its order's date, the same date spend uses. When the question names a product, spend counts only that product's order lines. Totals always cover every matching order; only the list of sources is capped.
+
 **Business value:** the analyst collapses the time it takes to answer a commercial question — "how much have we saved with Supplier X this quarter", "which suppliers are our biggest concentration risk" — from a manual spreadsheet exercise into a cited, checkable answer with a direct link to act on it. Because every answer shows its formula and sources (or explicitly refuses rather than guessing), it extends trust rather than spending it — see `docs/product/function-business-value.md` for the broader case.
 
 ---
@@ -1260,7 +1276,7 @@ Sends a structured request for quotation to one or more suppliers by email. Repl
 | 4 | **Terms and Conditions field** | Optional free text included with the RFQ (e.g. delivery or payment terms suppliers should quote against). |
 | 5 | **Save Draft button** | The first save creates the RFQ in `draft` status; later saves update the same draft, and a confirmation appears after each save. The button stays enabled until the RFQ is sent. |
 | 6 | **Rejected Suppliers list** | Appears only if the backend still excluded a selected supplier from the RFQ (for example, its contact email was removed between when the page loaded and when you saved). Since the dropdown already limits selection to suppliers with a contact email on file, this list is expected to stay empty in normal use. |
-| 7 | **Send RFQ button** | Appears once the draft is saved. Dispatches the RFQ by email to every recipient still pending, and shows the current RFQ status ("draft" or "sent"). The email — subject, needed-by date and body — is written in the sender's interface language, falling back to the workspace's default language. |
+| 7 | **Send RFQ button** | Appears once the draft is saved. Dispatches the RFQ by email to every recipient still pending, and shows the current RFQ status ("draft" or "sent"). The email — subject, needed-by date and body — is written in the sender's interface language, falling back to the workspace's default language. If email ingestion is off for the workspace (§28), the confirmation warns that supplier replies won't be captured automatically; you can still send, and upload each quote yourself. |
 
 ### RFQ History
 
@@ -1304,7 +1320,7 @@ A screen for owners to configure auto-preparation guardrails without needing API
 |---|---------|-------------|
 | 1 | **Page title — "RFQ Responses"** | Compares every captured supplier response to this RFQ side by side. |
 | 2 | **Deliver to Branch / Required By controls** | Set once and used for whichever response you prepare into a request. |
-| 3 | **Response cards** | One card per supplier response: supplier name, submitted date, and a line table (product, quantity, unit price, total value). A line whose product hasn't been matched yet to a catalogue product shows a **Pending Match** badge instead of a price line. |
+| 3 | **Response cards** | One card per supplier response: supplier name, submitted date, and a line table (product, quantity, unit price, total value). A line whose product hasn't been matched yet to a catalogue product shows a **Pending Match** badge instead of a price line. When every response prices every RFQ product, the cheapest landed cost for each product is marked **Lowest landed cost**. Landed costs from an expired supplier quote are left out of that comparison, and the card says **Quote expired on *date*: not compared on landed cost**. Because the comparison needs every response priced, an expired quote can leave no product marked; the note then adds **No reply is marked Lowest landed cost**. |
 | 4 | **Guardrail outcomes panel** | Shown on each response card, for both Owners and Buyers, whenever at least one guardrail is configured: one row per guardrail, labelled by its limit ("Up to GBP 500"), with a plain-language reason for why it did or didn't fire for *this* response. A fired guardrail's row is visually distinguished from the rest. |
 | 5 | **Deliver to Branch + Prepare Request** | Choose the branch first (pre-selected when you have only one, or your last choice); **Prepare Request** is refused until a branch is set. It creates a draft purchase request priced from this response's quoted prices, with its Required By date taken from the RFQ's needed-by date, and marks the RFQ `Converted`. Disabled while any line on the response is still a pending match. The confirmation has an **Open draft** action and then opens the new draft. |
 | 6 | **No responses state** | Shown until at least one supplier reply has been captured and matched. |

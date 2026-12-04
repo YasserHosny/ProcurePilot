@@ -27,9 +27,12 @@ import { FormatDatePipe } from '../../../core/format/date.pipe';
 import { FormatService } from '../../../core/format/format.service';
 import { parseIsoDateLocal } from '../../../core/format/iso-date';
 import { RoleDirective } from '../../../core/auth/role.directive';
+import { REPLY_CAPTURE_OFF_WARNING, RfqReplyCapture } from '../reply-capture';
 import { CatalogueConfirmDialogComponent } from '../../catalogue/confirm-dialog/confirm-dialog.component';
 import { ApiService } from '../../../core/api/api.service';
 import { SessionService } from '../../../core/auth/session.service';
+import { CursorPager } from '../../../layout/list-pager/cursor-pager';
+import { ListPagerComponent } from '../../../layout/list-pager/list-pager.component';
 
 export function isDateInPast(date: Date | string | null | undefined): boolean {
   if (!date) return false;
@@ -93,6 +96,7 @@ export function parseSearch(value: string | null | undefined): string {
     TranslatePipe,
     FormatDatePipe,
     RoleDirective,
+    ListPagerComponent,
   ],
   templateUrl: './history.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -105,6 +109,9 @@ export class HistoryComponent implements OnInit {
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
   private readonly dialog = inject(MatDialog);
+  private readonly replyCapture = inject(RfqReplyCapture);
+  // Set while the email-settings check runs, so a second click can't open a second send dialog.
+  private openingSendConfirm = false;
   private readonly snackBar = inject(MatSnackBar);
   private readonly translate = inject(TranslateService);
   private readonly api = inject(ApiService);
@@ -133,13 +140,11 @@ export class HistoryComponent implements OnInit {
 
   readonly loading = signal<boolean>(true);
   readonly loadError = signal<boolean>(false);
-  readonly loadingMore = signal<boolean>(false);
-  readonly loadMoreError = signal<boolean>(false);
   readonly statusFilters = RFQ_STATUS_FILTERS;
   readonly statusFilter = signal<string | null>(null);
   readonly draftActionsUnavailable = signal<boolean>(false);
   readonly rfqs = signal<RfqSummary[]>([]);
-  readonly nextCursor = signal<string | null>(null);
+  readonly pager = new CursorPager('rfq-history');
   readonly searchText = signal('');
   readonly sort = signal<RfqSort>('created_desc');
   readonly sorts = RFQ_SORTS;
@@ -285,6 +290,8 @@ export class HistoryComponent implements OnInit {
       queryParamsHandling: 'merge',
       replaceUrl: true,
     });
+    this.rfqs.set([]);
+    this.pager.reset();
     this.loadRfqs();
   }
 
@@ -293,54 +300,26 @@ export class HistoryComponent implements OnInit {
     this.recipientsCache.set({});
     this.loading.set(true);
     this.loadError.set(false);
-    this.loadMoreError.set(false);
-    this.loadingMore.set(false);
-    this.rfqApi.listRfqs(this.statusFilter() ?? undefined, undefined, undefined, this.appliedQuery || undefined, this.sort()).subscribe({
+    const { cursor, limit } = this.pager.params();
+    this.rfqApi.listRfqs(this.statusFilter() ?? undefined, cursor, limit, this.appliedQuery || undefined, this.sort()).subscribe({
       next: (response) => {
         if (generation !== this.listGeneration) {
+          return;
+        }
+        if (!this.pager.loaded(response)) {
+          this.loadRfqs();
           return;
         }
         this.rfqs.set(response.items);
-        this.nextCursor.set(response.next_cursor);
         this.loading.set(false);
       },
       error: () => {
         if (generation !== this.listGeneration) {
           return;
         }
+        if (!this.pager.failed()) this.rfqs.set([]);
         this.loading.set(false);
         this.loadError.set(true);
-      },
-    });
-  }
-
-  loadMore(): void {
-    const cursor = this.nextCursor();
-    if (this.loading() || this.loadingMore() || !cursor) {
-      return;
-    }
-
-    const generation = this.listGeneration;
-    this.loadingMore.set(true);
-    this.loadMoreError.set(false);
-    this.rfqApi.listRfqs(this.statusFilter() ?? undefined, cursor, undefined, this.appliedQuery || undefined, this.sort()).subscribe({
-      next: (response) => {
-        if (generation !== this.listGeneration) {
-          return;
-        }
-        const current = this.rfqs();
-        const existingIds = new Set(current.map((item) => item.id));
-        const uniqueItems = response.items.filter((item) => !existingIds.has(item.id));
-        this.rfqs.set([...current, ...uniqueItems]);
-        this.nextCursor.set(response.next_cursor);
-        this.loadingMore.set(false);
-      },
-      error: () => {
-        if (generation !== this.listGeneration) {
-          return;
-        }
-        this.loadingMore.set(false);
-        this.loadMoreError.set(true);
       },
     });
   }
@@ -539,24 +518,32 @@ export class HistoryComponent implements OnInit {
     }
 
     const formattedDate = this.formatService.formatDate(rfq.needed_by_date);
-    const dialogRef = this.dialog.open(CatalogueConfirmDialogComponent, {
-      width: '440px',
-      data: {
-        titleKey: 'rfq.history.confirmSendTitle',
-        messageKey: 'rfq.history.confirmSendMessage',
-        messageParams: { count: rfq.recipient_count, date: formattedDate },
-        date: formattedDate,
-        confirmKey: 'rfq.history.confirmSendButton',
-        cancelKey: 'rfq.history.cancelSendButton',
-        isDestructive: false,
-      },
-    });
+    if (this.openingSendConfirm) return;
+    this.openingSendConfirm = true;
+    this.replyCapture
+      .isOff()
+      .pipe(finalize(() => (this.openingSendConfirm = false)))
+      .subscribe((replyCaptureOff) => {
+        const dialogRef = this.dialog.open(CatalogueConfirmDialogComponent, {
+          width: '440px',
+          data: {
+            titleKey: 'rfq.history.confirmSendTitle',
+            messageKey: 'rfq.history.confirmSendMessage',
+            messageParams: { count: rfq.recipient_count, date: formattedDate },
+            date: formattedDate,
+            confirmKey: 'rfq.history.confirmSendButton',
+            cancelKey: 'rfq.history.cancelSendButton',
+            isDestructive: false,
+            warningKey: replyCaptureOff ? REPLY_CAPTURE_OFF_WARNING : undefined,
+          },
+        });
 
-    dialogRef.afterClosed().subscribe((confirmed: boolean | undefined) => {
-      if (confirmed) {
-        this.sendRfq(rfq);
-      }
-    });
+        dialogRef.afterClosed().subscribe((confirmed: boolean | undefined) => {
+          if (confirmed) {
+            this.sendRfq(rfq);
+          }
+        });
+      });
   }
 
   private readonly sendingIds = new Set<string>();

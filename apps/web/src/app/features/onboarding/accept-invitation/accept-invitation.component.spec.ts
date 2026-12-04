@@ -19,7 +19,8 @@ describe('AcceptInvitationComponent (T059)', () => {
   let router: Router;
 
   beforeEach(async () => {
-    apiService = jasmine.createSpyObj('ApiService', ['acceptInvitation']);
+    apiService = jasmine.createSpyObj('ApiService', ['acceptInvitation', 'previewInvitation']);
+    apiService.previewInvitation.and.returnValue(of({ email: 'colleague@example.com' }));
     sessionService = jasmine.createSpyObj('SessionService', ['adopt']);
 
     await TestBed.configureTestingModule({
@@ -58,6 +59,32 @@ describe('AcceptInvitationComponent (T059)', () => {
     expect(component.form.controls.token.value).toBe('token_abc12345678901234567890');
   });
 
+  it('shows the address the invitation was sent to', () => {
+    expect(apiService.previewInvitation).toHaveBeenCalledWith('token_abc12345678901234567890');
+    const line = fixture.debugElement.query(By.css('[data-testid="accept-invitation-email"]'));
+    expect(line).toBeTruthy();
+    expect(line.nativeElement.textContent).toContain('colleague@example.com');
+    expect(line.nativeElement.textContent).toContain('Invitation for:');
+  });
+
+  it('shows the refused alert when the preview is refused', () => {
+    apiService.previewInvitation.and.returnValue(
+      throwError(() => new HttpErrorResponse({ status: 403, error: { trace_id: 'tr_prev' } })),
+    );
+    component.loadInvitedEmail('token_abc12345678901234567890');
+    fixture.detectChanges();
+
+    expect(component.invitedEmail()).toBeNull();
+    expect(component.errorAlert()?.title).toBe('Invitation Refused');
+    expect(component.errorAlert()?.traceId).toBe('tr_prev');
+  });
+
+  it('does not look up an empty token', () => {
+    apiService.previewInvitation.calls.reset();
+    component.loadInvitedEmail('');
+    expect(apiService.previewInvitation).not.toHaveBeenCalled();
+  });
+
   it('renders legal signup notice with links to terms and privacy when accountMode is new', () => {
     component.onAccountModeChange('new');
     fixture.detectChanges();
@@ -71,13 +98,38 @@ describe('AcceptInvitationComponent (T059)', () => {
     expect(privacyLink.nativeElement.textContent.trim()).toBe('Privacy Policy');
   });
 
-  it('should require password in new account mode and omit in existing account mode', () => {
+  it('requires a 12-character password for a new account and the current password for an existing one', () => {
+    const password = component.form.controls.password;
     expect(component.accountMode()).toBe('new');
-    expect(component.form.controls.password.validator).not.toBeNull();
+    password.setValue('short');
+    expect(password.hasError('minlength')).toBeTrue();
 
     component.onAccountModeChange('existing');
     expect(component.accountMode()).toBe('existing');
-    expect(component.form.controls.password.validator).toBeNull();
+    expect(password.value).toBe('');
+    expect(password.hasError('required')).toBeTrue();
+    password.setValue('short');
+    expect(password.valid).toBeTrue();
+  });
+
+  it('shows the current-password field for an existing account', () => {
+    component.onAccountModeChange('existing');
+    fixture.detectChanges();
+    const input = fixture.debugElement.query(By.css('[data-testid="accept-invitation-password"]'));
+    expect(input).toBeTruthy();
+    expect(input.nativeElement.getAttribute('autocomplete')).toBe('current-password');
+  });
+
+  it('sends the current password when an existing account accepts', () => {
+    apiService.acceptInvitation.and.returnValue(throwError(() => new HttpErrorResponse({ status: 401 })));
+    component.onAccountModeChange('existing');
+    component.form.controls.password.setValue('ExistingPassword1!');
+    component.onSubmit();
+
+    expect(apiService.acceptInvitation).toHaveBeenCalledWith(
+      'token_abc12345678901234567890',
+      'ExistingPassword1!',
+    );
   });
 
   it('should call api.acceptInvitation, adopt session and navigate on success', () => {

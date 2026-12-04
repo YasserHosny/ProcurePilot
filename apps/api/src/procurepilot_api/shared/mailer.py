@@ -14,6 +14,13 @@ class SendResult(BaseModel):
 
 
 class Mailer(Protocol):
+    """Sends one email.
+
+    `from_address` is the sender; left out, the mail goes from `noreply@` the sending domain,
+    which is right for mail nobody should answer. A caller that passes one must pass an address
+    on the sending domain: Mailgun does not send from a domain it does not own.
+    """
+
     def send(
         self,
         *,
@@ -23,6 +30,7 @@ class Mailer(Protocol):
         headers: dict[str, str] | None = None,
         html: str | None = None,
         from_name: str | None = None,
+        from_address: str | None = None,
     ) -> SendResult: ...
 
 
@@ -34,6 +42,7 @@ class FakeMessage(BaseModel):
     message_id: str
     html: str | None = None
     from_name: str | None = None
+    from_address: str | None = None
 
 
 class FakeMailer:
@@ -48,6 +57,7 @@ class FakeMailer:
         headers: dict[str, str] | None = None,
         html: str | None = None,
         from_name: str | None = None,
+        from_address: str | None = None,
     ) -> SendResult:
         # Deterministic-enough fake Message-ID
         msg_id = f"fake-{uuid.uuid4().hex}@stub.mail"
@@ -60,6 +70,7 @@ class FakeMailer:
                 message_id=msg_id,
                 html=html,
                 from_name=from_name,
+                from_address=from_address,
             )
         )
         return SendResult(message_id=msg_id)
@@ -88,13 +99,15 @@ class MailgunMailer:
         headers: dict[str, str] | None = None,
         html: str | None = None,
         from_name: str | None = None,
+        from_address: str | None = None,
     ) -> SendResult:
         if not self.api_key or not self.domain:
             raise RuntimeError("Mailgun credentials not configured")
 
         data = {
             "from": formataddr(
-                (from_name or "ProcurePilot", f"noreply@{self.domain}"), charset="utf-8"
+                (from_name or "ProcurePilot", from_address or f"noreply@{self.domain}"),
+                charset="utf-8",
             ),
             "to": [to],
             "subject": subject,

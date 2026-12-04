@@ -40,6 +40,7 @@ from integration.catalogue_helpers import (
     TEST_DATABASE_URL,
     Workspace,
     act_as,
+    act_as_ledger_app,
     make_workspace,
     make_workspace_product,
     reset_role,
@@ -56,6 +57,7 @@ from integration.smart_compare_helpers import (
     member_from_workspace,
     settings_for_test_db,
 )
+from integration.value_proof_helpers import export_request, period_around_today
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -125,7 +127,7 @@ def make_reporting_tenant(cur: psycopg.Cursor, label: str) -> ReportingTenant:
         arithmetic_status="reconciled",
     )
     line_id = make_line(cur, workspace, quotation_id)
-    act_as(cur, workspace)
+    act_as_ledger_app(cur, workspace)
     match_decision_id, landed_cost_id = uuid4(), uuid4()
     cur.execute(
         """
@@ -517,7 +519,7 @@ def test_savings_reader_pinned_to_tenant_a_excludes_tenant_b(
         with conn.cursor() as cur:
             cur.execute(
                 "select saving_id from reporting_savings_for_period(%s, %s, %s, null, null)",
-                (alpha.workspace.tenant_id, "2026-01-01", "2026-12-31"),
+                (alpha.workspace.tenant_id, *period_around_today()),
             )
             ids = {row[0] for row in cur.fetchall()}
     assert alpha.saving_id in ids
@@ -533,7 +535,7 @@ def test_purchases_reader_pinned_to_tenant_a_excludes_tenant_b(
             cur.execute(
                 "select purchase_record_id from reporting_purchases_for_period"
                 "(%s, %s, %s, null, null)",
-                (alpha.workspace.tenant_id, "2026-01-01", "2026-12-31"),
+                (alpha.workspace.tenant_id, *period_around_today()),
             )
             ids = {row[0] for row in cur.fetchall()}
     assert alpha.purchase_id in ids
@@ -626,7 +628,7 @@ def test_member_can_call_a_reader_for_own_tenant(
             cur.execute(
                 "select purchase_record_id from reporting_purchases_for_period"
                 "(%s, %s, %s, null, null)",
-                (alpha.workspace.tenant_id, "2026-01-01", "2026-12-31"),
+                (alpha.workspace.tenant_id, *period_around_today()),
             )
             ids = {row[0] for row in cur.fetchall()}
     assert alpha.purchase_id in ids
@@ -662,17 +664,12 @@ def test_branch_filter_excludes_other_branch_rows_in_readers(
         with conn.cursor() as cur:
             cur.execute(
                 "select count(*) from reporting_savings_for_period(%s, %s, %s, null, %s)",
-                (alpha.workspace.tenant_id, "2026-01-01", "2026-12-31", alpha.branch_id),
+                (alpha.workspace.tenant_id, *period_around_today(), alpha.branch_id),
             )
             own_branch_count = cur.fetchone()[0]
             cur.execute(
                 "select count(*) from reporting_savings_for_period(%s, %s, %s, null, %s)",
-                (
-                    alpha.workspace.tenant_id,
-                    "2026-01-01",
-                    "2026-12-31",
-                    alpha.other_branch_id,
-                ),
+                (alpha.workspace.tenant_id, *period_around_today(), alpha.other_branch_id),
             )
             other_branch_count = cur.fetchone()[0]
     assert own_branch_count == 1
@@ -690,12 +687,7 @@ def test_digest_content_rests_on_branch_filtered_readers(
         with conn.cursor() as cur:
             cur.execute(
                 "select count(*) from reporting_purchases_for_period(%s, %s, %s, null, %s)",
-                (
-                    alpha.workspace.tenant_id,
-                    "2026-01-01",
-                    "2026-12-31",
-                    alpha.other_branch_id,
-                ),
+                (alpha.workspace.tenant_id, *period_around_today(), alpha.other_branch_id),
             )
             count = cur.fetchone()[0]
     assert count == 0
@@ -734,8 +726,6 @@ def test_export_worker_refuses_a_tenant_job_mismatch_payload(
             monkeypatch.setattr(
                 export_service_module, "get_audit_writer", lambda: FakeAuditWriter()
             )
-            from integration.value_proof_helpers import export_request
-
             job, _created = ExportService(settings).create_job(
                 member=alpha.member, payload=export_request()
             )
@@ -836,6 +826,12 @@ def test_cross_tenant_schedule_read_returns_not_found(
     assert cross.status_code == 404
     assert cross.json()["code"]
 
+    for client, tenant in ((owner_client, alpha), (intruder_client, beta)):
+        response = client.get("/api/v1/reports/schedules")
+        assert response.status_code == 200, response.text
+        assert response.json()["total"] == 1
+        assert {item["id"] for item in response.json()["items"]} == {str(tenant.schedule_id)}
+
 
 def test_branch_scoped_member_sees_only_own_branch_artifacts(
     monkeypatch: pytest.MonkeyPatch,
@@ -856,12 +852,21 @@ def test_branch_scoped_member_sees_only_own_branch_artifacts(
         f"positive control failed: the artifacts listing must answer (got "
         f"{response.status_code}; body={response.text})"
     )
+    assert response.json()["total"] == 2
     ids = {item["id"] for item in response.json()["items"]}
 
     assert str(alpha.branch_a_job_id) in ids
     assert str(alpha.branch_b_job_id) not in ids
     # No branch filter on the artifact means no branch restriction on the listing.
     assert str(alpha.scheduled_job_id) in ids
+
+    filtered = branch_client.get(
+        "/api/v1/reports/artifacts",
+        params={"kind": "spend_by_supplier", "status": "completed"},
+    )
+    assert filtered.status_code == 200, filtered.text
+    assert filtered.json()["total"] == 1
+    assert {item["id"] for item in filtered.json()["items"]} == {str(alpha.branch_a_job_id)}
 
 
 # --- layer 3: scheduler claim hardening (Wave 17) ----------------------------

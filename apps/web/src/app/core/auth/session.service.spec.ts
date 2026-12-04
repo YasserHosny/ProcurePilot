@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 import { ApiService } from '../api/api.service';
-import { SessionService } from './session.service';
+import { SessionService, tokenOwner } from './session.service';
 import type { Session } from '../api/models';
 
 describe('SessionService home currency', () => {
@@ -93,5 +93,33 @@ describe('SessionService signedInInteractively', () => {
   it('defaults to false when adopt is called without interactive flag', () => {
     service.adopt(mockSession);
     expect(service.signedInInteractively()).toBeFalse();
+  });
+});
+
+describe('tokenOwner (PPS-268)', () => {
+  const token = (claims: Record<string, unknown>) =>
+    `h.${btoa(JSON.stringify(claims)).replace(/=+$/, '')}.s`;
+
+  it('is the same for a refreshed token of the same person in the same workspace', () => {
+    expect(tokenOwner(token({ sub: 'u1', tenant_id: 't1', exp: 1 }))).toBe(
+      tokenOwner(token({ sub: 'u1', tenant_id: 't1', exp: 2 })),
+    );
+  });
+
+  it('differs for a new sign-in by the same person in the same workspace (PPS-269)', () => {
+    expect(tokenOwner(token({ sub: 'u1', tenant_id: 't1', session_id: 's1' }))).not.toBe(
+      tokenOwner(token({ sub: 'u1', tenant_id: 't1', session_id: 's2' })),
+    );
+  });
+
+  it('differs for another person or another workspace', () => {
+    const owner = tokenOwner(token({ sub: 'u1', tenant_id: 't1' }));
+    expect(tokenOwner(token({ sub: 'u2', tenant_id: 't1' }))).not.toBe(owner);
+    expect(tokenOwner(token({ sub: 'u1', tenant_id: 't2' }))).not.toBe(owner);
+  });
+
+  it('is null without a readable token', () => {
+    expect(tokenOwner(null)).toBeNull();
+    expect(tokenOwner('not-a-jwt')).toBeNull();
   });
 });

@@ -506,7 +506,7 @@ class RfqService:
                 # Supplier emails use each supplier's preferred language, falling back
                 # to the workspace default, independently of the sender's UI language.
                 cur.execute(
-                    "select t.name, t.default_locale from tenant t where t.id = %s",
+                    "select t.name, t.slug, t.default_locale from tenant t where t.id = %s",
                     (member.tenant_id,),
                 )
                 tenant_row = cur.fetchone()
@@ -561,6 +561,12 @@ class RfqService:
                 reply_to = None
                 if email_config_row and email_config_row["enabled"]:
                     reply_to = email_config_row["forwarding_address"]
+                from_address = _workspace_sender(
+                    reply_to,
+                    tenant_slug=tenant_row["slug"],
+                    ingestion_domain=self.settings.ingestion_email_domain,
+                    sending_domain=self.settings.mailgun_sending_domain,
+                )
 
                 any_sent = False
 
@@ -610,6 +616,8 @@ class RfqService:
                     }
                     if reply_to:
                         send_kwargs["headers"] = {"Reply-To": reply_to}
+                    if from_address:
+                        send_kwargs["from_address"] = from_address
 
                     try:
                         res = mailer.send(**send_kwargs)
@@ -777,6 +785,15 @@ class RfqService:
                     "from_name": rendered.from_name,
                     "headers": headers,
                 }
+                cur.execute("select slug from tenant where id = %s", (member.tenant_id,))
+                from_address = _workspace_sender(
+                    reply_to,
+                    tenant_slug=cur.fetchone()["slug"],
+                    ingestion_domain=self.settings.ingestion_email_domain,
+                    sending_domain=self.settings.mailgun_sending_domain,
+                )
+                if from_address:
+                    send_kwargs["from_address"] = from_address
                 try:
                     mailer.send(**send_kwargs)
                 except (httpx.HTTPError, RuntimeError) as exc:
@@ -847,8 +864,12 @@ class RfqService:
                         rec.supplier_id,
                         s.name as supplier_name,
                         r.created_at as submitted_at,
+                        r.source,
+                        coalesce(nullif(linker.display_name, ''), split_part(linker.email, '@', 1))
+                          as linked_by_name,
                         q.id as quotation_id,
                         q.status as quotation_status,
+                        q.expiry_date as quote_expiry_date,
                         ql.id as ql_id,
                         ql.original_text,
                         ql.quantity,
@@ -862,6 +883,8 @@ class RfqService:
                     left join supplier s
                       on s.id = rec.supplier_id and s.tenant_id = rec.tenant_id
                     join quotation q on r.quotation_id = q.id
+                    left join membership linker
+                      on linker.tenant_id = r.tenant_id and linker.id = r.linked_by_membership_id
                     left join quotation_line ql on r.quotation_id = ql.quotation_id
                     left join current_match_decision md on ql.id = md.quotation_line_id
                     left join workspace_product wp
@@ -942,7 +965,10 @@ class RfqService:
                             "supplier_name": row["supplier_name"],
                             "quotation_id": row["quotation_id"],
                             "submitted_at": row["submitted_at"],
+                            "source": row["source"],
+                            "linked_by_name": row["linked_by_name"],
                             "quotation_status": row["quotation_status"],
+                            "quote_expiry_date": row["quote_expiry_date"],
                             "lines": [],
                             "guardrail_evaluations": evaluation_by_response.get(resp_id, []),
                         }
@@ -965,9 +991,14 @@ class RfqService:
                 landed_by_response, terms_by_response = _rfq_landed_costs(
                     cur, tenant_id=member.tenant_id, rfq_id=rfq_id
                 )
+                cur.execute(
+                    RFQ_EXPIRED_RESPONSES_SQL, {"tenant_id": member.tenant_id, "rfq_id": rfq_id}
+                )
+                expired_response_ids = {row["response_id"] for row in cur.fetchall()}
                 for resp_id, data in responses_by_id.items():
                     data["rfq_landed_costs"] = landed_by_response.get(resp_id, [])
                     data["supplier_terms_apply"] = terms_by_response.get(resp_id, False)
+                    data["quote_expired"] = resp_id in expired_response_ids
 
                 comparisons = [RfqResponseComparison(**data) for data in responses_by_id.values()]
                 return RfqResponseComparisonList(items=comparisons)
@@ -1485,6 +1516,7 @@ class RfqService:
                 r.created_at,
                 r.cancelled_at,
                 r.created_by_membership_id,
+                count(*) over () as total,
                 (SELECT max(rr_sent.sent_at) FROM rfq_recipient rr_sent
                  WHERE rr_sent.rfq_id = r.id) as sent_at,
                 (SELECT count(*) FROM rfq_recipient rr WHERE rr.rfq_id = r.id) as recipient_count,
@@ -1524,7 +1556,8 @@ class RfqService:
             next_cursor = None
 
         items = [RfqSummary.model_validate(row) for row in rows]
-        return RfqList(items=items, next_cursor=next_cursor)
+        total = rows[0]["total"] if rows else (0 if offset == 0 else None)
+        return RfqList(items=items, next_cursor=next_cursor, total=total)
 
 
 # Prices each reply the way the RFQ split does (services/optimiser repository.py
@@ -1594,6 +1627,27 @@ left join terms t on t.supplier_id = resp.supplier_id
 left join ranked rk on rk.response_id = resp.response_id and rk.rn = 1
 left join workspace_product wp
   on wp.id = rk.workspace_product_id and wp.tenant_id = %(tenant_id)s
+"""
+
+# Replies with an RFQ product whose landed costs have all lapsed: RFQ_LANDED_COSTS_SQL leaves
+# that product out, so the reply cannot be compared on landed cost (PPS-241).
+RFQ_EXPIRED_RESPONSES_SQL = """
+select distinct r.id as response_id
+from rfq_response r
+join rfq_recipient rec on rec.id = r.rfq_recipient_id and rec.tenant_id = r.tenant_id
+join quotation q on q.id = r.quotation_id and q.tenant_id = r.tenant_id
+join quotation_line ql on ql.quotation_id = q.id and ql.tenant_id = q.tenant_id
+join current_match_decision md on md.quotation_line_id = ql.id
+join landed_cost lc
+  on lc.match_decision_id = md.id and lc.quotation_line_id = ql.id and lc.tenant_id = q.tenant_id
+where r.tenant_id = %(tenant_id)s and rec.rfq_id = %(rfq_id)s
+  and q.status = 'reviewed'
+  and md.matched_workspace_product_id in (
+    select workspace_product_id from rfq_line
+    where rfq_id = %(rfq_id)s and tenant_id = %(tenant_id)s
+  )
+group by r.id, md.matched_workspace_product_id
+having bool_and(lc.valid_to is not null and lc.valid_to < now())
 """
 
 _MONEY_QUANT = Decimal("0.0001")
@@ -1794,6 +1848,37 @@ def _reminder_recipient_response(
     recipient.can_remind = reason is None
     recipient.remind_blocked_reason = reason
     return recipient
+
+
+def _workspace_sender(
+    reply_to: str | None,
+    *,
+    tenant_slug: str,
+    ingestion_domain: str,
+    sending_domain: str | None,
+) -> str | None:
+    """The address an RFQ email goes out from, or None to keep the mailer's `noreply@` default.
+
+    `reply_to` is the workspace's stored inbound address, set only when email ingestion is
+    enabled. A supplier's reply to it is captured, so it is the address they should see as the
+    sender: some mail tools ignore `Reply-To` and answer the sender, and a reply to `noreply@`
+    matches no workspace and is dropped.
+
+    Two conditions, or the mail keeps `noreply@` and relies on `Reply-To`:
+
+    - The stored address is the one the API mints for this workspace, `{slug}@` the inbound
+      domain. A workspace owner can write `tenant_email_config.forwarding_address` through the
+      Data API but not `tenant.slug`, so the stored value alone must not choose a sender identity
+      on the shared domain.
+    - The inbound domain is the sending domain, because Mailgun sends only from that domain.
+    """
+    if not reply_to or not sending_domain:
+        return None
+    if reply_to != f"{tenant_slug}@{ingestion_domain}":
+        return None
+    if ingestion_domain.strip().lower() != sending_domain.strip().lower():
+        return None
+    return reply_to
 
 
 def _render_reminder(

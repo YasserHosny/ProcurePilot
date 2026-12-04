@@ -6,10 +6,15 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
-from procurepilot_api.modules.quotations.schemas import QuotationStatus
+from procurepilot_api.modules.quotations.schemas import (  # noqa: F401 - RfqLink re-exported
+    QuotationStatus,
+    RfqLink,
+    RfqResponseSource,
+)
 
 RfqStatus = Literal["draft", "sent", "responded", "expired", "converted", "cancelled"]
-RfqRecipientStatus = Literal["draft", "sent", "failed"]
+# manual: added to the RFQ by linking their quote (spec 026); never emailed or reminded.
+RfqRecipientStatus = Literal["draft", "sent", "failed", "manual"]
 
 
 class Rfq(BaseModel):
@@ -150,12 +155,19 @@ class RfqResponseComparison(BaseModel):
     quotation_id: UUID
     submitted_at: datetime
     quotation_status: QuotationStatus
+    # Spec 026: how the reply arrived, and who linked it (display name, else email local part).
+    source: RfqResponseSource = "email_thread"
+    linked_by_name: str | None = None
     lines: list[RfqResponseLineComparison]
     guardrail_evaluations: list[RfqGuardrailEvaluation] = Field(default_factory=list)
     rfq_landed_costs: list[RfqProductLandedCost] = Field(default_factory=list)
     # The supplier has a delivery fee, minimum order or quantity tiers in force; the split
     # prices those, a per-product comparison cannot.
     supplier_terms_apply: bool = False
+    quote_expiry_date: date | None = None
+    # The landed cost of an RFQ product on this reply has lapsed, so the comparison and the
+    # split leave it out (PPS-241).
+    quote_expired: bool = False
 
 
 class RfqResponseComparisonList(BaseModel):
@@ -255,6 +267,7 @@ class RfqSummary(BaseModel):
 class RfqList(BaseModel):
     items: list[RfqSummary]
     next_cursor: str | None = None
+    total: int | None = Field(default=None, ge=0)
 
 
 class RfqDetail(BaseModel):
@@ -263,3 +276,27 @@ class RfqDetail(BaseModel):
     rfq: Rfq
     lines: list[RfqLine]
     recipients: list[RfqRecipient]
+
+
+class LinkableRfqItems(BaseModel):
+    first_items: list[str]
+    item_count: int
+
+
+class LinkableRfq(BaseModel):
+    """An RFQ a quote from one supplier can be linked to: the upload and review pickers."""
+
+    rfq_id: UUID
+    reference_number: int
+    sent_at: datetime | None = None
+    needed_by_date: date
+    effective_status: Literal["sent", "responded", "expired"]
+    item_summary: LinkableRfqItems
+    supplier_is_recipient: bool
+    supplier_has_reply: bool
+    # The only RFQ where the supplier is a recipient with no reply yet; at most one per list.
+    suggested: bool = False
+
+
+class LinkableRfqList(BaseModel):
+    items: list[LinkableRfq]

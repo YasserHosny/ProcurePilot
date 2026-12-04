@@ -14,6 +14,18 @@ R15 and R16 (Basket Split) are fixed under PPS-126 and PPS-127 and were checked 
 R6 (RFQ email language) is fixed under PPS-134 ([#372](https://github.com/YasserHosny/ProcurePilot/pull/372)) and was checked live on 2026-10-31 in
 [`fixes-pps-134/`](fixes-pps-134/README.md).
 
+Savings are recorded when an order is submitted (round-1 audit R1-M12, PPS-247,
+[#637](https://github.com/YasserHosny/ProcurePilot/pull/637), ADR-029); checked live on 2026-12-03 in
+[`fixes-pps-247/`](fixes-pps-247/README.md).
+
+An automatic saving can be corrected through «Record outcome» while it is pending (PPS-250,
+[#658](https://github.com/YasserHosny/ProcurePilot/pull/658), ADR-029 amendment); checked live on 2026-12-03 in
+[`fixes-pps-250/`](fixes-pps-250/README.md).
+
+A reversed saving's evidence page shows the reversal instead of Verify (PPS-254,
+[#667](https://github.com/YasserHosny/ProcurePilot/pull/667)); checked live on 2026-12-04 in
+[`fixes-pps-254/`](fixes-pps-254/README.md).
+
 ## Flow at a glance
 
 The flow as it works on `main` today, not as it was recorded: matching reads the RFQ (spec 023), a split becomes
@@ -262,7 +274,7 @@ API paths under `apps/api/src/procurepilot_api/modules/rfq/`.
 |---|---|---|---|---|
 | O1 | RFQ History "Sent Date" shows date **and time** ("Oct 28, 2026 · 2:14 PM") | `rfq/history/history.component.html:57` (time style on `formatDate`) | yes, `sent_at` is a timestamp (`service.py:963`); web only | **Fixed** ([#314](https://github.com/YasserHosny/ProcurePilot/pull/314)) |
 | O2 | "Needed By" values look wrong | not a code bug: the column shows `needed_by_date` correctly (d8f7fb0c, entered 04/11, shows Nov 4). The Oct 25 rounds were recorded with hard-coded dates (`docs/gtm/video/source/record-v24/s1-rfq.cjs:6` → 28/10, `rfq-one.cjs:6` → 30/10), hence needed-by 1–3 days after the send. Fix the recording scripts (date from the send day). Separate latent bug: `core/format/format.service.ts:247` parses date-only strings as UTC midnight, so viewers west of UTC see the day before | — | **Fixed** ([#314](https://github.com/YasserHosny/ProcurePilot/pull/314)): scripts default to the send day + 7; date-only strings format as local dates |
-| O3 | Recipients count clickable/hover: suppliers it went to, with delivery status | `history.component.html:65–69` | partly: `GET /rfq/{id}` has recipients with `draft/sent/failed` and `sent_at`, but only `supplier_id` (no name). **No Delivered/Opened tracking exists**: needs mail-provider webhooks, new columns and statuses | **Partly fixed** ([#314](https://github.com/YasserHosny/ProcurePilot/pull/314), [#315](https://github.com/YasserHosny/ProcurePilot/pull/315)): popover with sent / failed / not sent and the time. Delivered / Opened tracking is **open** |
+| O3 | Recipients count clickable/hover: suppliers it went to, with delivery status | `history.component.html:65–69` | partly: `GET /rfq/{id}` has recipients with `draft/sent/failed` and `sent_at`, but only `supplier_id` (no name). **No Delivered/Opened tracking exists**: needs mail-provider webhooks, new columns and statuses | **Partly fixed** ([#314](https://github.com/YasserHosny/ProcurePilot/pull/314), [#315](https://github.com/YasserHosny/ProcurePilot/pull/315)): popover with sent / failed / not sent and the time. Delivered / Opened tracking is **open** (PPS-242) |
 | O4 | Breadcrumbs on the RFQ page: "RFQ History › RFQ · Sent <date time>" | `rfq/compare/compare.component.html:4` (or the new detail page); pattern in `quotations/quotation-review/quotation-review.component.html:10–13`; new i18n keys | yes | **Fixed** ([#314](https://github.com/YasserHosny/ProcurePilot/pull/314)) |
 | O5 | A row opens the RFQ itself ("RFQ Details": status, sent date/time, needed-by, items, recipients) with tabs Details / Items / Recipients (n) / Responses (n), not "RFQ Responses" | rows route to `/rfq/compare/:id` (`history.component.ts:97–106`); add `rfq/:id` in `app.routes.ts:313` and a tabbed detail component reusing compare as the Responses tab | yes: `GET /rfq/{id}` (`RfqDetail`) and `GET /rfq/{id}/responses`; product and supplier names need resolving (lines carry only ids) | **Fixed** ([#314](https://github.com/YasserHosny/ProcurePilot/pull/314)) |
-| O6 | Responses count links to the Responses tab (plain "0" when none); Actions chevron → "•••" menu: View details, Compare responses, Resend, Duplicate, Cancel RFQ | `history.component.html:73–77`, `:80–110` (`mat-menu`) | count yes (`service.py:966–971`); View/Compare web only. **No Cancel, Resend or Duplicate API**: no `cancelled` status (migration), send only emails draft recipients, duplicate could pre-fill create from `getRfq` | **Partly fixed** ([#314](https://github.com/YasserHosny/ProcurePilot/pull/314)): responses link; menu with View details, Compare responses, Duplicate. Resend and Cancel are **open** |
+| O6 | Responses count links to the Responses tab (plain "0" when none); Actions chevron → "•••" menu: View details, Compare responses, Resend, Duplicate, Cancel RFQ | `history.component.html:73–77`, `:80–110` (`mat-menu`) | count yes (`service.py:966–971`); View/Compare web only. **No Cancel, Resend or Duplicate API**: no `cancelled` status (migration), send only emails draft recipients, duplicate could pre-fill create from `getRfq` | **Partly fixed** ([#314](https://github.com/YasserHosny/ProcurePilot/pull/314)): responses link; menu with View details, Compare responses, Duplicate. Resend and Cancel shipped later on RFQ Details: Cancel RFQ and supplier reminders (PPS-176, #475, #517), retry of failed sends (PPS-174, #408) |

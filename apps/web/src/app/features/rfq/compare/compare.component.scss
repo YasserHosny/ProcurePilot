@@ -374,6 +374,21 @@
   color: var(--pp-text-muted);
 }
 
+.quote-expired-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-block: 0 8px;
+  color: var(--pp-text-muted);
+}
+
+.quote-expired-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
+}
+
 .needed-by {
   display: flex;
   flex-direction: column;
@@ -385,4 +400,10 @@
     font-size: 0.8125rem;
     color: var(--pp-text-secondary, #5b6475);
   }
+}
+
+// Spec 026: how the reply arrived, under the submitted date.
+.response-source {
+  display: block;
+  color: var(--pp-text-muted);
 }

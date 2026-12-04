@@ -63,6 +63,12 @@ export interface Member {
   readonly display_name?: string | null;
 }
 
+export interface MemberList {
+  readonly items: Member[];
+  readonly next_cursor: string | null;
+  readonly total?: number | null;
+}
+
 export interface Invitation {
   readonly token?: string;
   readonly email_delivery?: 'sent' | 'not_configured' | 'failed';
@@ -395,6 +401,17 @@ export interface QuotationReviewPatch {
   readonly vat_rate?: string;
 }
 
+/** Spec 026: the RFQ a quotation answers (the API's RfqLink). */
+export interface QuotationRfqLink {
+  readonly rfq_id: string;
+  readonly reference_number: number;
+  readonly sent_at: string | null;
+  readonly source: 'email_thread' | 'member_link';
+  /** A member link on a quotation not yet authorized. */
+  readonly editable: boolean;
+  readonly recipient_added?: boolean;
+}
+
 export interface QuotationDetail extends Quotation {
   readonly document: Document;
   readonly lines: readonly QuotationLine[];
@@ -405,6 +422,7 @@ export interface QuotationDetail extends Quotation {
   readonly suggested_supplier_name?: string | null;
   readonly prices_include_vat: boolean;
   readonly vat_rate: string | null;
+  readonly rfq_link?: QuotationRfqLink | null;
 }
 
 export interface AuditTrailEntry {
@@ -992,6 +1010,7 @@ export interface BasketSplitJobSummary {
 export interface BasketSplitJobList {
   readonly items: readonly BasketSplitJobSummary[];
   readonly next_cursor: string | null;
+  readonly total?: number | null;
 }
 
 export interface BasketPackSnapshot {
@@ -1207,6 +1226,8 @@ export interface PurchaseOutcomeCreate {
   readonly ordered_at?: string | null;
   readonly delivered_at?: string | null;
   readonly notes?: string | null;
+  /** The line's automatic pending saving this outcome replaces, as the prefill showed it (PPS-250). */
+  readonly corrects_saving_id?: string | null;
 }
 
 export interface PurchaseRecord {
@@ -1227,6 +1248,8 @@ export interface PurchaseRecord {
   readonly recorded_by: string;
   readonly recorded_at: string;
   readonly notes?: string | null;
+  /** order_submitted: recorded automatically when its order was submitted (ADR-029). */
+  readonly recording_source?: 'manual' | 'order_submitted';
 }
 
 export interface SavingRecord {
@@ -1264,8 +1287,16 @@ export interface PurchaseOutcomePrefillLine {
   readonly total_paid: Money;
   readonly tax: Money;
   readonly recordable: boolean;
-  readonly reason: 'no_product' | 'zero_quantity' | 'already_recorded' | null;
+  readonly reason:
+    | 'no_product'
+    | 'zero_quantity'
+    | 'quantity_out_of_range'
+    | 'already_recorded'
+    | null;
   readonly recorded_saving_id: string | null;
+  /** The line's saving was recorded automatically on submit and is still pending: recording the
+   * line replaces it (PPS-250). */
+  readonly correction?: boolean;
 }
 
 export interface PurchaseOutcomePrefill {
@@ -1281,6 +1312,10 @@ export interface PurchaseOutcomePrefill {
 export interface PurchaseOutcomeCreated {
   readonly purchase_record: PurchaseRecord;
   readonly saving_record: SavingRecord;
+  /** The automatic pending saving this outcome corrected and reversed (PPS-250). */
+  readonly reversed_saving_id?: string | null;
+  /** False when a replayed outcome's saving was reversed since (its order cancelled; PPS-267). */
+  readonly saving_current?: boolean;
 }
 
 export interface SavingList {
@@ -1297,6 +1332,17 @@ export interface SavingCalculationEvidence {
   readonly calculation_inputs?: Record<string, unknown>;
 }
 
+/** Why a saving no longer counts (ADR-029, PPS-254). */
+export interface SavingReversal {
+  readonly reason: 'order_cancelled' | 'order_withdrawn' | 'corrected';
+  readonly purchase_order_id: string;
+  readonly order_number: string;
+  readonly reversed_by: string;
+  readonly reversed_at: string;
+  /** For `corrected`: the saving the correction recorded for the same order line. */
+  readonly replaced_by_saving_id?: string | null;
+}
+
 export interface SavingEvidence {
   readonly saving_record: SavingRecord;
   readonly purchase_record: PurchaseRecord;
@@ -1304,6 +1350,7 @@ export interface SavingEvidence {
   readonly match_decision?: Record<string, unknown> | null;
   readonly competing_offers: readonly Record<string, unknown>[];
   readonly calculation: SavingCalculationEvidence;
+  readonly reversal?: SavingReversal | null;
 }
 
 export type ExportFormat = 'xlsx' | 'pdf' | 'csv';
@@ -1625,6 +1672,8 @@ export interface PurchaseRequestUpdate {
 export interface PurchaseRequestList {
   readonly items: readonly PurchaseRequest[];
   readonly next_cursor: string | null;
+  /** Matches across all pages, when the API could count them (PPS-228). */
+  readonly total?: number | null;
 }
 
 export type PendingApprovalSort =
@@ -1637,7 +1686,7 @@ export type PendingApprovalSort =
 export interface PendingApprovalList {
   readonly items: readonly PurchaseRequest[];
   readonly next_cursor: string | null;
-  readonly total: number;
+  readonly total?: number | null;
 }
 
 export interface BulkApprovalDecisionInput {

@@ -1,7 +1,7 @@
 import { inject } from '@angular/core';
 import { Observable, catchError, map, of } from 'rxjs';
 
-import { SessionService, refreshWasRejected } from './session.service';
+import { SessionService, SessionSupersededError, refreshWasRejected, tokenOwner } from './session.service';
 
 /**
  * Restores the session BEFORE the router runs its first navigation.
@@ -24,19 +24,42 @@ export function restoreSessionOnStartup(): Observable<null> {
   const session = inject(SessionService);
 
   if (!session.accessToken && !session.refreshToken) {
+    // Starts signed out: a later sign-in in another tab doesn't sign this tab in, and one that
+    // lands right now isn't cleared (PPS-269).
+    session.leaveSignedOut();
     return of(null);
   }
 
+  // Whose stored session this start renews or restores: another tab may store a different one
+  // before the answer comes back (PPS-269).
+  const started = tokenOwner(session.accessToken);
+  const restoreCurrent = (): Observable<null> =>
+    session.restore().pipe(
+      map(() => null),
+      catchError(() => {
+        session.leaveSignedOut();
+        return of(null);
+      }),
+    );
   const usedRefresh = !!session.refreshToken && session.accessTokenNeedsRefresh();
   const start: Observable<unknown> = usedRefresh ? session.refresh() : session.restore();
 
   return start.pipe(
     map(() => null),
     catchError((error: unknown) => {
+      // Another tab stored a different session while this one was renewing the old one: nothing
+      // is on screen yet, so this tab starts as that session (PPS-269).
+      if (error instanceof SessionSupersededError) return restoreCurrent();
+      // Refused, but a different session was stored meanwhile: that one is restored, not ended.
+      if (refreshWasRejected(error) && tokenOwner(session.accessToken) !== started) {
+        return restoreCurrent();
+      }
       // A refused token ends the session. A refresh that was merely rate-limited or could not
       // reach the server keeps the tokens for the next load; the guard still sends the person
-      // to sign-in for now, since no member was restored.
+      // to sign-in for now, since no member was restored, and the tab stays signed out (locked)
+      // so another tab's later sign-in isn't used from here (PPS-269).
       if (refreshWasRejected(error)) session.logout();
+      else session.leaveSignedOut();
       return of(null);
     }),
   );
