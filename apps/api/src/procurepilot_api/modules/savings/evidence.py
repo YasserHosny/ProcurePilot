@@ -76,16 +76,22 @@ def _reversal(
             return None
         replaced_by = None
         if row["reason"] == "corrected" and purchase_order_line_id is not None:
-            # The correction recorded the line afresh; that saving is the line's current one.
+            # The correction recorded the line afresh as a manual purchase. A line is corrected at
+            # most once and its manual saving blocks a withdraw, so it is the line's only manual
+            # one; read from the tables, it stays linked after a cancel reverses it too.
             cur.execute(
                 """
                 select s.id
-                from current_saving_record s
-                join current_purchase_record pr
+                from saving_record s
+                join purchase_record pr
                   on pr.tenant_id = s.tenant_id and pr.id = s.purchase_record_id
                 where pr.purchase_order_line_id = %s
+                  and pr.recording_source = 'manual'
+                  and s.id <> %s
+                order by pr.recorded_at desc
+                limit 1
                 """,
-                (purchase_order_line_id,),
+                (purchase_order_line_id, saving_id),
             )
             current = cur.fetchone()
             replaced_by = None if current is None else current["id"]

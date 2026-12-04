@@ -745,3 +745,30 @@ def test_a_corrected_savings_evidence_names_the_saving_that_replaced_it(case: Or
         outcome.saving_record.id,
     )
     assert _evidence_reversal(case, outcome.saving_record.id) is None
+
+
+def test_a_corrected_saving_still_names_its_replacement_after_the_order_is_cancelled(
+    case: OrderCase,
+) -> None:
+    """Cancelling reverses the replacement too; the original's evidence keeps pointing at it."""
+    order_id = case.create()
+    case.submit(order_id)
+    [automatic] = case.recorded_savings(order_id)
+    [line] = case.savings.purchase_prefill(member=case.member, purchase_order_id=order_id).lines
+    outcome, _created = case.savings.record_purchase(
+        member=case.member,
+        payload=_outcome(line, quantity="4", total="48.00"),
+        idempotency_key=uuid4(),
+    )
+
+    case.cancel(order_id)
+
+    reversal = _evidence_reversal(case, automatic.id)
+    assert reversal is not None
+    assert (reversal.reason, reversal.replaced_by_saving_id) == (
+        "corrected",
+        outcome.saving_record.id,
+    )
+    replacement = _evidence_reversal(case, outcome.saving_record.id)
+    assert replacement is not None
+    assert (replacement.reason, replacement.replaced_by_saving_id) == ("order_cancelled", None)

@@ -3,7 +3,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
 import { provideTranslateService } from '@ngx-translate/core';
-import { of } from 'rxjs';
+import { Subject, of } from 'rxjs';
 
 import { ApiService } from '../../../core/api/api.service';
 import type { Role } from '../../../core/api/models';
@@ -238,6 +238,36 @@ describe('SavingEvidenceComponent (T022, T033)', () => {
       expect(page.querySelector('[data-testid="reversal-banner"]')?.textContent).toContain(
         'PO-000020',
       );
+    });
+
+    it('keeps the saving in the URL when an earlier request answers late', () => {
+      const responses: Record<string, Subject<SavingEvidence>> = {
+        'sav-1': new Subject<SavingEvidence>(),
+        'sav-2': new Subject<SavingEvidence>(),
+      };
+      mockSavingsApiService.getSavingEvidence.and.callFake((id: string) => responses[id]);
+      const replacement: SavingEvidence = {
+        ...pendingEvidence,
+        saving_record: { ...pendingEvidence.saving_record, id: 'sav-2' },
+      };
+
+      component.fetchEvidence('sav-2'); // followed the replacement link
+      component.fetchEvidence('sav-1'); // pressed Back before it answered
+      responses['sav-1'].next(reversed('corrected'));
+      responses['sav-2'].next(replacement);
+      fixture.detectChanges();
+
+      expect(component.savingEvidence()?.saving_record.id).toBe('sav-1');
+      component.onVerify();
+      expect(mockSavingsApiService.verifySaving).not.toHaveBeenCalled();
+    });
+
+    it('never verifies a reversed saving', () => {
+      show(reversed('order_withdrawn'));
+
+      component.onVerify();
+
+      expect(mockSavingsApiService.verifySaving).not.toHaveBeenCalled();
     });
 
     it('renders the reversal right to left', () => {

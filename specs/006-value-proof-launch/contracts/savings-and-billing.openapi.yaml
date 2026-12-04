@@ -568,9 +568,8 @@ components:
         reversed_by: { type: string, format: uuid, description: Membership id. }
         reversed_at: { type: string, format: date-time }
         replaced_by_saving_id:
-          type: string
+          type: [string, 'null']
           format: uuid
-          nullable: true
           description: For `corrected`, the saving recorded for the same order line.
 
     ExportFormat:
