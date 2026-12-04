@@ -103,7 +103,7 @@ export class SessionService {
       if (event.key !== null && event.key !== ACCESS_TOKEN_KEY && event.key !== REFRESH_TOKEN_KEY) {
         return;
       }
-      this.zone.run(() => this.onStoredSessionChanged());
+      this.zone.run(() => this.onStoredSessionChanged(event));
     };
     this.zone.runOutsideAngular(() => {
       document.addEventListener('visibilitychange', onVisibilityChange);
@@ -251,9 +251,9 @@ export class SessionService {
         map((session) => {
           // Locked meanwhile (another session, or signed out): a late renewal never unlocks it.
           if (this.lockReason() !== null) throw new SessionSupersededError();
-          // Nothing readable to compare (a start with only a refresh token): the refresh token
-          // itself tells whether another session was stored meanwhile.
-          if (renews === null && this.refreshToken !== used) throw new SessionSupersededError();
+          // A start has no session of its own yet, and its two reads of storage may straddle
+          // another tab's sign-in: the refresh token it spent must still be the stored one.
+          if (this.owner === null && this.refreshToken !== used) throw new SessionSupersededError();
           // Another session was stored meanwhile (another person or workspace, or a sign-out):
           // this renewal must not overwrite it.
           if (!this.storedSessionIs(renews)) throw this.supersededFrom(renews);
@@ -429,8 +429,18 @@ export class SessionService {
   }
 
   /** Another tab wrote the tokens. */
-  private onStoredSessionChanged(): void {
+  private onStoredSessionChanged(event: StorageEvent): void {
     if (this.owner === null) return;
+    // The event carries the token written then: a session stored and replaced again before this
+    // tab ran (a switch away and back) still locks it.
+    if (
+      event.key === ACCESS_TOKEN_KEY &&
+      event.newValue !== null &&
+      tokenOwner(event.newValue) !== this.owner
+    ) {
+      this.lock('other-session');
+      return;
+    }
     if (!this.accessToken && !this.refreshToken) {
       // Signed out in another tab: nothing of this session may stay on screen, and nothing is
       // sent from here, even if a guarded page cancels the move or someone signs in again there.

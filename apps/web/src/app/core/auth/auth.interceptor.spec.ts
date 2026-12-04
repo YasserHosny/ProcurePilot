@@ -1047,6 +1047,55 @@ describe('another session on this browser (PPS-269)', () => {
     expect(localStorage.getItem('pp.refresh_token')).toBe('refresh-new-c');
   });
 
+  it('a start whose fallback restore fails stays signed out', async () => {
+    localStorage.setItem('pp.access_token', alice(-10));
+    localStorage.setItem('pp.refresh_token', 'refresh-a');
+    const restored = firstValueFrom(TestBed.runInInjectionContext(() => restoreSessionOnStartup()));
+    const refresh = backend.expectOne('/api/v1/auth/refresh');
+    otherTabStores(bob, 'refresh-b');
+    refresh.flush(session(alice(3600, 'a2'), 'refresh-a2'));
+
+    backend.expectOne('/api/v1/me').flush(null, { status: 503, statusText: 'Unavailable' });
+
+    expect(await restored).toBeNull();
+    expectSentWithoutToken('/api/v1/orders');
+  });
+
+  it('locks on a workspace switch away and back that this tab sees only afterwards', () => {
+    sessionService.adopt(session(alice(), 'refresh-a'));
+    const away = jwt(3600, 'away', 'tenant-b', 'user-1', 's1');
+    localStorage.setItem('pp.access_token', away);
+    localStorage.setItem('pp.access_token', alice(3600, 'back'));
+    // The queued event carries the value written then, though storage has moved on.
+    window.dispatchEvent(new StorageEvent('storage', { key: 'pp.access_token', newValue: away }));
+
+    expect(sessionService.superseded()).toBeTrue();
+  });
+
+  it('a start that renews one session\'s refresh token while another is stored does not adopt it', async () => {
+    // As read by a start that ran while another tab was storing its session.
+    localStorage.setItem('pp.access_token', jwt(-10, 'b-old', 'tenant-a', 'user-2'));
+    localStorage.setItem('pp.refresh_token', 'refresh-a');
+    const restored = firstValueFrom(TestBed.runInInjectionContext(() => restoreSessionOnStartup()));
+    const refresh = backend.expectOne('/api/v1/auth/refresh');
+    expect(refresh.request.body).toEqual({ refresh_token: 'refresh-a' });
+    otherTabStores(bob, 'refresh-b');
+
+    refresh.flush(session(alice(3600, 'a2'), 'refresh-a2'));
+    backend.expectOne('/api/v1/me').flush(session(bob, 'refresh-b').user);
+
+    expect(await restored).toBeNull();
+    expect(localStorage.getItem('pp.refresh_token')).toBe('refresh-b');
+  });
+
+  it('a start with nothing stored never clears storage', async () => {
+    const removed = spyOn(localStorage, 'removeItem').and.callThrough();
+
+    await firstValueFrom(TestBed.runInInjectionContext(() => restoreSessionOnStartup()));
+
+    expect(removed).not.toHaveBeenCalled();
+  });
+
   it('at startup, restores whoever signed in while this tab was renewing its stored session', async () => {
     localStorage.setItem('pp.access_token', alice(-10));
     localStorage.setItem('pp.refresh_token', 'refresh-a');

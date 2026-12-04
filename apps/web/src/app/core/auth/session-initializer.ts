@@ -24,8 +24,9 @@ export function restoreSessionOnStartup(): Observable<null> {
   const session = inject(SessionService);
 
   if (!session.accessToken && !session.refreshToken) {
-    // Starts signed out: a later sign-in in another tab doesn't sign this tab in (PPS-269).
-    session.logout();
+    // Starts signed out: a later sign-in in another tab doesn't sign this tab in, and one that
+    // lands right now isn't cleared (PPS-269).
+    session.leaveSignedOut();
     return of(null);
   }
 
@@ -35,7 +36,10 @@ export function restoreSessionOnStartup(): Observable<null> {
   const restoreCurrent = (): Observable<null> =>
     session.restore().pipe(
       map(() => null),
-      catchError(() => of(null)),
+      catchError(() => {
+        session.leaveSignedOut();
+        return of(null);
+      }),
     );
   const usedRefresh = !!session.refreshToken && session.accessTokenNeedsRefresh();
   const start: Observable<unknown> = usedRefresh ? session.refresh() : session.restore();

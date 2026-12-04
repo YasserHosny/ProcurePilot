@@ -405,6 +405,10 @@ main#main-content {
 
 // PPS-269: another tab holds the session; the page below is inert until the tab reloads.
 .session-superseded {
+  // Stays in view on a scrolled page: everything below it is inert.
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
   align-items: center;
   gap: 0.75rem;
