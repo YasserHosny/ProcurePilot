@@ -164,7 +164,19 @@
                       <mat-icon aria-hidden="true">check_circle</mat-icon>
                       <span>{{ 'accounting.bills.matched' | translate }}</span>
                     </span>
-                    @if (bill.purchase_record_id) {
+                    @if (bill.purchase_order_id && canOpenOrders()) {
+                      <a
+                        class="purchase-record-id"
+                        [routerLink]="['/orders', bill.purchase_order_id]"
+                        data-testid="matched-order-link"
+                      >
+                        {{ 'accounting.bills.matchedOrder' | translate: { number: bill.order_number } }}
+                      </a>
+                    } @else if (bill.purchase_order_id) {
+                      <span class="purchase-record-id" data-testid="matched-order">
+                        {{ 'accounting.bills.matchedOrder' | translate: { number: bill.order_number } }}
+                      </span>
+                    } @else if (bill.purchase_record_id) {
                       <span class="purchase-record-id" data-testid="purchase-record-id">
                         {{ 'accounting.bills.purchaseRecordId' | translate: { id: bill.purchase_record_id } }}
                       </span>

@@ -823,3 +823,24 @@
   it blocks a withdraw; cancelling reverses it like any other. `savings.saving_corrected` is audited
   against the order. A supplier bill already matched to the corrected purchase keeps that match, as
   after a cancel; PPS-253 covers both.
+- **Amended 2026-12-04 (PPS-253):** a supplier bill matches the **purchase order**, not one of its
+  purchase records. A bill is the supplier's total for the whole order, tax included (QuickBooks
+  `TotalAmt`, Xero `Total`), while this ADR records one purchase per line, net of tax, so a bill could
+  only ever match a single-line untaxed order. `purchase_bill_match` now links a bill to exactly one of
+  a `purchase_order` (compared on its `total_amount`, which is the sum of its lines' gross totals) or a
+  `purchase_record` recorded without an order; one match per order (migration `20261204100000`).
+  The matcher offers sent, uncancelled orders with no match on the order or on any of its records,
+  plus order-less records; the 14-day window uses the order date. Reconciliation flags an old
+  unmatched order once, not once per line, and checks a matched bill against the order's total.
+  Cancelling an order, or withdrawing it to draft, deletes its bill matches, including a line-level
+  one made before this change, in the same trigger-driven way as the savings reversal, and audits
+  `accounting.bill_match_ended` with what the match linked; the bill is unmatched and can match again
+  on the next sync. A correction (PPS-250) leaves the order's match alone: the order and its total
+  still stand. A match is refused for a void bill or an order not open for billing, and it waits
+  for an order status change in flight (a share lock on the order), so a cancel can't miss a match
+  made at the same moment. A bill the provider voids ends its automatic match (`bill_voided`).
+  Automatic matches are created and deleted only by the sync worker's session (no `member_role`
+  claim); before, a member's own token could create one, hiding the order from reconciliation, or
+  delete one with no audit (PPS-260 covers policies that trust the token's claims). Rejected: a status column on the match (the table is superseded by insert-then-delete,
+  never updated) and matching the order's net total (a bill always carries the tax). Existing
+  line-level matches stay as they are.

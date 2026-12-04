@@ -1,4 +1,10 @@
-"""SC-002 note: bills auto-match purchase records ≥90% (vs constitution product match ≥92%)."""
+"""SC-002 note: bills auto-match purchases ≥90% (vs constitution product match ≥92%).
+
+A bill is the supplier's total for a whole order, tax included (QuickBooks `TotalAmt`, Xero
+`Total`), so it matches a purchase order on the order's `total_amount`, which also includes tax.
+A purchase recorded without an order («Record outcome» with no order line) still matches on its
+own `total_paid_amount` (PPS-253).
+"""
 
 from __future__ import annotations
 
@@ -125,13 +131,13 @@ class MatchingService:
         tenant_id: UUID,
         bill_row: dict[str, Any],
     ) -> UUID | None:
-        """Query candidate purchase records for bill_row, select match, and persist match.
+        """Query candidate orders and order-less purchases for bill_row, select, and persist.
 
         Operates within the caller's tenant-scoped database session.
-        Returns the matched purchase_record_id if matched, otherwise None.
+        Returns the matched purchase_order_id or purchase_record_id if matched, otherwise None.
         """
         supplier_id = bill_row.get("matched_supplier_id")
-        if not supplier_id:
+        if not supplier_id or bill_row.get("provider_status") == "void":
             return None
 
         raw_bill_date = bill_row["bill_date"]
@@ -151,13 +157,43 @@ class MatchingService:
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 """
+                -- Orders the supplier has been sent and that aren't cancelled, with no match on
+                -- the order or on any of its purchase records (a match made before PPS-253).
+                select po.id,
+                       'order' as kind,
+                       po.total_amount as total_paid_amount,
+                       po.total_currency as total_paid_currency,
+                       po.order_date as purchase_date
+                from purchase_order po
+                where po.tenant_id = %(tenant_id)s
+                  and po.supplier_id = %(supplier_id)s
+                  and po.status in (
+                      'submitted', 'confirmed', 'partially_received', 'received', 'closed'
+                  )
+                  and not exists (
+                      select 1 from purchase_bill_match m
+                      where m.tenant_id = %(tenant_id)s and m.purchase_order_id = po.id
+                  )
+                  and not exists (
+                      select 1
+                      from purchase_bill_match m
+                      join purchase_record pr
+                        on pr.tenant_id = m.tenant_id and pr.id = m.purchase_record_id
+                      join purchase_order_line pol
+                        on pol.tenant_id = pr.tenant_id and pol.id = pr.purchase_order_line_id
+                      where m.tenant_id = %(tenant_id)s and pol.purchase_order_id = po.id
+                  )
+                union all
+                -- Purchases recorded without an order, matched one to one as before.
                 select pr.id,
+                       'purchase_record' as kind,
                        pr.total_paid_amount,
                        pr.total_paid_currency,
                        coalesce(pr.ordered_at, pr.recorded_at) as purchase_date
                 from current_purchase_record pr
                 where pr.tenant_id = %(tenant_id)s
                   and pr.supplier_id = %(supplier_id)s
+                  and pr.purchase_order_line_id is null
                   and not exists (
                       select 1 from purchase_bill_match m
                       where m.tenant_id = %(tenant_id)s
@@ -168,6 +204,7 @@ class MatchingService:
             )
             rows = cur.fetchall()
 
+        kinds = {UUID(str(r["id"])): str(r["kind"]) for r in rows}
         candidates: list[PurchaseRecordCandidate] = []
         for r in rows:
             raw_pdate = r["purchase_date"]
@@ -192,12 +229,32 @@ class MatchingService:
             return None
 
         synced_bill_id = UUID(str(bill_row["id"]))
-        with conn.cursor() as cur:
-            cur.execute(
-                """
+        try:
+            with conn.transaction(), conn.cursor() as cur:
+                self._insert_match(cur, tenant_id, synced_bill_id, matched_id, kinds[matched_id])
+        except psycopg.errors.CheckViolation as exc:
+            # The order was cancelled or withdrawn after the candidates were read
+            # (purchase_bill_match_guard_target waits for it and then refuses).
+            if exc.diag.constraint_name != "purchase_bill_match_target_open":
+                raise
+            return None
+
+        return matched_id
+
+    @staticmethod
+    def _insert_match(
+        cur: psycopg.Cursor[Any],
+        tenant_id: UUID,
+        synced_bill_id: UUID,
+        matched_id: UUID,
+        kind: str,
+    ) -> None:
+        cur.execute(
+            """
                 insert into purchase_bill_match (
                     tenant_id,
                     synced_bill_id,
+                    purchase_order_id,
                     purchase_record_id,
                     match_method,
                     matched_by,
@@ -205,17 +262,17 @@ class MatchingService:
                 ) values (
                     %(tenant_id)s,
                     %(synced_bill_id)s,
+                    %(purchase_order_id)s,
                     %(purchase_record_id)s,
                     'automatic',
                     null,
                     now()
                 )
                 """,
-                {
-                    "tenant_id": tenant_id,
-                    "synced_bill_id": synced_bill_id,
-                    "purchase_record_id": matched_id,
-                },
-            )
-
-        return matched_id
+            {
+                "tenant_id": tenant_id,
+                "synced_bill_id": synced_bill_id,
+                "purchase_order_id": matched_id if kind == "order" else None,
+                "purchase_record_id": matched_id if kind == "purchase_record" else None,
+            },
+        )

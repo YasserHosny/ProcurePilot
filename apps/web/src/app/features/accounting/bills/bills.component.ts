@@ -1,6 +1,6 @@
 import { NgClass } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, OnInit, inject, signal, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
@@ -18,6 +18,7 @@ import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { EMPTY, Subject } from 'rxjs';
 import { catchError, switchMap } from 'rxjs/operators';
 import { RoleDirective } from '../../../core/auth/role.directive';
+import { SessionService } from '../../../core/auth/session.service';
 import { CursorPager } from '../../../layout/list-pager/cursor-pager';
 import { ListPagerComponent } from '../../../layout/list-pager/list-pager.component';
 import { FormatDatePipe } from '../../../core/format/date.pipe';
@@ -60,7 +61,10 @@ export class BillsComponent implements OnInit {
   private readonly accountingApi = inject(AccountingApiService);
   private readonly snackBar = inject(MatSnackBar);
   private readonly translate = inject(TranslateService);
+  private readonly session = inject(SessionService);
 
+  /** The order page is for owners and buyers; anyone else gets the order number only. */
+  readonly canOpenOrders = computed<boolean>(() => this.session.hasRole('owner', 'buyer'));
   readonly isLoading = signal<boolean>(true);
   readonly isSyncing = signal<boolean>(false);
   readonly bills = signal<SyncedBill[]>([]);
