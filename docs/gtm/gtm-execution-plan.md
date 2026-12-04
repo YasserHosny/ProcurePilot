@@ -174,7 +174,7 @@ since the 2026-10-24 move; the old `PP` key is in brackets.
 | P-231 | PPS-258 | P-232 | PPS-259 | P-233 | PPS-260 |
 | P-234 | PPS-261 | P-238 | PPS-265 | | |
 | P-237 | PPS-264 | P-239 | PPS-266 | P-240 | PPS-267 |
-| P-241 | PPS-268 | P-242 | PPS-269 | | |
+| P-241 | PPS-268 | P-242 | PPS-269 | P-243 | PPS-270 |
 | P-160 | PPS-184 | P-161 | PPS-185 | P-162 | PPS-186 |
 | P-163 | PPS-187 | P-164 | PPS-188 | P-165 | PPS-189 |
 | P-166 | PPS-190 | P-167 | PPS-191 | P-168 | PPS-192 |
@@ -446,7 +446,8 @@ PR → CI → merge → link PR on the PPS task. Refs are in the GTM plan's curr
 | [x] P-239 | — | «Record outcome» toast says «1 purchase outcomes recorded.» for one line (PPS-250 live check 2026-12-03); P-187 fixed only the save button. Singular key in en + ar, Karma test in both languages. Small, web | — | — | **done 2026-12-04: PPS-266, successOne key (en + ar)** |
 | [x] P-240 | — | «Record outcome»: after a lost save response and a failed reload, an edited retry reuses the line's key and is confirmed with the originally saved figures; the Delivery Outcome selector stays live during a multi-line save, so lines of one submission can get different results (debate-review on PPS-266). Money-adjacent, not for Haiku lanes. Small | — | — | **done 2026-12-04: PPS-267, #663** |
 | [ ] P-241 | — | «Record outcome»: lines still queued in a multi-line save go out under another buyer's session if someone else signs in on the same browser mid-save (debate-review on PPS-267, predates it). Bind the batch to the member and workspace that started it. Money-adjacent, not for Haiku lanes. Small | — | — | In Review (PPS-268): the form's saves and the interceptor's replays are tied to the session that started them; session-wide part is P-242 |
-| [ ] P-242 | — | Web session with two people signed in on one browser: a tab keeps showing one person while its requests carry the other's token, and token refresh, a rejected refresh and a workspace switch aren't tied to the session that started them (debate-review on PPS-268; predates it, app-wide). One design across SessionService, the auth interceptor, startup and the switch. In-house. Medium | — | — | To Do (PPS-269) |
+| [ ] P-242 | — | Web session with two people signed in on one browser: a tab keeps showing one person while its requests carry the other's token, and token refresh, a rejected refresh and a workspace switch aren't tied to the session that started them (debate-review on PPS-268; predates it, app-wide). One design across SessionService, the auth interceptor, startup and the switch. In-house. Medium | — | — | In Review (PPS-269): each tab tied to its sign-in (person, workspace, session); locks with a notice when another tab takes over, goes to sign-in on a sign-out elsewhere; refresh, rejection, startup and switch bound to the session that started them; same-instant races are P-243 |
+| [ ] P-243 | — | Web session: same-instant races between tabs (the token pair is two localStorage keys): concurrent sign-ins can leave a mixed pair, a sign-out can delete a sign-in landing mid-way; coordinate writes with the Web Locks API and store the pair as one value (PPS-269 review round 6). In-house. Medium | — | — | To Do (PPS-270) |
 
 ### E — Pilot environment
 

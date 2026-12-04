@@ -11,7 +11,7 @@ import { Observable, catchError, switchMap, throwError } from 'rxjs';
 
 import { environment } from '../../../environments/environment';
 import { REBUILD_ON_REPLAY, SEND_SESSION_TOKEN } from './http-context';
-import { SessionService, refreshWasRejected, tokenOwner } from './session.service';
+import { SessionService, SessionSupersededError, refreshWasRejected, tokenOwner } from './session.service';
 
 /** Set on a request replayed after a refresh, so a second 401 signs out instead of looping. */
 const REPLAYED_AFTER_REFRESH = new HttpContextToken<boolean>(() => false);
@@ -52,17 +52,26 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
     // A server-issued upload target may opt in to the token, but its 401 still does not touch
     // the session.
     if (!isOwnApi(request.url)) {
-      const token = request.context.get(SEND_SESSION_TOKEN) ? session.accessToken : null;
+      const sendsToken = request.context.get(SEND_SESSION_TOKEN);
+      // An upload carrying the session token is held to the same rule as our API (PPS-269).
+      const token = sendsToken ? session.tokenToSend() : null;
+      if (sendsToken && !token) {
+        return throwError(() => new SessionSupersededError());
+      }
       return next(token ? request.clone({ setHeaders: { Authorization: `Bearer ${token}` } }) : request);
     }
-    const sentToken = session.accessToken;
+    // A locked tab (another session stored, or signed out) sends nobody's token: what it asks
+    // for goes out anonymously, so public calls (a password reset) work and the rest are refused
+    // by the server, without a refresh or a sign-out here (PPS-269).
+    const sentToken = session.tokenToSend();
+    const anonymous = sentToken === null && session.superseded();
     const authorised = sentToken
       ? request.clone({ setHeaders: { Authorization: `Bearer ${sentToken}` } })
       : request;
 
     return next(authorised).pipe(
       catchError((error: unknown) => {
-        if (!(error instanceof HttpErrorResponse) || error.status !== 401) {
+        if (!(error instanceof HttpErrorResponse) || error.status !== 401 || anonymous) {
           return throwError(() => error);
         }
         // Credential endpoints own their errors. In particular, a refresh 401 must reach
