@@ -73,6 +73,7 @@ export class ShellComponent implements OnInit {
   readonly member = this.session.currentMember;
   readonly tenant = this.session.tenant;
   readonly superseded = this.session.superseded;
+  readonly signedOutElsewhere = this.session.signedOutElsewhere;
   readonly currentLocale = this.i18n.currentLocale;
   readonly isRtl = this.i18n.isRtl;
   readonly supportMailto = `mailto:${environment.supportEmail}`;

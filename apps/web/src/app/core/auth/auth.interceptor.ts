@@ -52,7 +52,12 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
     // A server-issued upload target may opt in to the token, but its 401 still does not touch
     // the session.
     if (!isOwnApi(request.url)) {
-      const token = request.context.get(SEND_SESSION_TOKEN) ? session.accessToken : null;
+      const sendsToken = request.context.get(SEND_SESSION_TOKEN);
+      // An upload carrying the session token is held to the same rule as our API (PPS-269).
+      if (sendsToken && !session.holdsStoredSession()) {
+        return throwError(() => new SessionSupersededError());
+      }
+      const token = sendsToken ? session.accessToken : null;
       return next(token ? request.clone({ setHeaders: { Authorization: `Bearer ${token}` } }) : request);
     }
     // Another tab signed in as someone else or opened another workspace: nothing is sent from

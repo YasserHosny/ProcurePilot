@@ -1,4 +1,4 @@
-import { HttpClient, provideHttpClient, withInterceptors, withXhr } from '@angular/common/http';
+import { HttpClient, HttpContext, provideHttpClient, withInterceptors, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { Router } from '@angular/router';
@@ -7,6 +7,7 @@ import { firstValueFrom } from 'rxjs';
 import { ApiService } from '../api/api.service';
 import type { Session } from '../api/models';
 import { authInterceptor } from './auth.interceptor';
+import { SEND_SESSION_TOKEN } from './http-context';
 import { restoreSessionOnStartup } from './session-initializer';
 import { REFRESH_LEAD_MS, SessionService, SessionSupersededError } from './session.service';
 
@@ -742,6 +743,111 @@ describe('another session on this browser (PPS-269)', () => {
     expect(failed).toBeTrue();
     expect(localStorage.getItem('pp.refresh_token')).toBe('refresh-b');
   }));
+
+  it('at startup, restarts the restore when someone else signs in while /me is out', async () => {
+    localStorage.setItem('pp.access_token', alice());
+    localStorage.setItem('pp.refresh_token', 'refresh-a');
+    const restored = firstValueFrom(TestBed.runInInjectionContext(() => restoreSessionOnStartup()));
+    const first = backend.expectOne('/api/v1/me');
+    otherTabStores(bob, 'refresh-b');
+
+    first.flush(session(alice(), 'refresh-a').user);
+    const second = backend.expectOne('/api/v1/me');
+    expect(second.request.headers.get('Authorization')).toBe(`Bearer ${bob}`);
+    second.flush(session(bob, 'refresh-b').user);
+
+    expect(await restored).toBeNull();
+    http.get('/api/v1/orders').subscribe();
+    expect(backend.expectOne('/api/v1/orders').request.headers.get('Authorization')).toBe(`Bearer ${bob}`);
+  });
+
+  it('a locked tab sends no upload that carries the session token', () => {
+    sessionService.adopt(session(alice(), 'refresh-a'));
+    otherTabStores(bob, 'refresh-b');
+
+    let failed: unknown = null;
+    http
+      .put('https://storage.example.test/object', 'x', {
+        context: new HttpContext().set(SEND_SESSION_TOKEN, true),
+      })
+      .subscribe({ error: (e: unknown) => (failed = e) });
+
+    backend.expectNone('https://storage.example.test/object');
+    expect(failed).toEqual(jasmine.any(SessionSupersededError));
+  });
+
+  it('after a sign-out in another tab, sends nothing as whoever signs in there next', () => {
+    sessionService.adopt(session(alice(), 'refresh-a'));
+    otherTabStores(null, null);
+    otherTabStores(bob, 'refresh-b');
+
+    http.get('/api/v1/orders').subscribe({ error: () => undefined });
+
+    backend.expectNone('/api/v1/orders');
+  });
+
+  it('a waking tab does not spend the refresh token of a session it has not heard about yet', () => {
+    sessionService.adopt(session(alice(30), 'refresh-a'));
+    // Stored, but this tab's storage event has not run yet.
+    localStorage.setItem('pp.access_token', jwt(30, 'b', 'tenant-a', 'user-2'));
+    localStorage.setItem('pp.refresh_token', 'refresh-b');
+    spyOnProperty(document, 'visibilityState', 'get').and.returnValue('visible');
+
+    document.dispatchEvent(new Event('visibilitychange'));
+
+    backend.expectNone('/api/v1/auth/refresh');
+  });
+
+  it('stays locked when the original person is stored again', () => {
+    sessionService.adopt(session(alice(), 'refresh-a'));
+    otherTabStores(bob, 'refresh-b');
+    otherTabStores(alice(3600, 'a3'), 'refresh-a3');
+
+    http.get('/api/v1/orders').subscribe({ error: () => undefined });
+
+    backend.expectNone('/api/v1/orders');
+    expect(sessionService.superseded()).toBeTrue();
+  });
+
+  it('signing out of a locked tab leaves the other session stored', () => {
+    sessionService.adopt(session(alice(), 'refresh-a'));
+    otherTabStores(bob, 'refresh-b');
+
+    sessionService.logout();
+
+    expect(localStorage.getItem('pp.access_token')).toBe(bob);
+    expect(localStorage.getItem('pp.refresh_token')).toBe('refresh-b');
+    http.get('/api/v1/orders').subscribe({ error: () => undefined });
+    backend.expectNone('/api/v1/orders');
+  });
+
+  it('does not adopt a workspace switch that returns after someone else signed in', () => {
+    sessionService.adopt(session(alice(), 'refresh-a'));
+    let failed = false;
+    sessionService.switchWorkspace('tenant-b').subscribe({ error: () => (failed = true) });
+    const put = backend.expectOne('/api/v1/me/active-workspace');
+    otherTabStores(bob, 'refresh-b');
+
+    put.flush(session(jwt(3600, 'a-b', 'tenant-b', 'user-1'), 'refresh-a-b'));
+
+    expect(localStorage.getItem('pp.refresh_token')).toBe('refresh-b');
+    expect(failed).toBeTrue();
+  });
+
+  it('locks instead of moving on when a refresh comes back for another workspace', () => {
+    sessionService.adopt(session(alice(30), 'refresh-a'));
+    spyOnProperty(document, 'visibilityState', 'get').and.returnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    const otherWorkspace = jwt(3600, 'a-b', 'tenant-b', 'user-1');
+
+    backend.expectOne('/api/v1/auth/refresh').flush(session(otherWorkspace, 'refresh-a2'));
+
+    // Kept for the reload (the server's current session), but this tab sends nothing more.
+    expect(localStorage.getItem('pp.access_token')).toBe(otherWorkspace);
+    expect(sessionService.superseded()).toBeTrue();
+    http.get('/api/v1/orders').subscribe({ error: () => undefined });
+    backend.expectNone('/api/v1/orders');
+  });
 
   it('at startup, restores whoever signed in while this tab was renewing its stored session', async () => {
     localStorage.setItem('pp.access_token', alice(-10));

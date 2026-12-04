@@ -34,11 +34,13 @@ describe('ShellComponent account menu', () => {
   const tenant = signal<{ name: string } | null>(null);
   const userRole = signal('buyer');
   const superseded = signal(false);
+  const signedOutElsewhere = signal(false);
 
   beforeEach(async () => {
     tenant.set(null);
     userRole.set('buyer');
     superseded.set(false);
+    signedOutElsewhere.set(false);
     localStorage.removeItem('pp.sidebar.collapsed');
 
     const session = {
@@ -46,6 +48,7 @@ describe('ShellComponent account menu', () => {
       tenant,
       role: userRole,
       superseded,
+      signedOutElsewhere,
       workspaces: () => of({ items: [] }),
       logout: jasmine.createSpy('logout'),
     };
@@ -101,6 +104,14 @@ describe('ShellComponent account menu', () => {
       expect(
         (fixture.nativeElement as HTMLElement).querySelector('#main-content')?.hasAttribute('inert'),
       ).toBeTrue();
+    });
+
+    it('says so when this browser was signed out in another tab', () => {
+      superseded.set(true);
+      signedOutElsewhere.set(true);
+      fixture.detectChanges();
+
+      expect(banner()?.textContent).toContain('You signed out in another tab of this browser.');
     });
   });
 
@@ -604,6 +615,7 @@ describe('ShellComponent nested route landmarks (PPS-162 / H2)', () => {
       tenant: signal(null),
       role: signal('buyer'),
       superseded: signal(false),
+      signedOutElsewhere: signal(false),
       workspaces: () => of({ items: [] }),
       logout: jasmine.createSpy('logout'),
       hasRole: () => true,
