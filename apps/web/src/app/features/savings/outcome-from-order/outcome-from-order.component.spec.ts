@@ -8,6 +8,7 @@ import { type Observable, Subject, map, of, throwError } from 'rxjs';
 import enCatalog from '../../../../../../../packages/i18n/en.json';
 import arCatalog from '../../../../../../../packages/i18n/ar.json';
 
+import { SessionService } from '../../../core/auth/session.service';
 import { toLocalMidnightIso } from '../../../core/format/iso-date';
 import {
   type PurchaseOutcomeCreate,
@@ -19,6 +20,11 @@ import { OutcomeFromOrderComponent } from './outcome-from-order.component';
 
 const DIFFERS =
   'A line was already recorded with other figures, so what you entered for it was not saved. Open «View saving» on that line to see what was recorded.';
+
+/** A token for `sub` in workspace `tenant`, as the session stores it. */
+function tokenFor(sub: string, tenant = 'tenant-1'): string {
+  return `h.${btoa(JSON.stringify({ sub, tenant_id: tenant })).replace(/=+$/, '')}.s`;
+}
 
 /** What the API answers for a recorded outcome: the figures it stored, here the ones sent. */
 function recorded(body: PurchaseOutcomeCreate): Observable<PurchaseOutcomeCreated> {
@@ -35,6 +41,7 @@ describe('OutcomeFromOrderComponent', () => {
   let fixture: ComponentFixture<OutcomeFromOrderComponent>;
   let component: OutcomeFromOrderComponent;
   let api: jasmine.SpyObj<SavingsApiService>;
+  let storedToken: string | null;
 
   const prefill: PurchaseOutcomePrefill = {
     purchase_order_id: 'order-1',
@@ -86,6 +93,7 @@ describe('OutcomeFromOrderComponent', () => {
     ]);
     api.getPurchasePrefill.and.returnValue(of(prefill));
     api.recordPurchase.and.callFake(recorded);
+    storedToken = tokenFor('buyer-1');
 
     await TestBed.configureTestingModule({
       imports: [OutcomeFromOrderComponent],
@@ -94,6 +102,14 @@ describe('OutcomeFromOrderComponent', () => {
         provideNoopAnimations(),
         provideRouter([]),
         { provide: SavingsApiService, useValue: api },
+        {
+          provide: SessionService,
+          useValue: {
+            get accessToken() {
+              return storedToken;
+            },
+          },
+        },
         { provide: ActivatedRoute, useValue: { snapshot: { paramMap: { get: () => 'order-1' } } } },
       ],
     }).compileComponents();
@@ -626,6 +642,56 @@ describe('OutcomeFromOrderComponent', () => {
     component.submit();
 
     expect(component.errorMessage()).toContain('A saving on this order changed since the page was opened.');
+  });
+
+  // PPS-268: each request carries the token stored when it is sent, so a sign-in elsewhere on
+  // this browser would record the remaining lines as someone else.
+  it('stops sending lines when someone else signs in on this browser mid-save', () => {
+    TestBed.inject(TranslateService).setTranslation('en', enCatalog, true);
+    const second = { ...prefill.lines[0], purchase_order_line_id: 'line-3', line_number: 3 };
+    api.getPurchasePrefill.and.returnValue(of({ ...prefill, lines: [prefill.lines[0], second] }));
+    component.load();
+    const pending = new Subject<PurchaseOutcomeCreated>();
+    let calls = 0;
+    api.recordPurchase.and.callFake((body) => (calls++ === 0 ? pending : recorded(body)));
+    const navigate = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+    const loads = api.getPurchasePrefill.calls.count();
+    component.submit();
+    const body = api.recordPurchase.calls.mostRecent().args[0];
+
+    storedToken = tokenFor('buyer-2');
+    recorded(body).subscribe((value) => pending.next(value));
+    pending.complete();
+    fixture.detectChanges();
+
+    expect(api.recordPurchase).toHaveBeenCalledTimes(1);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(component.errorMessage()).toBe(
+      'You were signed in as someone else, or into another workspace, while saving. The lines marked below were not saved: sign in again and check this order.',
+    );
+    expect(api.getPurchasePrefill.calls.count()).toBe(loads);
+    expect(component.canSubmit()).toBeFalse();
+    const unsent = (fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="line-not-sent"]');
+    expect(unsent.length).toBe(1);
+  });
+
+  it('keeps saving across a token refresh for the same person', () => {
+    const second = { ...prefill.lines[0], purchase_order_line_id: 'line-3', line_number: 3 };
+    api.getPurchasePrefill.and.returnValue(of({ ...prefill, lines: [prefill.lines[0], second] }));
+    component.load();
+    const pending = new Subject<PurchaseOutcomeCreated>();
+    let calls = 0;
+    api.recordPurchase.and.callFake((body) => (calls++ === 0 ? pending : recorded(body)));
+    const navigate = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+    component.submit();
+    const body = api.recordPurchase.calls.mostRecent().args[0];
+
+    storedToken = `${tokenFor('buyer-1')}-refreshed`.replace('.s-refreshed', '.t');
+    recorded(body).subscribe((value) => pending.next(value));
+    pending.complete();
+
+    expect(api.recordPurchase).toHaveBeenCalledTimes(2);
+    expect(navigate).toHaveBeenCalledWith(['/savings']);
   });
 
   it('explains when a saving changed since the page was opened', () => {

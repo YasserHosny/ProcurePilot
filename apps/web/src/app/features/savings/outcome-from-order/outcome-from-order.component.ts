@@ -12,9 +12,10 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
-import { concatMap, from, tap, toArray } from 'rxjs';
+import { concatMap, defer, from, tap, throwError, toArray } from 'rxjs';
 
 import type { ApiError } from '../../../core/api/models';
+import { SessionService, tokenOwner } from '../../../core/auth/session.service';
 import { FormatService } from '../../../core/format/format.service';
 import { FormatMoneyPipe } from '../../../core/format/money.pipe';
 import { CurrencySymbolPipe } from '../../../core/format/currency-symbol.pipe';
@@ -32,6 +33,9 @@ import {
 
 const QUANTITY_PATTERN = /^\d+(\.\d{1,6})?$/;
 const AMOUNT_PATTERN = /^\d+(\.\d{1,4})?$/;
+
+/** The session changed under a save: the lines still queued were not sent (PPS-268). */
+class SessionChangedError extends Error {}
 
 export interface EditableOutcomeLine {
   readonly line: PurchaseOutcomePrefillLine;
@@ -77,6 +81,7 @@ export class OutcomeFromOrderComponent implements OnInit {
   private readonly translate = inject(TranslateService);
   private readonly format = inject(FormatService);
   private readonly snackBar = inject(MatSnackBar);
+  private readonly session = inject(SessionService);
   // Set when the buyer leaves the form: a save still running finishes every line, but doesn't
   // navigate or toast afterwards.
   private left = false;
@@ -96,6 +101,8 @@ export class OutcomeFromOrderComponent implements OnInit {
   // Lines whose save was answered with figures stored earlier (a replayed key), not the ones sent,
   // and the saving that answer named. Kept for the life of the page, across retries.
   readonly recordedDifferently = signal<ReadonlyMap<string, string | null>>(new Map());
+  // Lines a save stopped before sending because the session changed under it.
+  readonly notSent = signal<ReadonlySet<string>>(new Set());
   // Why the last save stopped (a saving that no longer counts, or other figures): kept in the
   // banner even if the reload that follows is refused.
   private explanation: string | null = null;
@@ -236,13 +243,25 @@ export class OutcomeFromOrderComponent implements OnInit {
     const differing = new Set<string>();
     // Lines answered with a saving that no longer counts: the order was cancelled meanwhile.
     let reversedSince = false;
+    // Each request carries the token stored when it is sent. Another sign-in on this browser, or a
+    // workspace switch, changes it: the lines still queued then stop rather than be recorded as
+    // someone else. A refresh for the same person keeps the same owner.
+    const owner = tokenOwner(this.session.accessToken);
+    const sent = new Set<string>();
+    this.notSent.set(new Set());
     from(selected)
       .pipe(
         concatMap((line) =>
-          this.savingsApi.recordPurchase(
-            this.payload(order, line, deliveryResult),
-            this.keyFor(line.line),
-          ).pipe(
+          defer(() => {
+            if (tokenOwner(this.session.accessToken) !== owner) {
+              return throwError(() => new SessionChangedError());
+            }
+            sent.add(line.line.purchase_order_line_id);
+            return this.savingsApi.recordPurchase(
+              this.payload(order, line, deliveryResult),
+              this.keyFor(line.line),
+            );
+          }).pipe(
             tap((created) => {
               if (created.saving_current === false) reversedSince = true;
               if (!this.recordedAsSent(line, created, deliveryResult)) {
@@ -283,6 +302,21 @@ export class OutcomeFromOrderComponent implements OnInit {
         error: (err: unknown) => {
           if (this.left) return;
           this.isSubmitting.set(false);
+          if (err instanceof SessionChangedError) {
+            // Not reloaded: that would run as whoever is signed in now. Saving stays off.
+            this.notSent.set(
+              new Set(
+                selected
+                  .map((edit) => edit.line.purchase_order_line_id)
+                  .filter((id) => !sent.has(id)),
+              ),
+            );
+            const warnings = this.saveExplanation(reversedSince, differing.size > 0);
+            const changed = this.translate.instant('savings.fromOrder.sessionChanged');
+            this.errorMessage.set(warnings ? `${warnings} ${changed}` : changed);
+            this.reloadRequired.set(true);
+            return;
+          }
           const saveError = this.messageFor(err, 'savings.fromOrder.saveError');
           const warnings = this.saveExplanation(reversedSince, differing.size > 0);
           // Kept whole, so a failed reload adds to it rather than replacing the reason.

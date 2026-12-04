@@ -11,9 +11,9 @@ import { restoreSessionOnStartup } from './session-initializer';
 import { REFRESH_LEAD_MS, SessionService } from './session.service';
 
 /** A JWT-shaped token whose payload carries `exp` (seconds). Signature is irrelevant client-side. */
-function jwt(expSecondsFromNow: number, marker = 'x', tenantId?: string): string {
+function jwt(expSecondsFromNow: number, marker = 'x', tenantId?: string, sub?: string): string {
   const exp = Math.floor(Date.now() / 1000) + expSecondsFromNow;
-  const payload = btoa(JSON.stringify({ exp, marker, tenant_id: tenantId }))
+  const payload = btoa(JSON.stringify({ exp, marker, tenant_id: tenantId, sub }))
     .replace(/\+/g, '-')
     .replace(/\//g, '_')
     .replace(/=+$/, '');
@@ -488,6 +488,19 @@ describe('authInterceptor token refresh (demo finding 29)', () => {
     expect(failed).toBeTrue();
     expect(sessionService.isAuthenticated()).toBeTrue();
     expect(navigate).not.toHaveBeenCalled();
+    sessionService.logout();
+  }));
+
+  // PPS-268: another person signing in on this browser (another tab) changes the stored token.
+  it('a 401 that lands after someone else signed in is not replayed as them', fakeAsync(() => {
+    sessionService.adopt(session(jwt(1800, 'a', 'tenant-a', 'user-1'), 'refresh-1'));
+    let failed = false;
+    http.post('/api/v1/orders', {}).subscribe({ error: () => (failed = true) });
+    const order = backend.expectOne('/api/v1/orders');
+    localStorage.setItem('pp.access_token', jwt(3600, 'b', 'tenant-a', 'user-2'));
+    order.flush(null, { status: 401, statusText: 'Unauthorized' });
+    backend.expectNone('/api/v1/orders');
+    expect(failed).toBeTrue();
     sessionService.logout();
   }));
 
