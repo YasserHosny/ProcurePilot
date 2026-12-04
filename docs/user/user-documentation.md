@@ -667,7 +667,7 @@ Reached from **Record Purchase** on any Smart Compare offer, or **+ Record Purch
 
 | # | Element | Description |
 |---|---------|-------------|
-| 1 | **Verification banner** | "Pending Verification" (amber, with a **Verify Saving** button) until an owner or buyer verifies it, after which it reads "Verified (Immutable)" (green, with a lock icon) and the record can no longer be edited or deleted. |
+| 1 | **Verification banner** | "Pending Verification" (amber, with a **Verify Saving** button) until an owner or buyer verifies it, after which it reads "Verified (Immutable)" (green, with a lock icon) and the record can no longer be edited or deleted. A saving that no longer counts shows instead why: "Reversed: order cancelled", "Reversed: order withdrawn" or "Reversed: corrected", with the date and the purchase order (a link for owners and buyers), and for a correction a link to the saving that replaced it. A reversed saving has no **Verify Saving** button, and its status reads "Reversed". |
 | 2 | **Saving Summary** | Net saving, actual vs. baseline total value, baseline unit price, baseline policy used, the purchase order the baseline came from (for "Last PO Price", linked), status, recorded/verified dates, and the calculation version. |
 | 3 | **Purchase Details** | The full purchase record as entered. |
 | 4 | **Calculation Snapshot** | The exact formula applied ("Baseline Value − Actual Paid = Net Saving") and the competing offers that were on the table at compare time — the full evidence chain from quotation → match → offer → purchase → saving. |

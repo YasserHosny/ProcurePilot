@@ -791,7 +791,9 @@
   below). New orders don't move the delivery score until PPS-251 scores
   delivery from receipts. Owners and buyers can still submit an order directly through the database
   API, which records no savings (PPS-252), and a supplier bill matched to a purchase that is later
-  reversed keeps its match (PPS-253). A reversed saving's evidence page still offers Verify (PPS-254).
+  reversed keeps its match (PPS-253, amendment below). A reversed saving's evidence page offered Verify
+  until PPS-254; it now shows the reversal (reason, date, order, and for a correction the saving that
+  replaced it).
 - **Amended 2026-12-03 (PPS-252):** the ledger tables are written only by the API. The new role
   `ledger_app` holds the writes on `purchase_order`, `purchase_order_line`, `purchase_record`,
   `saving_record` and `saving_reversal`. It is a member of `authenticated`, so every policy and trigger
