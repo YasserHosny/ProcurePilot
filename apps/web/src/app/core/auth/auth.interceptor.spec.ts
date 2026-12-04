@@ -1061,15 +1061,16 @@ describe('another session on this browser (PPS-269)', () => {
     expectSentWithoutToken('/api/v1/orders');
   });
 
-  it('locks on a workspace switch away and back that this tab sees only afterwards', () => {
+  it('an event queued from before this tab\'s own fresh sign-in does not lock it', () => {
     sessionService.adopt(session(alice(), 'refresh-a'));
-    const away = jwt(3600, 'away', 'tenant-b', 'user-1', 's1');
-    localStorage.setItem('pp.access_token', away);
-    localStorage.setItem('pp.access_token', alice(3600, 'back'));
-    // The queued event carries the value written then, though storage has moved on.
-    window.dispatchEvent(new StorageEvent('storage', { key: 'pp.access_token', newValue: away }));
+    sessionService.logout();
+    const fresh = alice(3600, 'fresh', 's9');
+    sessionService.adopt(session(fresh, 'refresh-fresh'));
 
-    expect(sessionService.superseded()).toBeTrue();
+    // Another tab's write from before, delivered only now; storage holds this tab's fresh session.
+    window.dispatchEvent(new StorageEvent('storage', { key: 'pp.access_token', newValue: bob }));
+
+    expect(sessionService.superseded()).toBeFalse();
   });
 
   it('a start that renews one session\'s refresh token while another is stored does not adopt it', async () => {

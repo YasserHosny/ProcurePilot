@@ -103,7 +103,7 @@ export class SessionService {
       if (event.key !== null && event.key !== ACCESS_TOKEN_KEY && event.key !== REFRESH_TOKEN_KEY) {
         return;
       }
-      this.zone.run(() => this.onStoredSessionChanged(event));
+      this.zone.run(() => this.onStoredSessionChanged());
     };
     this.zone.runOutsideAngular(() => {
       document.addEventListener('visibilitychange', onVisibilityChange);
@@ -429,18 +429,11 @@ export class SessionService {
   }
 
   /** Another tab wrote the tokens. */
-  private onStoredSessionChanged(event: StorageEvent): void {
+  // Reads storage as it is now, not the value each event carries: an event queued from before
+  // this tab's own sign-in must not lock it. A switch away and back that finished before this tab
+  // ran leaves the same sign-in in the same workspace stored, and the tab carries on.
+  private onStoredSessionChanged(): void {
     if (this.owner === null) return;
-    // The event carries the token written then: a session stored and replaced again before this
-    // tab ran (a switch away and back) still locks it.
-    if (
-      event.key === ACCESS_TOKEN_KEY &&
-      event.newValue !== null &&
-      tokenOwner(event.newValue) !== this.owner
-    ) {
-      this.lock('other-session');
-      return;
-    }
     if (!this.accessToken && !this.refreshToken) {
       // Signed out in another tab: nothing of this session may stay on screen, and nothing is
       // sent from here, even if a guarded page cancels the move or someone signs in again there.
