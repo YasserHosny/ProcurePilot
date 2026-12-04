@@ -2325,7 +2325,16 @@
       "noCompetingOffers": "لا توجد عروض منافسة مسجلة في سياق المقارنة.",
       "calculationCard": "لقطة بيانات الحساب",
       "formula": "المعادلة: قيمة خط الأساس − المبلغ المدفوع فعلياً = صافي التوفير",
-      "baselineSourceOrder": "أمر الشراء المرجعي"
+      "baselineSourceOrder": "أمر الشراء المرجعي",
+      "statusReversed": "مُلغى",
+      "reversal": {
+        "order_cancelled": "أُلغي التوفير: أُلغي أمر الشراء",
+        "order_withdrawn": "أُلغي التوفير: سُحب أمر الشراء",
+        "corrected": "أُلغي التوفير: صُحّح",
+        "on": "في {{date}}",
+        "notCounted": "لم يعد هذا التوفير يُحتسب في السجل أو التصدير أو التقارير.",
+        "viewReplacement": "عرض التوفير الذي حلّ محله"
+      }
     },
     "fromOrder": {
       "title": "تسجيل النتيجة — {{order}}",

@@ -1304,6 +1304,10 @@ Response:
   `match_decision`, `competing_offers`, and `calculation`.
 - `calculation` includes `baseline_policy`, nullable `baseline_value`, `actual_value`, nullable
   `delta`, `source_landed_cost_ids`, and `calculation_inputs`.
+- Nullable `reversal` (PPS-254): set when the saving no longer counts (ADR-029), with `reason`
+  (`order_cancelled`, `order_withdrawn` or `corrected`), `purchase_order_id`, `order_number`,
+  `reversed_by` (membership id), `reversed_at`, and for `corrected` the nullable
+  `replaced_by_saving_id`, the saving the correction recorded for the same order line.
 - Returns `404` when the saving record is not in the caller's workspace.
 
 Response:

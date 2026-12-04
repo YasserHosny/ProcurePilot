@@ -550,6 +550,27 @@ components:
               type: array
               items: { type: string, format: uuid }
             calculation_inputs: { type: object, additionalProperties: true }
+        reversal:
+          description: Set when the saving no longer counts (ADR-029, PPS-254).
+          oneOf:
+            - $ref: '#/components/schemas/SavingReversal'
+            - type: 'null'
+
+    SavingReversal:
+      type: object
+      required: [reason, purchase_order_id, order_number, reversed_by, reversed_at]
+      properties:
+        reason:
+          type: string
+          enum: [order_cancelled, order_withdrawn, corrected]
+        purchase_order_id: { type: string, format: uuid }
+        order_number: { type: string }
+        reversed_by: { type: string, format: uuid, description: Membership id. }
+        reversed_at: { type: string, format: date-time }
+        replaced_by_saving_id:
+          type: [string, 'null']
+          format: uuid
+          description: For `corrected`, the saving recorded for the same order line.
 
     ExportFormat:
       type: string

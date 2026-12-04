@@ -1332,6 +1332,17 @@ export interface SavingCalculationEvidence {
   readonly calculation_inputs?: Record<string, unknown>;
 }
 
+/** Why a saving no longer counts (ADR-029, PPS-254). */
+export interface SavingReversal {
+  readonly reason: 'order_cancelled' | 'order_withdrawn' | 'corrected';
+  readonly purchase_order_id: string;
+  readonly order_number: string;
+  readonly reversed_by: string;
+  readonly reversed_at: string;
+  /** For `corrected`: the saving the correction recorded for the same order line. */
+  readonly replaced_by_saving_id?: string | null;
+}
+
 export interface SavingEvidence {
   readonly saving_record: SavingRecord;
   readonly purchase_record: PurchaseRecord;
@@ -1339,6 +1350,7 @@ export interface SavingEvidence {
   readonly match_decision?: Record<string, unknown> | null;
   readonly competing_offers: readonly Record<string, unknown>[];
   readonly calculation: SavingCalculationEvidence;
+  readonly reversal?: SavingReversal | null;
 }
 
 export type ExportFormat = 'xlsx' | 'pdf' | 'csv';
