@@ -43,6 +43,10 @@ A scorecard that changes during the day is saved as a new snapshot, so offer com
 [#691](https://github.com/YasserHosny/ProcurePilot/pull/691)); checked live on 2026-12-05 in
 [`fixes-pps-276/`](fixes-pps-276/README.md).
 
+A delivery incident counts against the supplier that delivered the order, not the one that quoted (PPS-277,
+[#694](https://github.com/YasserHosny/ProcurePilot/pull/694)); checked live on 2026-12-05 in
+[`fixes-pps-277/`](fixes-pps-277/README.md).
+
 ## Flow at a glance
 
 The flow as it works on `main` today, not as it was recorded: matching reads the RFQ (spec 023), a split becomes
