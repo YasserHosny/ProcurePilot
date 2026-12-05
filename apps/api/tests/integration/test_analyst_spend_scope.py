@@ -113,10 +113,10 @@ def test_this_months_spend_leaves_out_last_months_orders(case: OrderCase) -> Non
     last_month = _ask(case, "How much did we spend last month?")
     all_time = _ask(case, "How much have we spent?")
 
-    assert this_month.startswith(f"{today:%B %Y}: ")
+    assert this_month.startswith(f"All suppliers · {today:%B %Y}: ")
     assert _spend(case, 1) in this_month
     assert _spend(case, 1) in last_month
-    assert all_time.startswith("All time: ")
+    assert all_time.startswith("All suppliers · All time: ")
     assert _spend(case, 2) in all_time
 
 

@@ -43,6 +43,10 @@ class IntentEntities(BaseModel):
 
     supplier_id: str | None = None
     product_id: str | None = None
+    # The supplier or product name as the question words it, matched to the workspace's own
+    # catalogue by the service (PPS-273); the model never sees the catalogue.
+    supplier_name: str | None = None
+    product_name: str | None = None
     date_range_start: str | None = None  # ISO-8601 date string or None
     date_range_end: str | None = None  # ISO-8601 date string or None
 
@@ -120,6 +124,8 @@ Return a JSON object with exactly this schema — no markdown fences, no comment
   "entities": {{
     "supplier_id": "<UUID string if a specific supplier is mentioned, or null>",
     "product_id": "<UUID string if a specific product is mentioned, or null>",
+    "supplier_name": "<the supplier's name exactly as the question writes it, or null>",
+    "product_name": "<the product's name exactly as the question writes it, or null>",
     "date_range_start": "<ISO-8601 date YYYY-MM-DD if a start date is mentioned, or null>",
     "date_range_end": "<ISO-8601 date YYYY-MM-DD if an end date is mentioned, or null>"
   }}

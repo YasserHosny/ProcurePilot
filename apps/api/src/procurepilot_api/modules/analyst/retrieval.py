@@ -102,6 +102,10 @@ class NoGroundingData:
         "currency_conflict",
         "unknown_identifier",
         "unsupported_category",
+        # The question names a supplier or product that fits several, or none (PPS-273): the
+        # explanation is the whole answer.
+        "ambiguous_name",
+        "name_not_found",
     ]
     explanation: str
     calculation_version: str = CALCULATION_VERSION
