@@ -153,8 +153,6 @@ class SupplierIqService:
             raise UnprocessableEntityError(details={"header": "Idempotency-Key is required"})
         if member.role not in {MemberRole.owner, MemberRole.buyer}:
             raise PermissionDeniedError()
-        window_end = _utc_now().date()
-        window_start = window_end - timedelta(days=DEFAULT_WINDOW_DAYS)
         generated = 0
         with _authenticated_db_with_failure_audit(
             self._settings, member, idempotency_key=idempotency_key
@@ -164,6 +162,10 @@ class SupplierIqService:
                     "select pg_advisory_xact_lock(hashtextextended(%s, 0))",
                     (f"{member.tenant_id}:{idempotency_key}",),
                 )
+            # The database's UTC date, not the API host's (PPS-280): offer comparison orders
+            # snapshots by window end first, v2 ones included.
+            window_end = _database_utc_date(conn)
+            window_start = window_end - timedelta(days=DEFAULT_WINDOW_DAYS)
             with conn.cursor() as cur:
                 cur.execute(
                     "select id from supplier where status in ('active', 'preferred') order by id"

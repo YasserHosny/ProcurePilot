@@ -285,7 +285,12 @@ def persist_snapshot(
     """Persist a v2 header, metrics, and typed evidence in the caller's transaction."""
     with conn.cursor() as cur:
         valid_from = result.window_end
-        computed_at = datetime.now(UTC)
+        # The database clock, as v1 snapshots use (PPS-276, PPS-280): offer comparison orders
+        # v1 and v2 snapshots together by it, whatever the API hosts' clocks say.
+        cur.execute("select clock_timestamp()")
+        clock = cur.fetchone()
+        assert clock is not None
+        computed_at = clock[0]
         result_json = result.model_dump(mode="json")
         cur.execute(
             """

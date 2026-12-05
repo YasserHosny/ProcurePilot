@@ -20,7 +20,7 @@ from integration.smart_compare_helpers import (
 )
 from procurepilot_api import db
 from procurepilot_api.errors import NotFoundError
-from procurepilot_api.modules.offers import supplier_iq
+from procurepilot_api.modules.offers import supplier_iq, supplier_iq_repository
 from procurepilot_api.modules.offers.supplier_iq import SupplierIqService
 
 psycopg = pytest.importorskip("psycopg")
@@ -423,3 +423,34 @@ def _snapshot_count(context: SmartCompareContext, supplier_id: UUID) -> int:
             )
             row = cur.fetchone()
     return int(row["snapshot_count"])
+
+
+def test_a_v2_recompute_on_a_host_clock_a_day_ahead_uses_the_database_date(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PPS-280 (review D1): offer comparison reads v2 snapshots too, so a v2 recompute's window
+    end and computed_at come from the database clock as well."""
+    settings = settings_for_test_db(monkeypatch)
+    ahead = datetime.now(UTC) + timedelta(days=1)
+    monkeypatch.setattr(supplier_iq, "_utc_now", lambda: ahead)
+    monkeypatch.setattr(supplier_iq_repository, "datetime", _ClockAhead, raising=False)
+    with committed_smart_context("supplier-iq-v2-host-ahead") as context:
+        SupplierIqService(settings).recompute_all(member=context.member, idempotency_key=uuid4())
+        with db.connect(TEST_DATABASE_URL) as conn:
+            rows = conn.execute(
+                "select window_end, computed_at from supplier_scorecard_snapshot "
+                "where tenant_id = %s and rule_version = 'supplier-scorecard-v2'",
+                (context.workspace.tenant_id,),
+            ).fetchall()
+        assert rows
+        for window_end, computed_at in rows:
+            assert window_end == _database_utc_date()
+            assert computed_at < ahead - timedelta(hours=12)
+
+
+class _ClockAhead(datetime):
+    """`datetime` with `now` a day ahead, for the module that saves v2 snapshots."""
+
+    @classmethod
+    def now(cls, tz: object = None) -> datetime:  # type: ignore[override]
+        return datetime.now(UTC) + timedelta(days=1)

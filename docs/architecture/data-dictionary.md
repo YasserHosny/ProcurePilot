@@ -1737,7 +1737,8 @@ fingerprint differs from the latest snapshot of the same supplier, window and ru
 changes nothing writes none; a score that changes back is saved again. Refreshes of one supplier are
 serialised by an advisory lock; each reads all its evidence in one statement after taking it, and is
 timed (`computed_at`) by the database clock read with that evidence. The window ends on the database's UTC
-date, also read under the lock (PPS-280), so an API host's clock can't move it. Rows without a fingerprint keep window uniqueness. All snapshot
+date, also read under the lock (PPS-280), so an API host's clock can't move it. A v2 recompute likewise takes its
+window end and `computed_at` from the database clock. Rows without a fingerprint keep window uniqueness. All snapshot
 history is append-only.
 
 ### `SupplierScorecardMetric`
