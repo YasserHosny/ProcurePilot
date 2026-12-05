@@ -338,8 +338,10 @@ def persist_snapshot(
         row = cur.fetchone()
         if row is None:
             cur.execute(
-                "select id from supplier_scorecard_snapshot where source_fingerprint = %s",
-                (result.source_fingerprint,),
+                "select id from supplier_scorecard_snapshot "
+                "where tenant_id = %s and source_fingerprint = %s "
+                "and rule_version = 'supplier-scorecard-v2'",
+                (member.tenant_id, result.source_fingerprint),
             )
             existing = cur.fetchone()
             if existing is None:

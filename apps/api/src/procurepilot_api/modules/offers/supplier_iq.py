@@ -688,9 +688,10 @@ def _persist_snapshot(
     member: CurrentMember,
     scorecard: SupplierScorecard,
 ) -> None:
-    """Append the scorecard unless the latest snapshot of its supplier, window and rule is the
-    same. A score that changes and changes back is saved again, so the latest snapshot, which
-    offer comparison reads, is always the current score. The caller holds the refresh lock."""
+    """Append the scorecard unless the latest fingerprinted snapshot of its supplier, window and
+    rule is the same (a row without one, from the API before PPS-276, doesn't count). A score that
+    changes and changes back is saved again, so the latest snapshot, which offer comparison reads,
+    is always the current score. The caller holds the refresh lock."""
     with conn.cursor() as cur:
         cur.execute("savepoint supplier_iq_snapshot")
         try:
@@ -719,7 +720,8 @@ def _persist_snapshot(
                     and latest.window_start = %(window_start)s
                     and latest.window_end = %(window_end)s
                     and latest.rule_version = %(rule_version)s
-                  order by latest.computed_at desc, latest.id desc
+                  order by latest.source_fingerprint is null, latest.computed_at desc,
+                           latest.id desc
                   limit 1
                 )
                 """,
