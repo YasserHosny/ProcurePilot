@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 from procurepilot_api.modules.offers.delivery_scoring import score_deliveries
 
 TODAY = date(2026, 12, 5)
+ZERO_SCORE = Decimal("0")
 
 
 def _order(
@@ -143,3 +144,60 @@ def test_a_purchase_recorded_outside_an_order_keeps_its_outcome() -> None:
     still_open = {**manual, "id": uuid4(), "delivery_result": "ordered"}
 
     assert _scores([], purchases=[manual, still_open]) == {purchase_id: Decimal("1")}
+
+
+def test_an_open_undated_order_with_an_outcome_recorded_on_its_line_is_scored() -> None:
+    # Review F1: «Record outcome» on a submitted order leaves it open; its outcome still counts.
+    line = uuid4()
+    order_id, orders = _order(due=None, lines={line: "4"})
+    purchase = {
+        "id": uuid4(),
+        "purchase_order_id": order_id,
+        "purchase_order_line_id": line,
+        "delivery_result": "delivered",
+    }
+    assert _scores(orders, purchases=[purchase]) == {order_id: Decimal("1")}
+
+
+def test_a_receipt_dated_after_today_is_not_counted_yet() -> None:
+    # Review F2: a receipt dated tomorrow doesn't earn credit, or make an undated order due, today.
+    line = uuid4()
+    order_id, orders = _order(due=None, status="received", lines={line: "4"})
+    tomorrow = date(2026, 12, 6)
+    assert _scores(orders, [_receipt(order_id, line, "4", tomorrow)]) == {}
+
+    late_line = uuid4()
+    overdue_id, overdue = _order(due=date(2026, 12, 1), lines={late_line: "4"})
+    receipts = [
+        _receipt(overdue_id, late_line, "2", TODAY),
+        _receipt(overdue_id, late_line, "2", tomorrow),
+    ]
+    assert _scores(overdue, receipts) == {overdue_id: ZERO_SCORE}
+
+
+def test_an_order_with_several_disputed_lines_is_one_disputed_delivery() -> None:
+    # Review F3: the dispute alert counts disputed deliveries over the same scored set.
+    lines = [uuid4(), uuid4()]
+    order_id, orders = _order(due=date(2026, 12, 1), lines={line: "1" for line in lines})
+    purchases = [
+        {
+            "id": uuid4(),
+            "purchase_order_id": order_id,
+            "purchase_order_line_id": line,
+            "delivery_result": "disputed",
+        }
+        for line in lines
+    ]
+    standalone = {
+        "id": uuid4(),
+        "purchase_order_id": None,
+        "purchase_order_line_id": None,
+        "delivery_result": "disputed",
+    }
+    scored = score_deliveries(
+        orders=orders, receipts=[], purchases=[*purchases, standalone], today=TODAY
+    )
+    assert sorted((d.kind, d.disputed) for d in scored) == [
+        ("purchase_order", True),
+        ("purchase_record", True),
+    ]

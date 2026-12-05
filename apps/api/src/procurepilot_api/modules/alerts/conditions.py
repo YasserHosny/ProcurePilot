@@ -696,29 +696,17 @@ def _get_supplier_quality_stats(
     with _authenticated_db(settings, member) as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             # The deliveries Supplier IQ scores (PPS-251): orders from their receipts, purchases
-            # recorded by hand from their outcome. Disputes are still recorded outcomes.
-            sample_count = len(
-                load_scored_deliveries(
-                    conn,
-                    supplier_id=supplier_id,
-                    window_start=window_start,
-                    window_end=today + timedelta(days=1),
-                    today=today,
-                )
+            # recorded by hand from their outcome. A delivery counts as disputed once, however
+            # many of its lines are, so the rate stays within the same set.
+            deliveries = load_scored_deliveries(
+                conn,
+                supplier_id=supplier_id,
+                window_start=window_start,
+                window_end=today + timedelta(days=1),
+                today=today,
             )
-            cur.execute(
-                """
-                select count(*) as dispute_count
-                from current_purchase_record
-                where supplier_id = %s
-                  and recorded_at >= %s
-                  and recorded_at <= %s
-                  and delivery_result = 'disputed'
-                """,
-                (supplier_id, window_start, today),
-            )
-            purchases = cur.fetchone()
-            dispute_count = int(purchases["dispute_count"]) if purchases else 0
+            sample_count = len(deliveries)
+            dispute_count = sum(1 for delivery in deliveries if delivery.disputed)
 
             cur.execute(
                 """

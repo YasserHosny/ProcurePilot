@@ -4,18 +4,19 @@ Orders are created and submitted through the orders service (so their purchases 
 «ordered», ADR-029); receipts are inserted as the table owner, as a fixture.
 """
 
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
 
 import pytest
 
 from integration.catalogue_helpers import TEST_DATABASE_URL
-from integration.test_saving_on_submit import OrderCase, case  # noqa: F401  (fixture)
+from integration.test_saving_on_submit import OrderCase, _outcome, case  # noqa: F401  (fixture)
 from procurepilot_api import db
 from procurepilot_api.modules.alerts.conditions import _get_supplier_quality_stats
 from procurepilot_api.modules.offers.delivery_scoring import load_scored_deliveries
 from procurepilot_api.modules.offers.service import _authenticated_db
+from procurepilot_api.modules.offers.supplier_iq import _load_source_data, calculate_scorecard
 
 pytestmark = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_URL not set")
 
@@ -52,29 +53,68 @@ def _receive(case: OrderCase, order_id: UUID, share: Decimal, on: date) -> None:
         conn.commit()
 
 
+def _dispute_on_its_line(case: OrderCase, order_id: UUID) -> None:  # noqa: F811
+    """«Record outcome» on the order's line, as orders from before ADR-029 got their outcome."""
+    [line] = case.savings.purchase_prefill(member=case.member, purchase_order_id=order_id).lines
+    payload = _outcome(line, quantity="4", total="48.00").model_copy(
+        update={"delivery_result": "disputed"}
+    )
+    _, created = case.savings.record_purchase(
+        member=case.member, payload=payload, idempotency_key=uuid4()
+    )
+    assert created
+
+
 def test_receipts_score_orders_for_supplier_iq_and_the_dispute_alert(case: OrderCase) -> None:  # noqa: F811
+    with db.connect(TEST_DATABASE_URL or "") as conn:  # room for three orders on the request
+        conn.execute(
+            "update purchase_request_line set quantity = 15 where id = %s",
+            (case.payload.lines[0].source_request_line_id,),
+        )
+        conn.commit()
     case.payload = case.payload.model_copy(update={"expected_delivery_date": DUE})
     in_full, short = case.create(), case.create()
     case.submit(in_full)
     case.submit(short)
     _receive(case, in_full, Decimal("1"), DUE)
     _receive(case, short, Decimal("0.5"), DUE)
+    # Open, undated, no receipts: scored from the outcome recorded on its line (review F1).
+    case.payload = case.payload.model_copy(update={"expected_delivery_date": None})
+    disputed = case.create()
+    case.submit(disputed)
+    _dispute_on_its_line(case, disputed)
     supplier_id = case.payload.supplier_id
+    today = datetime.now(UTC)
 
     with _authenticated_db(case.savings._settings, case.member) as conn:
         scored = load_scored_deliveries(
             conn,
             supplier_id=supplier_id,
             window_start=date(2026, 6, 1),
-            window_end=date(2027, 1, 1),
-            today=date(2026, 12, 5),
+            window_end=today.date() + timedelta(days=1),
+            today=today.date(),
+        )
+        source_data = _load_source_data(
+            conn, supplier_id=supplier_id, window_start=date(2026, 6, 1), window_end=today.date()
         )
 
-    assert {delivery.id: delivery.score for delivery in scored} == {
-        in_full: Decimal("1"),
-        short: Decimal("0.5"),
+    assert {delivery.id: (delivery.score, delivery.disputed) for delivery in scored} == {
+        in_full: (Decimal("1"), False),
+        short: (Decimal("0.5"), False),
+        disputed: (Decimal("0"), True),
     }
+    # The scorecard loads its own rows (review F6).
+    scorecard = calculate_scorecard(
+        supplier_id=supplier_id,
+        window_start=date(2026, 6, 1),
+        window_end=today.date(),
+        computed_at=today,
+        source_data=source_data,
+    )
+    fulfilment = scorecard.metrics["fulfilment_rate"]
+    assert (fulfilment.value, fulfilment.sample_count) == ("0.5000", 3)
+
     stats = _get_supplier_quality_stats(case.savings._settings, case.member, supplier_id)
     assert stats is not None
-    _dispute_rate, _quality, _incidents, sample_count = stats
-    assert sample_count == 2
+    dispute_rate, _quality, _incidents, sample_count = stats
+    assert (dispute_rate, sample_count) == (Decimal(1) / Decimal(3), 3)

@@ -6,13 +6,15 @@ longer how a delivery gets its outcome. Delivery is scored from delivery receipt
 - An order earns the share of its ordered quantity received by its expected date, averaged over
   its lines (a line's share is capped at 1). A receipt after the expected date counts as not
   received.
-- An order is scored once it is due (expected date before today) or received/closed; an open
-  order without an expected date, or not yet due, is not.
-- An order with no receipts at all keeps any delivery outcome recorded by hand on its lines
-  (orders from before PPS-247).
+- Only receipts dated today or earlier count; a receipt dated later doesn't count yet.
+- An order is scored once it is due (expected date before today), closed, or received by a
+  receipt dated today or earlier; an open order without an expected date, or not yet due, is not.
+- An order with no receipts keeps any delivery outcome recorded by hand on its lines (orders from
+  before PPS-247), whatever its status or expected date: a person settled it.
 - A purchase recorded by hand outside any order keeps its recorded outcome.
 
-Supplier IQ's fulfilment and quality metrics and the supplier dispute alert all count this set.
+Supplier IQ's fulfilment and quality metrics and the supplier dispute alert all count this set. A
+delivery is disputed when its recorded outcome, or one recorded on any of its order's lines, is.
 """
 
 from __future__ import annotations
@@ -30,7 +32,6 @@ from psycopg.rows import dict_row
 
 ONE = Decimal("1")
 ZERO = Decimal("0")
-DONE_STATUSES = frozenset({"received", "closed"})
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,7 @@ class ScoredDelivery:
     kind: Literal["purchase_order", "purchase_record"]
     id: UUID
     score: Decimal
+    disputed: bool = False
 
 
 def recorded_outcome_score(result: str) -> Decimal:
@@ -73,6 +75,8 @@ def score_deliveries(
     received: dict[UUID, list[tuple[Decimal, date]]] = defaultdict(list)
     has_receipts: set[UUID] = set()
     for row in receipts:
+        if row["receipt_date"] > today:
+            continue
         has_receipts.add(row["purchase_order_id"])
         received[row["purchase_order_line_id"]].append(
             (Decimal(str(row["received_quantity"])), row["receipt_date"])
@@ -87,31 +91,40 @@ def score_deliveries(
         order_id = row.get("purchase_order_id")
         if order_id is None:
             scored.append(
-                ScoredDelivery("purchase_record", row["id"], recorded_outcome_score(result))
+                ScoredDelivery(
+                    "purchase_record",
+                    row["id"],
+                    recorded_outcome_score(result),
+                    disputed=result == "disputed",
+                )
             )
         else:
             recorded[order_id].append(result)
 
     for order_id, header in headers.items():
         due = header.get("expected_delivery_date")
-        done = str(header.get("status")) in DONE_STATUSES
-        if not done and (due is None or due >= today):
-            continue
+        status = str(header.get("status"))
         order_lines = [(line_id, qty) for line_id, qty in lines[order_id] if qty > 0]
         if not order_lines:
             continue
-        if order_id not in has_receipts and recorded[order_id]:
-            outcomes = recorded[order_id]
+        outcomes = recorded[order_id]
+        if order_id not in has_receipts and outcomes:
             score = sum(map(recorded_outcome_score, outcomes), ZERO) / Decimal(len(outcomes))
         else:
+            overdue = due is not None and due < today
+            arrived = status == "closed" or (status == "received" and order_id in has_receipts)
+            if not (overdue or arrived):
+                continue
             shares = []
             for line_id, ordered in order_lines:
-                arrived = sum(
+                on_time = sum(
                     (qty for qty, on in received[line_id] if due is None or on <= due), ZERO
                 )
-                shares.append(min(ONE, arrived / ordered))
+                shares.append(min(ONE, on_time / ordered))
             score = sum(shares, ZERO) / Decimal(len(shares))
-        scored.append(ScoredDelivery("purchase_order", order_id, score))
+        scored.append(
+            ScoredDelivery("purchase_order", order_id, score, disputed="disputed" in outcomes)
+        )
     return scored
 
 
@@ -128,6 +141,8 @@ where po.supplier_id = %(supplier_id)s
 order by po.order_date, po.id, pol.line_number
 """
 
+# Not filtered on status: the scorer only reads receipts of the orders ORDERS_SQL returned, and an
+# order cancelled between the two reads must keep its receipts rather than score as unreceived.
 RECEIPTS_SQL = """
 select drl.purchase_order_id, drl.purchase_order_line_id, drl.received_quantity, dr.receipt_date
 from delivery_receipt_line drl
@@ -138,7 +153,6 @@ join purchase_order po
 where po.supplier_id = %(supplier_id)s
   and po.order_date >= %(window_start)s
   and po.order_date < %(window_end)s
-  and po.status not in ('draft', 'cancelled')
 order by dr.receipt_date, drl.id
 """
 
