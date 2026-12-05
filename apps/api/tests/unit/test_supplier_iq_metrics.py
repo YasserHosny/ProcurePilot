@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import dataclasses
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
+from procurepilot_api.modules.offers.delivery_scoring import DeliverySources
 from procurepilot_api.modules.offers.supplier_iq import (
     SUPPLIER_RISK_RULE_VERSION,
     SUPPLIER_SCORECARD_RULE_VERSION,
@@ -41,6 +43,8 @@ def test_supplier_iq_metrics_are_deterministic_and_evidence_backed() -> None:
         "market_landed_cost": 3,
         "saving_record": 2,
         "tenant_saving_record": 4,
+        "purchase_order": 0,
+        "delivery_receipt_line": 0,
     }
 
 
@@ -72,6 +76,60 @@ def test_open_orders_count_toward_spend_but_not_delivery_or_quality() -> None:
     assert scorecard.metrics["spend_exposure"].sample_count == 5
 
 
+def test_receipts_score_delivery_without_record_outcome() -> None:
+    """PPS-251: an order submitted since PPS-247 is recorded as «ordered»; its receipt, not
+    «Record outcome», now scores the delivery. In full raises the rate, short lowers it."""
+    supplier_id = uuid4()
+    now = datetime(2026, 9, 13, 12, tzinfo=UTC)
+
+    def with_order(received: str) -> SupplierIqSourceData:
+        source = _source_data(now)
+        order_id, line_id = uuid4(), uuid4()
+        # Its purchase, recorded on submit, is still «ordered»: nobody recorded an outcome.
+        ordered = {
+            **_purchase("ordered", "10.0000", now - timedelta(days=13)),
+            "purchase_order_id": order_id,
+            "purchase_order_line_id": line_id,
+        }
+        delivery = DeliverySources(
+            orders=[
+                {
+                    "id": order_id,
+                    "expected_delivery_date": date(2026, 9, 1),
+                    "status": "received" if received == "10" else "partially_received",
+                    "line_id": line_id,
+                    "ordered_quantity": Decimal("10"),
+                }
+            ],
+            receipts=[
+                {
+                    "id": uuid4(),
+                    "purchase_order_id": order_id,
+                    "purchase_order_line_id": line_id,
+                    "received_quantity": Decimal(received),
+                    "receipt_date": date(2026, 9, 1),
+                }
+            ],
+            purchases=[*source.purchase_records, ordered],
+        )
+        return dataclasses.replace(source, delivery=delivery)
+
+    def fulfilment(source: SupplierIqSourceData) -> tuple[str | None, int]:
+        metric = calculate_scorecard(
+            supplier_id=supplier_id,
+            window_start=date(2026, 3, 17),
+            window_end=date(2026, 9, 13),
+            computed_at=now,
+            source_data=source,
+        ).metrics["fulfilment_rate"]
+        return metric.value, metric.sample_count
+
+    # The three recorded outcomes alone: (1 + 0.5 + 0) / 3.
+    assert fulfilment(_source_data(now)) == ("0.5000", 3)
+    assert fulfilment(with_order("10")) == ("0.6250", 4)
+    assert fulfilment(with_order("5")) == ("0.5000", 4)
+
+
 def test_supplier_iq_sparse_evidence_is_explicit() -> None:
     supplier_id = uuid4()
     now = datetime(2026, 9, 13, 12, tzinfo=UTC)
@@ -82,9 +140,7 @@ def test_supplier_iq_sparse_evidence_is_explicit() -> None:
         computed_at=now,
         source_data=SupplierIqSourceData(
             purchase_records=[_purchase("delivered", "12.0000", now - timedelta(days=3))],
-            tenant_purchase_records=[
-                _purchase("delivered", "12.0000", now - timedelta(days=3))
-            ],
+            tenant_purchase_records=[_purchase("delivered", "12.0000", now - timedelta(days=3))],
             quality_issues=[],
             landed_costs=[],
             market_landed_costs=[],
@@ -134,9 +190,7 @@ def test_v1_scorecard_attaches_latest_v2_detail_without_losing_compatibility() -
                     "insufficient_evidence": False,
                     "excluded_counts": {"cancelled": 1},
                     "source_ids": [source_id],
-                    "source_refs": [
-                        {"source_id": source_id, "source_kind": "purchase_order"}
-                    ],
+                    "source_refs": [{"source_id": source_id, "source_kind": "purchase_order"}],
                     "window_start": date(2026, 3, 24),
                     "split_date": date(2026, 6, 22),
                     "window_end": date(2026, 9, 20),
@@ -262,3 +316,59 @@ def _saving(delta: str, recorded_at: datetime) -> dict[str, object]:
 def _row(**values: object) -> dict[str, object]:
     fingerprint = repr(sorted((key, str(value)) for key, value in values.items()))
     return {"id": uuid5(NAMESPACE_URL, fingerprint), **values}
+
+
+def test_delivery_is_scored_as_of_the_window_end() -> None:
+    """Review round 3, F3: computed just after midnight, the scorecard still scores delivery as
+    of its window end, the date its sources were loaded for."""
+    order_id, line_id = uuid4(), uuid4()
+    source = dataclasses.replace(
+        _source_data(datetime(2026, 9, 13, 12, tzinfo=UTC)),
+        delivery=DeliverySources(
+            orders=[
+                {
+                    "id": order_id,
+                    "expected_delivery_date": date(2026, 9, 13),
+                    "status": "submitted",
+                    "line_id": line_id,
+                    "ordered_quantity": Decimal("10"),
+                }
+            ]
+        ),
+    )
+    scorecard = calculate_scorecard(
+        supplier_id=uuid4(),
+        window_start=date(2026, 3, 13),
+        window_end=date(2026, 9, 13),
+        computed_at=datetime(2026, 9, 14, 0, 0, 1, tzinfo=UTC),
+        source_data=source,
+    )
+    assert order_id not in scorecard.metrics["fulfilment_rate"].source_ids
+
+
+def test_a_receipt_dated_after_the_window_end_is_not_counted_as_analysed() -> None:
+    """Review round 4, F4: source_counts names only the receipt lines the scorer read."""
+    order_id, line_id = uuid4(), uuid4()
+    receipt = {
+        "id": uuid4(),
+        "purchase_order_id": order_id,
+        "purchase_order_line_id": line_id,
+        "received_quantity": Decimal("10"),
+    }
+    source = dataclasses.replace(
+        _source_data(datetime(2026, 9, 13, 12, tzinfo=UTC)),
+        delivery=DeliverySources(
+            receipts=[
+                {**receipt, "receipt_date": date(2026, 9, 13)},
+                {**receipt, "id": uuid4(), "receipt_date": date(2026, 9, 14)},
+            ]
+        ),
+    )
+    scorecard = calculate_scorecard(
+        supplier_id=uuid4(),
+        window_start=date(2026, 3, 13),
+        window_end=date(2026, 9, 13),
+        computed_at=datetime(2026, 9, 13, 12, tzinfo=UTC),
+        source_data=source,
+    )
+    assert scorecard.source_counts["delivery_receipt_line"] == 1
