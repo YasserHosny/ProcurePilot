@@ -347,7 +347,9 @@ def calculate_scorecard(
         "saving_record": len(source_data.saving_records),
         "tenant_saving_record": len(source_data.tenant_saving_records),
         "purchase_order": len({row["id"] for row in delivery.orders}),
-        "delivery_receipt_line": len(delivery.receipts),
+        "delivery_receipt_line": sum(
+            1 for row in delivery.receipts if row["receipt_date"] <= window_end
+        ),
     }
     insufficient_evidence = any(metric.insufficient_evidence for metric in metrics.values())
     return SupplierScorecard(

@@ -20,7 +20,12 @@ from procurepilot_api.modules.offers.supplier_iq import _load_source_data, calcu
 
 pytestmark = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_URL not set")
 
-DUE = date(2026, 10, 5)
+# Relative to today, so the alert's live 180-day lookback always covers the scenario.
+TODAY = datetime.now(UTC).date()
+WINDOW_START = TODAY - timedelta(days=180)
+PLACED = TODAY - timedelta(days=60)
+DUE = TODAY - timedelta(days=40)
+BEFORE_WINDOW = TODAY - timedelta(days=300)
 
 
 def _receive(case: OrderCase, order_id: UUID, share: Decimal, on: date) -> None:  # noqa: F811
@@ -65,14 +70,28 @@ def _dispute_on_its_line(case: OrderCase, order_id: UUID) -> None:  # noqa: F811
     assert created
 
 
-def test_receipts_score_orders_for_supplier_iq_and_the_dispute_alert(case: OrderCase) -> None:  # noqa: F811
-    with db.connect(TEST_DATABASE_URL or "") as conn:  # room for three orders on the request
+def _backdate_outcomes(order_id: UUID, recorded_at: date) -> None:
+    """Move the order's outcomes back in time, as the table owner (a fixture)."""
+    with db.connect(TEST_DATABASE_URL or "") as conn:
+        conn.execute("set session_replication_role = replica")
         conn.execute(
-            "update purchase_request_line set quantity = 15 where id = %s",
+            "update purchase_record set recorded_at = %s where purchase_order_line_id in "
+            "(select id from purchase_order_line where purchase_order_id = %s)",
+            (recorded_at, order_id),
+        )
+        conn.commit()
+
+
+def test_receipts_score_orders_for_supplier_iq_and_the_dispute_alert(case: OrderCase) -> None:  # noqa: F811
+    with db.connect(TEST_DATABASE_URL or "") as conn:  # room for four orders on the request
+        conn.execute(
+            "update purchase_request_line set quantity = 25 where id = %s",
             (case.payload.lines[0].source_request_line_id,),
         )
         conn.commit()
-    case.payload = case.payload.model_copy(update={"expected_delivery_date": DUE})
+    case.payload = case.payload.model_copy(
+        update={"expected_delivery_date": DUE, "order_date": PLACED}
+    )
     in_full, short = case.create(), case.create()
     case.submit(in_full)
     case.submit(short)
@@ -81,41 +100,52 @@ def test_receipts_score_orders_for_supplier_iq_and_the_dispute_alert(case: Order
     # Open, undated, no receipts: scored from the outcome recorded on its line (review F1).
     # Placed before the window, its outcome recorded in it (review round 2, F2).
     case.payload = case.payload.model_copy(
-        update={"expected_delivery_date": None, "order_date": date(2026, 1, 5)}
+        update={"expected_delivery_date": None, "order_date": BEFORE_WINDOW}
     )
     disputed = case.create()
     case.submit(disputed)
     _dispute_on_its_line(case, disputed)
+    # Placed before the window and received in it; its line's dispute was recorded before the
+    # window and still stands (review round 4, F1 and F2).
+    case.payload = case.payload.model_copy(
+        update={"expected_delivery_date": DUE, "order_date": BEFORE_WINDOW}
+    )
+    older = case.create()
+    case.submit(older)
+    _dispute_on_its_line(case, older)
+    _backdate_outcomes(older, BEFORE_WINDOW)
+    _receive(case, older, Decimal("1"), DUE)
     supplier_id = case.payload.supplier_id
-    today = datetime.now(UTC)
+    now = datetime.now(UTC)
 
     with _authenticated_db(case.savings._settings, case.member) as conn:
         scored = load_scored_deliveries(
             conn,
             supplier_id=supplier_id,
-            window_start=date(2026, 6, 1),
-            window_end=today.date() + timedelta(days=1),
-            today=today.date(),
+            window_start=WINDOW_START,
+            window_end=TODAY + timedelta(days=1),
+            today=TODAY,
         )
         source_data = _load_source_data(
-            conn, supplier_id=supplier_id, window_start=date(2026, 6, 1), window_end=today.date()
+            conn, supplier_id=supplier_id, window_start=WINDOW_START, window_end=TODAY
         )
 
     assert {delivery.id: (delivery.score, delivery.disputed) for delivery in scored} == {
         in_full: (Decimal("1"), False),
         short: (Decimal("0.5"), False),
         disputed: (Decimal("0"), True),
+        older: (Decimal("1"), True),
     }
     # The scorecard loads its own rows (review F6).
     scorecard = calculate_scorecard(
         supplier_id=supplier_id,
-        window_start=date(2026, 6, 1),
-        window_end=today.date(),
-        computed_at=today,
+        window_start=WINDOW_START,
+        window_end=TODAY,
+        computed_at=now,
         source_data=source_data,
     )
     fulfilment = scorecard.metrics["fulfilment_rate"]
-    assert (fulfilment.value, fulfilment.sample_count) == ("0.5000", 3)
+    assert (fulfilment.value, fulfilment.sample_count) == ("0.6250", 4)
 
     # A quality issue reported today counts, as today's deliveries do (review round 3, F2).
     with db.connect(TEST_DATABASE_URL or "") as conn:
@@ -131,4 +161,4 @@ def test_receipts_score_orders_for_supplier_iq_and_the_dispute_alert(case: Order
     stats = _get_supplier_quality_stats(case.savings._settings, case.member, supplier_id)
     assert stats is not None
     dispute_rate, _quality, incidents, sample_count = stats
-    assert (dispute_rate, incidents, sample_count) == (Decimal(1) / Decimal(3), 1, 3)
+    assert (dispute_rate, incidents, sample_count) == (Decimal("0.5"), 1, 4)

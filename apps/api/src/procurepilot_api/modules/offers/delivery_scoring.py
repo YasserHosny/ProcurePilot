@@ -10,8 +10,9 @@ longer how a delivery gets its outcome. Delivery is scored from delivery receipt
 - An order is scored once it is due (expected date before today) or all of it has arrived by
   receipts dated today or earlier; otherwise it isn't scored yet, whatever its status.
 - An order with no receipts keeps any delivery outcome recorded by hand on its lines (orders from
-  before PPS-247), whatever its status or expected date: a person settled it. Such an order counts
-  in the window its outcome was recorded in, even when it was placed before it.
+  before PPS-247), whatever its status or expected date: a person settled it.
+- An order belongs to a window when it was placed, was due or had a receipt in it, or an outcome on
+  one of its lines was recorded in it.
 - A purchase recorded by hand outside any order keeps its recorded outcome.
 
 Supplier IQ's fulfilment and quality metrics and the supplier dispute alert all count this set. A
@@ -155,9 +156,10 @@ def score_deliveries(
 
 # One statement, so orders, receipts and outcomes come from one snapshot: a receipt or a cancel
 # committed between separate reads could otherwise drop or misscore an order. An order counts when
-# it was placed in the window, or when an outcome on one of its lines was recorded in it.
+# it was placed, was due, or had a receipt in the window, or when an outcome on one of its lines was
+# recorded in it; then all its receipts and its lines' current outcomes up to the window end count.
 DELIVERY_SOURCES_SQL = """
-with purchases as (
+with window_purchases as (
   select pr.id, pol.purchase_order_id, pr.purchase_order_line_id,
          pr.delivery_result::text as delivery_result
   from current_purchase_record pr
@@ -174,11 +176,31 @@ orders as (
     and po.status not in ('draft', 'cancelled')
     and (
       (po.order_date >= %(window_start)s and po.order_date < %(window_end)s)
+      or (po.expected_delivery_date >= %(window_start)s
+          and po.expected_delivery_date < %(window_end)s)
+      or exists (
+        select 1 from delivery_receipt dr
+        where dr.tenant_id = po.tenant_id and dr.purchase_order_id = po.id
+          and dr.receipt_date >= %(window_start)s and dr.receipt_date < %(window_end)s
+      )
       or po.id in (
-        select purchase_order_id from purchases
+        select purchase_order_id from window_purchases
         where purchase_order_id is not null and delivery_result <> 'ordered'
       )
     )
+),
+purchases as (
+  select id, purchase_order_id, purchase_order_line_id, delivery_result
+  from window_purchases
+  where purchase_order_id is null
+  union all
+  select pr.id, o.id, pr.purchase_order_line_id, pr.delivery_result::text
+  from orders o
+  join purchase_order_line pol
+    on pol.tenant_id = o.tenant_id and pol.purchase_order_id = o.id
+  join current_purchase_record pr
+    on pr.tenant_id = pol.tenant_id and pr.purchase_order_line_id = pol.id
+  where pr.recorded_at < %(window_end)s
 )
 select
   (select coalesce(jsonb_agg(jsonb_build_object(

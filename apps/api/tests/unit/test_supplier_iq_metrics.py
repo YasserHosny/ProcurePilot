@@ -344,3 +344,31 @@ def test_delivery_is_scored_as_of_the_window_end() -> None:
         source_data=source,
     )
     assert order_id not in scorecard.metrics["fulfilment_rate"].source_ids
+
+
+def test_a_receipt_dated_after_the_window_end_is_not_counted_as_analysed() -> None:
+    """Review round 4, F4: source_counts names only the receipt lines the scorer read."""
+    order_id, line_id = uuid4(), uuid4()
+    receipt = {
+        "id": uuid4(),
+        "purchase_order_id": order_id,
+        "purchase_order_line_id": line_id,
+        "received_quantity": Decimal("10"),
+    }
+    source = dataclasses.replace(
+        _source_data(datetime(2026, 9, 13, 12, tzinfo=UTC)),
+        delivery=DeliverySources(
+            receipts=[
+                {**receipt, "receipt_date": date(2026, 9, 13)},
+                {**receipt, "id": uuid4(), "receipt_date": date(2026, 9, 14)},
+            ]
+        ),
+    )
+    scorecard = calculate_scorecard(
+        supplier_id=uuid4(),
+        window_start=date(2026, 3, 13),
+        window_end=date(2026, 9, 13),
+        computed_at=datetime(2026, 9, 13, 12, tzinfo=UTC),
+        source_data=source,
+    )
+    assert scorecard.source_counts["delivery_receipt_line"] == 1

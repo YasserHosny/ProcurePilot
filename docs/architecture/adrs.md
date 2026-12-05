@@ -860,11 +860,12 @@
   fully received by receipts dated today or earlier, whatever its status (a later-dated receipt can
   already have made it received or closed); cancelled and draft orders are not. An order with no
   receipts keeps the outcomes recorded by hand on its lines (orders from before this ADR), whatever
-  its status or date, and counts in the window its outcome was recorded in; a purchase recorded by
-  hand outside any order keeps its recorded outcome. Orders, receipts and outcomes are read in one
-  statement (one snapshot), and the scorecard's evidence names each order with the receipt lines or
-  purchase records its score came from. The scorecard scores as of its window end. Supplier IQ's
-  fulfilment rate and quality sample, and the supplier dispute alert, all count this set
-  (`offers/delivery_scoring.py`): a delivery is disputed once if its outcome, or one recorded on any
-  of its order's lines, is `disputed`, so the dispute rate can't pass 100%. Scorecard rule
-  `supplier-scorecard-v1.1`.
+  its status or date; a purchase recorded by hand outside any order keeps its recorded outcome. An
+  order belongs to a window when it was placed, was due or had a receipt in it, or an outcome on one
+  of its lines was recorded in it; then all its receipts and its lines' current outcomes up to the
+  window end count. Orders, receipts and outcomes are read in one statement (one snapshot), and the
+  scorecard's evidence names each order with the receipt lines or purchase records its score came
+  from. The scorecard scores as of its window end. Supplier IQ's fulfilment rate and quality sample,
+  and the supplier dispute alert, all count this set (`offers/delivery_scoring.py`): a delivery is
+  disputed once if its outcome, or one recorded on any of its order's lines, is `disputed`, so the
+  dispute rate can't pass 100%. Scorecard rule `supplier-scorecard-v1.1`.
