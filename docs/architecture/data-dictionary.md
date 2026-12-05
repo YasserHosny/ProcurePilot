@@ -132,10 +132,14 @@ Constraints and access:
 | `trace_id` | text | Optional correlation id matching the error envelope |
 | `occurred_at` | timestamptz | Required occurrence timestamp; default `now()` |
 
-`AuditEvent` is append-only. Authenticated users can select and insert tenant-scoped rows through
-RLS; no update or delete policy exists, update/delete privileges are revoked, and the service role
-is granted only select/insert. Pre-authentication or refused events are written through the
-`record_audit_event` security-definer function. The `audit_event_webhook_delivery` trigger
+`AuditEvent` is append-only. Authenticated users can select tenant-scoped rows through RLS; no
+update or delete policy exists, update/delete privileges are revoked, and the service role is
+granted only select/insert. Since `20261206100000` (PPS-259) `authenticated` cannot insert directly:
+every event is written through the `record_audit_event` security-definer function, which binds the
+actor for a member's session (a token with a `sub`): an omitted `actor_membership_id` is the
+caller's live membership and an omitted `actor_email` the caller's own, and a different one is
+refused. Worker and service sessions record their own actor or none. `check_privileges.py` check 7
+fails on a client INSERT. The `audit_event_webhook_delivery` trigger
 (`20260920000002`) runs after insert and queues a `webhook_delivery` row for each active matching
 `webhook_subscription`; it never changes the event.
 
