@@ -1730,7 +1730,8 @@ with one too: a hash of the computed scorecard (rule, supplier, window, every me
 and source ids, the risk score and source counts; not `computed_at`). It appends a row whenever the
 fingerprint differs from the latest snapshot of the same supplier, window and rule. A view that
 changes nothing writes none; a score that changes back is saved again. Refreshes of one supplier are
-serialised by an advisory lock. Rows without a fingerprint keep window uniqueness. All snapshot
+serialised by an advisory lock; each reads all its evidence in one statement after taking it, and is
+timed (`computed_at`) by the database clock read with that evidence. Rows without a fingerprint keep window uniqueness. All snapshot
 history is append-only.
 
 ### `SupplierScorecardMetric`

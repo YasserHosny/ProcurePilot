@@ -227,7 +227,8 @@ select
 _UUID_FIELDS = ("id", "line_id", "purchase_order_id", "purchase_order_line_id")
 
 
-def _from_json(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+def rows_from_json(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Delivery source rows read as JSON, with their ids, dates and quantities typed again."""
     parsed = []
     for row in rows:
         row = dict(row)
@@ -255,9 +256,9 @@ def load_delivery_sources(
         row = cur.fetchone()
     assert row is not None
     return DeliverySources(
-        orders=_from_json(row["orders"]),
-        receipts=_from_json(row["receipts"]),
-        purchases=_from_json(row["purchases"]),
+        orders=rows_from_json(row["orders"]),
+        receipts=rows_from_json(row["receipts"]),
+        purchases=rows_from_json(row["purchases"]),
     )
 
 
