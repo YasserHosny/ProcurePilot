@@ -73,7 +73,10 @@ jobs:
               | sort -t$'\t' -k1,1 -k2,2nr | awk -F'\t' '!seen[$1]++ { print $3 }')
             if [ -n "$jobs" ]; then sampled=$((sampled + 1)); fi
             for job in $jobs; do
-              gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job/logs" > "$RUNNER_TEMP/logs/$run-$job.log"
+              # Job logs carry ANSI colour codes; current gh refuses to write them without this
+              # flag (from-logs strips them itself).
+              gh api --allow-escape-sequences "repos/$GITHUB_REPOSITORY/actions/jobs/$job/logs" \
+                > "$RUNNER_TEMP/logs/$run-$job.log"
             done
           done
           count=$(find "$RUNNER_TEMP/logs" -name '*.log' | wc -l)
