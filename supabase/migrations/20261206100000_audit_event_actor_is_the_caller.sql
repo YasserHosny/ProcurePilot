@@ -11,7 +11,8 @@
 -- 2. For a member's session (a token with a `sub`), record_audit_event binds the actor: an omitted
 --    actor_membership_id is the caller's live membership (current_membership_id()) and an omitted
 --    actor_email the caller's own (the token's email claim, else the membership's); a given one
---    that isn't the caller's is refused. Worker and service sessions (no `sub`) pass their own actor
+--    that is none of the caller's addresses (the token's, the sign-in account's in auth.users, the
+--    membership's) is refused. Worker and service sessions (no `sub`) pass their own actor
 --    or none, as before.
 --
 -- Not changed: reads (every member reads the workspace's log), the tenant checks, append-only
@@ -40,6 +41,7 @@ declare
   ));
   caller_membership uuid;
   caller_email text;
+  account_email text;
   actor_membership uuid := p_actor_membership_id;
   actor_email text := p_actor_email;
   new_id bigint;
@@ -64,6 +66,7 @@ begin
   if current_user_id() is not null then
     caller_membership := current_membership_id();
     select lower(m.email) into caller_email from membership m where m.id = caller_membership;
+    select lower(u.email) into account_email from auth.users u where u.id = current_user_id();
     if p_actor_membership_id is not null
        and p_actor_membership_id is distinct from caller_membership then
       raise exception 'an audit event''s actor must be the member recording it'
@@ -71,7 +74,8 @@ begin
     end if;
     if p_actor_email is not null
        and lower(p_actor_email) is distinct from claim_email
-       and lower(p_actor_email) is distinct from caller_email then
+       and lower(p_actor_email) is distinct from caller_email
+       and lower(p_actor_email) is distinct from account_email then
       raise exception 'an audit event''s actor email must be the member recording it'
         using errcode = 'insufficient_privilege';
     end if;

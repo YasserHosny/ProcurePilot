@@ -4724,3 +4724,20 @@ def test_a_worker_session_still_records_events_without_an_actor(
         cur.execute("reset role")
         assert _actor_of(cur, event_id) == (None, "accounting-sync@procurepilot.local")
         conn.rollback()
+
+
+def test_a_member_may_record_under_their_current_sign_in_email(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """The API's own sessions carry no email claim; a member who changed their sign-in address
+    since joining still records under it."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        user_id, _membership, claims = _member(cur, alpha, role="buyer")
+        cur.execute(
+            "update auth.users set email = 'renamed@example.test' where id = %s", (user_id,)
+        )
+        _act_with_claims(cur, claims)
+        cur.execute(_RECORD, (alpha.tenant_id, None, "Renamed@example.test"))
+        assert cur.fetchone()[0] is not None
+        conn.rollback()
