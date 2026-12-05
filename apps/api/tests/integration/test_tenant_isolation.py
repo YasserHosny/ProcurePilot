@@ -4936,9 +4936,10 @@ def test_retrying_a_removal_orphans_cost_centres_left_unflagged(
     with conn.cursor() as cur:
         _user, buyer, _claims = _member(cur, alpha, role="buyer")
         cost_centre_id = _cost_centre_owned_by(cur, alpha, buyer)
-        cur.execute("alter table membership disable trigger membership_removal_orphans_cost_centres")
+        trigger = "membership_removal_orphans_cost_centres"
+        cur.execute(f"alter table membership disable trigger {trigger}")
         cur.execute("update membership set status = 'removed' where id = %s", (buyer,))
-        cur.execute("alter table membership enable trigger membership_removal_orphans_cost_centres")
+        cur.execute(f"alter table membership enable trigger {trigger}")
         assert _is_orphaned(cur, cost_centre_id) is False
         act_as(cur, alpha)
         cur.execute("update membership set status = 'removed' where id = %s", (buyer,))
