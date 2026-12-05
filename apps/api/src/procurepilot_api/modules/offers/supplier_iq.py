@@ -611,6 +611,33 @@ def _fetch_rows(
         return [dict(row) for row in cur.fetchall()]
 
 
+_FINGERPRINT_FIELDS = frozenset(
+    {
+        "supplier_id",
+        "window_start",
+        "window_end",
+        "metrics",
+        "risk_score",
+        "source_counts",
+        "confidence",
+        "insufficient_evidence",
+        "rule_version",
+    }
+)
+
+
+def scorecard_fingerprint(scorecard: SupplierScorecard) -> str:
+    """What a snapshot is unique by (PPS-276): the scorecard's content, not when it was computed.
+    A view that changes nothing writes no new snapshot; one that changes anything a reader sees
+    does."""
+    content = scorecard.model_dump(mode="json", include=set(_FINGERPRINT_FIELDS))
+    for metric in content["metrics"].values():
+        metric["source_ids"] = sorted(metric["source_ids"])
+    return hashlib.sha256(
+        json.dumps(content, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
 def _persist_snapshot(
     conn: psycopg.Connection,
     *,
@@ -632,9 +659,10 @@ def _persist_snapshot(
                   risk_score,
                   source_counts,
                   computed_at,
-                  computed_by_membership_id
+                  computed_by_membership_id,
+                  source_fingerprint
                 )
-                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 on conflict do nothing
                 """,
                 (
@@ -653,6 +681,7 @@ def _persist_snapshot(
                     Jsonb(scorecard.source_counts),
                     scorecard.computed_at,
                     member.membership_id,
+                    scorecard_fingerprint(scorecard),
                 ),
             )
         except psycopg.Error:
