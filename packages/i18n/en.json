@@ -154,6 +154,7 @@
       "invitationForbiddenTitle": "Platform Invitation Refused",
       "invitationForbiddenMessage": "The provided invitation token is missing, expired, spent, or revoked. Workspace creation requires a valid platform invitation.",
       "defaultErrorTitle": "Workspace Creation Failed",
+      "sessionNotStored": "Your workspace was created, but this browser couldn't keep you signed in. Sign in to continue.",
       "showPassword": "Show password",
       "hidePassword": "Hide password"
     },
@@ -182,6 +183,7 @@
       "invalidOrExpiredTitle": "Invitation Refused",
       "invalidOrExpiredMessage": "This invitation is missing, expired, revoked, or addressed to another email address.",
       "defaultErrorTitle": "Unable to Accept Invitation",
+      "sessionNotStored": "The invitation was accepted, but this browser couldn't keep you signed in. Sign in to continue.",
       "genericError": "Unable to accept invitation. Please check your connection and try again.",
       "backToSignIn": "Back to sign in",
       "showPassword": "Show password",

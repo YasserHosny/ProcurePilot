@@ -378,8 +378,10 @@ export class SessionService {
           return this.api.setActiveWorkspace(tenantId, this.refreshToken ?? '', context);
         }),
         switchMap((s) => {
-          if (this.inFlightWorkspace === request) this.inFlightWorkspace = null;
+          // Still in flight until stored: a refresh asked meanwhile joins it rather than spending
+          // the refresh token the switch has just replaced.
           return this.sessionLock.run(() => {
+            if (this.inFlightWorkspace === request) this.inFlightWorkspace = null;
             // Someone else was stored while the switch was out, or this tab signed out and in
             // again: theirs stays.
             if (this.signOuts !== askedBefore || !this.holdsStoredSession()) {
@@ -409,24 +411,21 @@ export class SessionService {
   logout(): void {
     // Only this tab's own session may be removed from storage: one another tab stored, even one
     // this tab hasn't heard about yet, stays.
-    const heldOwner = this.owner;
     const ownsStorage =
       this.lockReason() === null &&
-      (heldOwner === null || tokenOwner(this.accessToken) === heldOwner);
+      (this.owner === null || tokenOwner(this.accessToken) === this.owner);
     const seen = this.storedSnapshot();
     this.forgetSession();
     if (ownsStorage) {
       // Removed under the session lock, after checking again: a session another tab stored while
       // this waited for the lock stays (PPS-270). With no session of its own (a start), every key
       // must be as it was, including the previous version's.
+      // Exactly as seen: even the same session renewed by another tab meanwhile (a sign-out
+      // after a refused refresh, while that tab's refresh succeeded) stays.
       const removeIfOurs = (): void => {
         if (this.pendingSignOut !== removeIfOurs) return;
         this.pendingSignOut = null;
-        const stillOurs =
-          heldOwner === null
-            ? this.storedSnapshot() === seen
-            : tokenOwner(this.accessToken) === heldOwner;
-        if (stillOurs) this.removeStored();
+        if (this.storedSnapshot() === seen) this.removeStored();
       };
       this.pendingSignOut = removeIfOurs;
       this.sessionLock.run(removeIfOurs).subscribe();

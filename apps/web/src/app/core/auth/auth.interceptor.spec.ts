@@ -1310,6 +1310,41 @@ describe('the session lock across tabs (PPS-270)', () => {
     expect(localStorage.getItem('pp.refresh_token')).toBe('refresh-b');
   });
 
+  it('a sign-out leaves a newer pair of the same session stored while it waited', async () => {
+    // E.g. the automatic sign-out after a refused refresh, while another tab renewed the session.
+    sessionService.adopt(session(alice, 'refresh-a'));
+    const otherTab = await anotherTabHoldsTheLock();
+
+    sessionService.logout();
+    const renewed = jwt(3600, 'a2', 'tenant-a', 'user-1', 's1');
+    storePair(renewed, 'refresh-a2');
+    otherTab.release();
+    await otherTab.done;
+    await settle();
+
+    expect(storedPair()).toEqual({ access_token: renewed, refresh_token: 'refresh-a2' });
+  });
+
+  it('a refresh asked while a switch waits to store its session joins the switch', async () => {
+    sessionService.adopt(session(alice, 'refresh-a'));
+    let switched = false;
+    sessionService.switchWorkspace('tenant-b').subscribe(() => (switched = true));
+    const put = backend.expectOne('/api/v1/me/active-workspace');
+    const otherTab = await anotherTabHoldsTheLock();
+    const inB = jwt(3600, 'a-b', 'tenant-b', 'user-1', 's1');
+    put.flush(session(inB, 'refresh-a-b'));
+    await settleWhileHeld();
+
+    sessionService.refresh().subscribe();
+
+    backend.expectNone('/api/v1/auth/refresh');
+    otherTab.release();
+    await otherTab.done;
+    await settle();
+    expect(switched).toBeTrue();
+    expect(storedPair()).toEqual({ access_token: inB, refresh_token: 'refresh-a-b' });
+  });
+
   it('a sign-out removes its own session once it holds the lock', async () => {
     sessionService.adopt(session(alice, 'refresh-a'));
 

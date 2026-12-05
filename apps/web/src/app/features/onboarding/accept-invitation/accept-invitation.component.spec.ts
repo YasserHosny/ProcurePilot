@@ -170,6 +170,18 @@ describe('AcceptInvitationComponent (T059)', () => {
     expect(router.navigate).toHaveBeenCalledWith(['/home']);
   });
 
+  it('says so, and lets the person try again, when the session can\'t be stored', () => {
+    sessionService.signIn.and.returnValue(throwError(() => new Error('QuotaExceededError')));
+    apiService.acceptInvitation.and.returnValue(of({} as Session));
+    component.form.controls.password.setValue('SuperSecretPassword123!');
+
+    component.onSubmit();
+
+    expect(component.isSubmitting()).toBeFalse();
+    expect(component.errorAlert()).not.toBeNull();
+    expect(router.navigate).not.toHaveBeenCalled();
+  });
+
   it('stays submitting until the session is stored, so a second click sends nothing', () => {
     const stored = new Subject<Session>();
     sessionService.signIn.and.returnValue(stored);

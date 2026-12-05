@@ -3,7 +3,7 @@ import { signal } from '@angular/core';
 import { By } from '@angular/platform-browser';
 import { ActivatedRoute, provideRouter } from '@angular/router';
 import { TranslateService, provideTranslateService } from '@ngx-translate/core';
-import { Subject, of } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 
 import enCatalog from '../../../../../../../packages/i18n/en.json';
 import type { Session } from '../../../core/api/models';
@@ -159,6 +159,26 @@ describe('SignupComponent', () => {
         display_name: 'Alice Owner',
       }),
     );
+  });
+
+  it('says so, and lets the person try again, when the session can\'t be stored', () => {
+    component.form.patchValue({
+      invitation_token: 'valid-invitation-token-123456789012',
+      business_name: 'Acme Corp',
+      display_name: 'Alice Owner',
+      email: 'owner@example.com',
+      password: 'password123456',
+      region: 'EG',
+      currency: 'EGP',
+      tax_model: 'standard',
+    });
+    sessionStub.signIn.and.returnValue(throwError(() => new Error('QuotaExceededError')));
+    apiService.signup.and.returnValue(of({} as Session));
+
+    component.onSubmit();
+
+    expect(component.isSubmitting()).toBeFalse();
+    expect(component.errorAlert()).not.toBeNull();
   });
 
   it('stays submitting until the session is stored, so a second click sends nothing', () => {
