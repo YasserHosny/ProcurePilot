@@ -59,6 +59,7 @@ from procurepilot_api.modules.analyst.intent import (
     PriorTurnContext,
     get_intent_provider,
 )
+from procurepilot_api.modules.analyst.names import CatalogueEntry, find_mention
 from procurepilot_api.modules.analyst.period import period_label, resolve_period
 from procurepilot_api.modules.analyst.retrieval import (
     CALCULATION_VERSION,
@@ -178,6 +179,12 @@ class AnalystService:
                         }
                     )
 
+            # The supplier and product the question names, from the workspace's own catalogue.
+            named: list[str] = []
+            name_answer: NoGroundingData | None = None
+            if intent.category != "unsupported":
+                intent, named, name_answer = _resolve_names(conn, intent, question_text)
+
             # 2. Retrieve (or produce refusal)
             if intent.category == "unsupported":
                 result: AnalystResult = NoGroundingData(
@@ -189,12 +196,13 @@ class AnalystService:
             else:
                 resolved_category = intent.category
                 is_unsupported = False
-                result = _load_and_retrieve(
+                result = name_answer or _load_and_retrieve(
                     conn,
                     member=member,
                     category=resolved_category,
                     entities=intent.entities,
                     timezone=timezone,
+                    scope=" · ".join(named) or None,
                 )
 
             # 3. Build the answer components
@@ -204,12 +212,19 @@ class AnalystService:
                 citations: tuple[AnalystCitationCreate, ...] = ()
                 next_step_url: str | None = None
             elif isinstance(result, NoGroundingData):
-                answer_text = _NO_GROUNDING_ANSWER_PREFIX + result.explanation
+                answer_text = (
+                    result.explanation
+                    if result.reason in ("ambiguous_name", "name_not_found")
+                    else _NO_GROUNDING_ANSWER_PREFIX + result.explanation
+                )
                 calculation = None
                 citations = ()
                 next_step_url = None
             else:
                 answer_text = result.answer_text
+                if named and resolved_category != AnalystCategory.spend_savings:
+                    # Spend names its scope with its period; the others lead with it.
+                    answer_text = f"{' · '.join(named)}: {answer_text}"
                 calculation = result.calculation
                 citations = result.citations
                 next_step_url = result.next_step_url
@@ -336,10 +351,13 @@ def _load_and_retrieve(
     category: AnalystCategory,
     entities: object,  # IntentEntities
     timezone: str = "UTC",
+    scope: str | None = None,
 ) -> AnalystResult:
     """Fetch pre-scoped records for the category and call the matching retrieval function."""
     if category == AnalystCategory.spend_savings:
-        return retrieve_spend_savings(_load_spend_savings(conn, member, entities, timezone))
+        return retrieve_spend_savings(
+            _load_spend_savings(conn, member, entities, timezone, scope or "All suppliers")
+        )
     if category == AnalystCategory.supplier_performance_risk:
         return retrieve_supplier_performance_risk(
             _load_supplier_performance_risk(conn, member, entities)
@@ -426,6 +444,7 @@ def _load_spend_savings(
     member: CurrentMember,
     entities: object,
     timezone: str = "UTC",
+    scope: str | None = None,
 ) -> SpendSavingsInput:
     """Spend and verified savings for the supplier, product and period the question names.
 
@@ -500,7 +519,7 @@ def _load_spend_savings(
         saving_records=saving_records,
         spend_totals=spend_totals,
         saving_totals=saving_totals,
-        period_label=period_label(start, end),
+        period_label=" · ".join(p for p in (scope, period_label(start, end)) if p),
     )
 
 
@@ -517,6 +536,105 @@ def _iso_date(value: object) -> date | None:
         return None
     try:
         return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+_SUPPLIER_CATEGORIES = frozenset(
+    {
+        AnalystCategory.spend_savings,
+        AnalystCategory.supplier_performance_risk,
+        AnalystCategory.orders_quotations,
+    }
+)
+_PRODUCT_CATEGORIES = frozenset({AnalystCategory.spend_savings, AnalystCategory.reorder_forecasts})
+_AMBIGUOUS_LISTED = 5
+
+
+def _resolve_names(
+    conn: psycopg.Connection, intent: IntentResult, question: str
+) -> tuple[IntentResult, list[str], NoGroundingData | None]:
+    """The supplier and product `question` names, matched to the workspace's catalogue (PPS-273).
+
+    A single match sets its id on the entities, so the turn stores it and a follow-up keeps it,
+    and its name is returned to scope the answer. Several matches, or a name the model saw that
+    fits none, become the answer instead. A question that names none keeps an id the entities
+    already carry (a follow-up's).
+    """
+    entities = intent.entities
+    named: list[str] = []
+    updates: dict[str, str] = {}
+    for kind, categories, id_field, name_field, load in (
+        ("supplier", _SUPPLIER_CATEGORIES, "supplier_id", "supplier_name", _supplier_catalogue),
+        ("product", _PRODUCT_CATEGORIES, "product_id", "product_name", _product_catalogue),
+    ):
+        if intent.category not in categories:
+            continue
+        catalogue = load(conn)
+        model_name = getattr(entities, name_field, None)
+        mention = find_mention(question, catalogue) or (
+            find_mention(model_name, catalogue) if model_name else None
+        )
+        if mention is None:
+            if model_name:
+                return (
+                    intent,
+                    [],
+                    NoGroundingData(
+                        reason="name_not_found",
+                        explanation=f"No {kind} named «{model_name}» in this workspace.",
+                    ),
+                )
+            given = _uuid(getattr(entities, id_field, None))
+            named += [entry.name for entry in catalogue if entry.id == given]
+            continue
+        if len(mention.entries) > 1:
+            listed = ", ".join(f"«{entry.name}»" for entry in mention.entries[:_AMBIGUOUS_LISTED])
+            more = len(mention.entries) - _AMBIGUOUS_LISTED
+            return (
+                intent,
+                [],
+                NoGroundingData(
+                    reason="ambiguous_name",
+                    explanation=(
+                        f"«{mention.phrase}» fits {len(mention.entries)} {kind}s: {listed}"
+                        + (f" and {more} more" if more > 0 else "")
+                        + ". Ask again with the full name."
+                    ),
+                ),
+            )
+        updates[id_field] = str(mention.entries[0].id)
+        named.append(mention.entries[0].name)
+    if updates:
+        intent = intent.model_copy(update={"entities": entities.model_copy(update=updates)})
+    return intent, named, None
+
+
+def _supplier_catalogue(conn: psycopg.Connection) -> list[CatalogueEntry]:
+    """The workspace's suppliers (RLS scopes the read to the caller's workspace)."""
+    rows = conn.execute("select id, name from supplier order by name, id").fetchall()
+    return [CatalogueEntry(UUID(str(r[0])), str(r[1])) for r in rows]
+
+
+def _product_catalogue(conn: psycopg.Connection) -> list[CatalogueEntry]:
+    """The workspace's products with their confirmed aliases (RLS-scoped)."""
+    rows = conn.execute(
+        """
+        select wp.id, wp.tenant_name,
+               coalesce(array_agg(pa.alias_text) filter (where pa.id is not null), '{}')
+        from workspace_product wp
+        left join product_alias pa
+          on pa.tenant_id = wp.tenant_id and pa.workspace_product_id = wp.id
+        group by wp.id, wp.tenant_name
+        order by wp.tenant_name, wp.id
+        """
+    ).fetchall()
+    return [CatalogueEntry(UUID(str(r[0])), str(r[1]), tuple(r[2])) for r in rows]
+
+
+def _uuid(value: object) -> UUID | None:
+    try:
+        return UUID(str(value)) if value else None
     except ValueError:
         return None
 
