@@ -854,13 +854,16 @@
   never updated) and matching the order's net total (a bill always carries the tax). Existing
   line-level matches stay as they are.
 - **Amended 2026-12-05 (PPS-251):** delivery is scored from what arrived, not from «Record outcome».
-  An order earns the share of its ordered quantity received by its expected date (delivery receipts),
-  averaged over its lines, each line capped at 1; a receipt after that date counts as not received,
-  and a receipt dated after today doesn't count yet. An order is scored once it is due, closed, or
-  received by a receipt dated today or earlier; cancelled and draft orders, and open orders not yet
-  due or without an expected date, are not. An order with no receipts keeps the outcomes recorded by
-  hand on its lines (orders from before this ADR), whatever its status or date; a purchase recorded
-  by hand outside any order keeps its recorded outcome. Supplier IQ's fulfilment rate and quality
-  sample, and the supplier dispute alert, all count this set (`offers/delivery_scoring.py`): a
-  delivery is disputed once if its outcome, or one recorded on any of its order's lines, is
-  `disputed`, so the dispute rate can't pass 100%. Scorecard rule `supplier-scorecard-v1.1`.
+  An order earns the share of its ordered quantity received by its expected date (delivery
+  receipts), averaged over its lines, each line capped at 1; a receipt after that date counts as not
+  received, and a receipt dated after today doesn't count yet. An order is scored once it is due,
+  closed, or fully received by receipts dated today or earlier; cancelled and draft orders, and
+  other open orders, are not. An order with no receipts keeps the outcomes recorded by hand on its
+  lines (orders from before this ADR), whatever its status or date, and counts in the window its
+  outcome was recorded in; a purchase recorded by hand outside any order keeps its recorded outcome.
+  Orders, receipts and outcomes are read in one statement (one snapshot), and the scorecard's
+  evidence names each order with the receipt lines or purchase records its score came from. Supplier
+  IQ's fulfilment rate and quality sample, and the supplier dispute alert, all count this set
+  (`offers/delivery_scoring.py`): a delivery is disputed once if its outcome, or one recorded on any
+  of its order's lines, is `disputed`, so the dispute rate can't pass 100%. Scorecard rule
+  `supplier-scorecard-v1.1`.

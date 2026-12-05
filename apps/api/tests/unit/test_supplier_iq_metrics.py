@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import dataclasses
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
+from procurepilot_api.modules.offers.delivery_scoring import DeliverySources
 from procurepilot_api.modules.offers.supplier_iq import (
     SUPPLIER_RISK_RULE_VERSION,
     SUPPLIER_SCORECARD_RULE_VERSION,
@@ -83,32 +85,34 @@ def test_receipts_score_delivery_without_record_outcome() -> None:
     def with_order(received: str) -> SupplierIqSourceData:
         source = _source_data(now)
         order_id, line_id = uuid4(), uuid4()
-        source.orders.append(
-            {
-                "id": order_id,
-                "expected_delivery_date": date(2026, 9, 1),
-                "status": "received",
-                "line_id": line_id,
-                "ordered_quantity": Decimal("10"),
-            }
-        )
-        source.receipts.append(
-            {
-                "purchase_order_id": order_id,
-                "purchase_order_line_id": line_id,
-                "received_quantity": Decimal(received),
-                "receipt_date": date(2026, 9, 1),
-            }
-        )
         # Its purchase, recorded on submit, is still «ordered»: nobody recorded an outcome.
-        source.purchase_records.append(
-            {
-                **_purchase("ordered", "10.0000", now - timedelta(days=13)),
-                "purchase_order_id": order_id,
-                "purchase_order_line_id": line_id,
-            }
+        ordered = {
+            **_purchase("ordered", "10.0000", now - timedelta(days=13)),
+            "purchase_order_id": order_id,
+            "purchase_order_line_id": line_id,
+        }
+        delivery = DeliverySources(
+            orders=[
+                {
+                    "id": order_id,
+                    "expected_delivery_date": date(2026, 9, 1),
+                    "status": "received" if received == "10" else "partially_received",
+                    "line_id": line_id,
+                    "ordered_quantity": Decimal("10"),
+                }
+            ],
+            receipts=[
+                {
+                    "id": uuid4(),
+                    "purchase_order_id": order_id,
+                    "purchase_order_line_id": line_id,
+                    "received_quantity": Decimal(received),
+                    "receipt_date": date(2026, 9, 1),
+                }
+            ],
+            purchases=[*source.purchase_records, ordered],
         )
-        return source
+        return dataclasses.replace(source, delivery=delivery)
 
     def fulfilment(source: SupplierIqSourceData) -> tuple[str | None, int]:
         metric = calculate_scorecard(

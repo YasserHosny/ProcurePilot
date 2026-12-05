@@ -576,7 +576,7 @@ Reached from **Create Order** on the order list (blank), **From approved request
 | 1 | **Scorecard Header** | Supplier name, rule version (`supplier-risk-v1`), and back-link to supplier profile. |
 | 2 | **Time Window Selector** | Toggle analysis window between 3, 6, and 12 months. |
 | 3 | **Overall Risk Score Card** | Weighted composite risk score (0-100%) with risk level indicator (Low/Medium/High) and component breakdown. |
-| 4 | **Performance Metrics Grid** | Dense operational cards displaying Fulfilment Rate, On-Time Delivery, Quality Incident Rate, Price Competitiveness, Spend Exposure, and Dispute Rate. Fulfilment Rate comes from what you receive: each order that is due or received counts the share of its quantity received by its expected date, so no «Record outcome» step is needed. An outcome recorded by hand still counts for a purchase made outside an order. |
+| 4 | **Performance Metrics Grid** | Dense operational cards displaying Fulfilment Rate, On-Time Delivery, Quality Incident Rate, Price Competitiveness, Spend Exposure, and Dispute Rate. Fulfilment Rate comes from what you receive: each order that is due or fully received scores the average, over its lines, of each line's share received by the expected date, so no «Record outcome» step is needed. An outcome recorded by hand still counts for a purchase made outside an order. |
 | 5 | **Evidence Sources Panel** | Transparent transaction counts showing total quotations, delivery confirmations, and quality issue records analysed. |
 | 6 | **Insufficient Evidence State** | Automatically flagged when transaction history is sparse, informing buyers that scores reflect limited sample observations. |
 

@@ -4,7 +4,7 @@ import hashlib
 import json
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
@@ -24,9 +24,9 @@ from procurepilot_api.errors import (
 )
 from procurepilot_api.modules.auth.jwt import MemberRole
 from procurepilot_api.modules.offers.delivery_scoring import (
-    ORDERS_SQL,
-    RECEIPTS_SQL,
+    DeliverySources,
     ScoredDelivery,
+    load_delivery_sources,
     score_deliveries,
 )
 from procurepilot_api.modules.offers.schemas import (
@@ -70,9 +70,9 @@ class SupplierIqSourceData:
     market_landed_costs: list[dict[str, object]]
     saving_records: list[dict[str, object]]
     tenant_saving_records: list[dict[str, object]]
-    # PPS-251: the supplier's orders (one row per line) and their receipt lines, for delivery.
-    orders: list[dict[str, object]] = field(default_factory=list)
-    receipts: list[dict[str, object]] = field(default_factory=list)
+    # PPS-251: the orders, receipt lines and outcomes delivery is scored from, read together.
+    # Without them, delivery is scored from `purchase_records` alone.
+    delivery: DeliverySources | None = None
 
 
 @dataclass(frozen=True)
@@ -321,10 +321,11 @@ def calculate_scorecard(
     computed_at: datetime,
     source_data: SupplierIqSourceData,
 ) -> SupplierScorecard:
+    delivery = source_data.delivery or DeliverySources(purchases=source_data.purchase_records)
     deliveries = score_deliveries(
-        orders=source_data.orders,
-        receipts=source_data.receipts,
-        purchases=source_data.purchase_records,
+        orders=delivery.orders,
+        receipts=delivery.receipts,
+        purchases=delivery.purchases,
         today=computed_at.date(),
     )
     metrics = {
@@ -344,8 +345,8 @@ def calculate_scorecard(
         "market_landed_cost": len(source_data.market_landed_costs),
         "saving_record": len(source_data.saving_records),
         "tenant_saving_record": len(source_data.tenant_saving_records),
-        "purchase_order": len({row["id"] for row in source_data.orders}),
-        "delivery_receipt_line": len(source_data.receipts),
+        "purchase_order": len({row["id"] for row in delivery.orders}),
+        "delivery_receipt_line": len(delivery.receipts),
     }
     insufficient_evidence = any(metric.insufficient_evidence for metric in metrics.values())
     return SupplierScorecard(
@@ -377,10 +378,17 @@ def _fulfilment_metric(
     return _metric(
         value=value,
         sample_count=sample_count,
-        source_ids=[delivery.id for delivery in deliveries],
+        source_ids=_delivery_source_ids(deliveries),
         window_start=window_start,
         window_end=window_end,
     )
+
+
+def _delivery_source_ids(deliveries: list[ScoredDelivery]) -> list[UUID]:
+    """Each delivery, then the receipt lines or purchase records its score came from."""
+    return [
+        source_id for delivery in deliveries for source_id in (delivery.id, *delivery.source_ids)
+    ]
 
 
 def _quality_metric(
@@ -397,7 +405,7 @@ def _quality_metric(
     return _metric(
         value=value,
         sample_count=sample_count,
-        source_ids=[*(delivery.id for delivery in deliveries), *_ids(source_data.quality_issues)],
+        source_ids=[*_delivery_source_ids(deliveries), *_ids(source_data.quality_issues)],
         window_start=window_start,
         window_end=window_end,
     )
@@ -581,8 +589,12 @@ def _load_source_data(
         market_landed_costs=_fetch_rows(conn, _MARKET_PRICE_SQL, params),
         saving_records=_fetch_rows(conn, _SUPPLIER_SAVING_SQL, params),
         tenant_saving_records=_fetch_rows(conn, _TENANT_SAVING_SQL, params),
-        orders=_fetch_rows(conn, ORDERS_SQL, params),
-        receipts=_fetch_rows(conn, RECEIPTS_SQL, params),
+        delivery=load_delivery_sources(
+            conn,
+            supplier_id=supplier_id,
+            window_start=window_start,
+            window_end=window_end + timedelta(days=1),
+        ),
     )
 
 

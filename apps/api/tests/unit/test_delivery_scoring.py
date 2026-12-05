@@ -36,6 +36,7 @@ def _order(
 
 def _receipt(order_id: UUID, line_id: UUID, quantity: str, on: date) -> dict[str, object]:
     return {
+        "id": uuid4(),
         "purchase_order_id": order_id,
         "purchase_order_line_id": line_id,
         "received_quantity": Decimal(quantity),
@@ -103,12 +104,14 @@ def test_an_order_not_yet_due_is_not_scored() -> None:
     assert _scores(rows) == {}
 
 
-def test_a_received_order_without_a_due_date_is_scored_on_quantity() -> None:
+def test_an_order_without_a_due_date_is_scored_once_all_of_it_has_arrived() -> None:
     line = uuid4()
-    order_id, rows = _order(due=None, status="received", lines={line: "8"})
+    order_id, rows = _order(due=None, status="partially_received", lines={line: "8"})
+    assert _scores(rows, [_receipt(order_id, line, "6", date(2026, 12, 3))]) == {}
 
-    assert _scores(rows, [_receipt(order_id, line, "6", date(2026, 12, 3))]) == {
-        order_id: Decimal("0.75")
+    order_id, rows = _order(due=None, status="received", lines={line: "8"})
+    assert _scores(rows, [_receipt(order_id, line, "8", date(2026, 12, 3))]) == {
+        order_id: Decimal("1")
     }
 
 
@@ -201,3 +204,38 @@ def test_an_order_with_several_disputed_lines_is_one_disputed_delivery() -> None
         ("purchase_order", True),
         ("purchase_record", True),
     ]
+
+
+def test_a_partly_received_order_not_yet_due_is_not_scored() -> None:
+    # Review round 2, F1: a receipt dated tomorrow can mark the order received; until all of it
+    # has arrived by today's receipts, it isn't scored before its due date.
+    line = uuid4()
+    order_id, orders = _order(due=date(2026, 12, 7), status="received", lines={line: "10"})
+    receipts = [
+        _receipt(order_id, line, "4", TODAY),
+        _receipt(order_id, line, "6", date(2026, 12, 6)),
+    ]
+    assert _scores(orders, receipts) == {}
+    assert _scores(orders, [_receipt(order_id, line, "10", TODAY)]) == {order_id: Decimal("1")}
+
+
+def test_a_scored_delivery_names_the_records_behind_its_score() -> None:
+    # Review round 2, F4: the snapshot's evidence names the receipt lines, or the purchase records.
+    line = uuid4()
+    order_id, orders = _order(due=date(2026, 12, 1), lines={line: "4"})
+    receipt = _receipt(order_id, line, "4", date(2026, 11, 30))
+    legacy_line = uuid4()
+    legacy_id, legacy = _order(due=date(2026, 12, 1), lines={legacy_line: "4"})
+    outcome = {
+        "id": uuid4(),
+        "purchase_order_id": legacy_id,
+        "purchase_order_line_id": legacy_line,
+        "delivery_result": "delivered",
+    }
+    scored = score_deliveries(
+        orders=[*orders, *legacy], receipts=[receipt], purchases=[outcome], today=TODAY
+    )
+    assert {d.id: d.source_ids for d in scored} == {
+        order_id: (receipt["id"],),
+        legacy_id: (outcome["id"],),
+    }

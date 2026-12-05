@@ -79,7 +79,10 @@ def test_receipts_score_orders_for_supplier_iq_and_the_dispute_alert(case: Order
     _receive(case, in_full, Decimal("1"), DUE)
     _receive(case, short, Decimal("0.5"), DUE)
     # Open, undated, no receipts: scored from the outcome recorded on its line (review F1).
-    case.payload = case.payload.model_copy(update={"expected_delivery_date": None})
+    # Placed before the window, its outcome recorded in it (review round 2, F2).
+    case.payload = case.payload.model_copy(
+        update={"expected_delivery_date": None, "order_date": date(2026, 1, 5)}
+    )
     disputed = case.create()
     case.submit(disputed)
     _dispute_on_its_line(case, disputed)
