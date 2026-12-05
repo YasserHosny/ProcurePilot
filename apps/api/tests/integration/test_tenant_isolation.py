@@ -4691,19 +4691,18 @@ def test_an_events_actor_email_is_the_members_own_whatever_is_passed(
         conn.rollback()
 
 
-def test_a_member_records_their_own_removal(
+def test_a_removed_member_records_no_event_in_the_workspace(
     workspaces: tuple[psycopg.Connection, Workspace, Workspace],
 ) -> None:
-    """The API audits a removal after it commits; the removed member is still the actor."""
+    """A removed member's token has no workspace (PPS-278); the API audits a self-removal
+    server-side."""
     conn, alpha, _beta = workspaces
     with conn.cursor() as cur:
         _user, membership_id, claims = _member(cur, alpha, role="buyer")
         cur.execute("update membership set status = 'removed' where id = %s", (membership_id,))
         _act_with_claims(cur, claims)
-        cur.execute(_RECORD, (alpha.tenant_id, membership_id, None))
-        event_id = cur.fetchone()[0]
-        cur.execute("reset role")
-        assert _actor_of(cur, event_id)[0] == membership_id
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="without its claim"):
+            cur.execute(_RECORD, (alpha.tenant_id, membership_id, None))
         conn.rollback()
 
 
@@ -4873,4 +4872,50 @@ def test_a_tenant_pinned_call_with_a_removed_members_claims_is_refused_in_any_ro
         cur.execute("select set_config('request.jwt.claims', %s, true)", (claims,))
         with pytest.raises(psycopg.errors.InsufficientPrivilege, match="tenant-pinned"):
             cur.execute("select assert_caller_tenant(%s)", (alpha.tenant_id,))
+        conn.rollback()
+
+
+def _cost_centre_owned_by(cur: psycopg.Cursor, workspace: Workspace, membership_id: UUID) -> UUID:
+    cost_centre_id = uuid4()
+    cur.execute(
+        "insert into cost_centre (id,tenant_id,name,code,budget_owner_membership_id) "
+        "values (%s,%s,'Kitchen',%s,%s)",
+        (cost_centre_id, workspace.tenant_id, f"CC-{cost_centre_id.hex[:6]}", membership_id),
+    )
+    return cost_centre_id
+
+
+def _is_orphaned(cur: psycopg.Cursor, cost_centre_id: UUID) -> bool:
+    cur.execute("reset role")
+    cur.execute("select is_orphaned from cost_centre where id = %s", (cost_centre_id,))
+    return cur.fetchone()[0]
+
+
+def test_an_owner_removing_themselves_orphans_their_cost_centres(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """Flagged in the removal's own statement: afterwards their token reaches nothing."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _user, co_owner, claims = _member(cur, alpha, role="owner")
+        cost_centre_id = _cost_centre_owned_by(cur, alpha, co_owner)
+        _act_with_claims(cur, claims)
+        cur.execute("update membership set status = 'removed' where id = %s", (co_owner,))
+        assert cur.rowcount == 1
+        assert _is_orphaned(cur, cost_centre_id) is True
+        conn.rollback()
+
+
+def test_removing_a_member_orphans_only_their_cost_centres(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _user, buyer, _claims = _member(cur, alpha, role="buyer")
+        theirs = _cost_centre_owned_by(cur, alpha, buyer)
+        others = _cost_centre_owned_by(cur, alpha, alpha.membership_id)
+        act_as(cur, alpha)
+        cur.execute("update membership set status = 'removed' where id = %s", (buyer,))
+        assert _is_orphaned(cur, theirs) is True
+        assert _is_orphaned(cur, others) is False
         conn.rollback()

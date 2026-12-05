@@ -237,16 +237,10 @@ class MemberService:
             raise _member_update_error(exc) from exc
 
         _one_member(response.data)
-        try:
-            client.table("cost_centre").update({"is_orphaned": True}).eq(
-                "budget_owner_membership_id", str(member_id)
-            ).execute()
-        except APIError:
-            logger.warning(
-                "Could not mark cost centres orphaned after member removal",
-                extra={"member_id": str(member_id)},
-                exc_info=True,
-            )
+        # The removal itself orphans the member's cost centres (a database trigger, PPS-278). An
+        # owner who removed themselves has a token that no longer reaches the workspace, so their
+        # removal is recorded server-side.
+        removed_themselves = member_id == actor.membership_id
         get_audit_writer().record(
             AuditEventCreate(
                 tenant_id=actor.tenant_id,
@@ -256,7 +250,7 @@ class MemberService:
                 target={"member_id": str(member_id)},
                 outcome="success",
             ),
-            bearer_token=bearer_token,
+            bearer_token=None if removed_themselves else bearer_token,
         )
 
         # FR-009: a removed member may still be the assigned approver on pending requests. Re-route

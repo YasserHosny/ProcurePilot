@@ -11,11 +11,12 @@
 --    with an active membership there; otherwise NULL, so every policy that calls it denies. It is
 --    security definer so it can read membership without recursing through membership's own
 --    policy, which calls it.
--- 2. claimed_tenant_id() is the claim as before, never for a policy. record_audit_event reads it:
---    the API audits an owner's removal of themselves after it commits, with their token. That
---    event's actor is still bound to the caller's own membership (PPS-259).
--- 3. assert_caller_tenant pins any session holding a tenant claim, as before, against the
---    membership-checked workspace.
+-- 2. claimed_tenant_id() is the claim as before, never for a policy: assert_caller_tenant reads it
+--    so that any session holding a tenant claim stays pinned to a workspace, checked against the
+--    membership-checked one. record_audit_event (PPS-259) keeps current_tenant_id(), so a removed
+--    member records nothing; the API audits an owner's removal of themselves server-side.
+-- 3. A removal orphans the member's cost centres in the same statement (a trigger), not in a later
+--    request with a token that, after an owner removes themselves, no longer reaches them.
 -- 4. Every policy calls it as (select current_tenant_id()), so the membership lookup runs once per
 --    statement, not once per row (at the end of this file).
 
@@ -32,7 +33,7 @@ $$;
 
 comment on function claimed_tenant_id() is
   'The tenant_id claim from the verified JWT, or NULL, whether or not the caller is still a member. '
-  'For record_audit_event and assert_caller_tenant; policies use current_tenant_id().';
+  'For assert_caller_tenant; policies use current_tenant_id().';
 
 create or replace function current_tenant_id()
 returns uuid
@@ -80,92 +81,31 @@ begin
 end;
 $$;
 
--- record_audit_event as in 20261206100000 (PPS-259), reading claimed_tenant_id().
-create or replace function record_audit_event(
-  p_action              text,
-  p_outcome             audit_outcome,
-  p_tenant_id           uuid  default null,
-  p_actor_membership_id uuid  default null,
-  p_actor_email         text  default null,
-  p_target              jsonb default null,
-  p_trace_id            text  default null
-)
-returns bigint
+-- A removal orphans the member's cost centres in the removal's own statement. The API did this in a
+-- second request with the remover's token, which finds nothing once an owner has removed themselves.
+create or replace function membership_removal_orphans_cost_centres()
+returns trigger
 language plpgsql
 security definer
-set search_path = public
+set search_path = pg_catalog, public
 as $$
-declare
-  claims jsonb := nullif(current_setting('request.jwt.claims', true), '')::jsonb;
-  -- The claim as issued, not current_tenant_id(): an owner's removal of themselves is audited after
-  -- it commits, with their token (PPS-278). The actor is still bound to the caller below.
-  claim_tenant uuid := claimed_tenant_id();
-  caller_user uuid := nullif(claims ->> 'sub', '')::uuid;
-  event_tenant uuid;
-  actor_membership uuid := p_actor_membership_id;
-  actor_email text := p_actor_email;
-  new_id bigint;
 begin
-  -- A caller holding a tenant claim may only write events for THAT tenant. Passing NULL is
-  -- allowed and means a system or pre-authentication event. Anything else is an attempt to
-  -- write into another workspace's history and is refused outright.
-  if p_tenant_id is not null and claim_tenant is not null and p_tenant_id <> claim_tenant then
-    raise exception 'cannot record an audit event for another workspace'
-      using errcode = 'insufficient_privilege';
-  end if;
-
-  -- An anon or authenticated caller with no tenant claim cannot name a workspace either: that
-  -- is the public anon key, and it must not be able to file events under any tenant id.
-  if p_tenant_id is not null and claim_tenant is null
-     and coalesce(current_setting('role', true), 'none') in ('anon', 'authenticated') then
-    raise exception 'cannot record an audit event for a workspace without its claim'
-      using errcode = 'insufficient_privilege';
-  end if;
-
-  event_tenant := coalesce(p_tenant_id, claim_tenant);
-
-  -- A member's session records events as that member (PPS-259).
-  if caller_user is not null then
-    if p_actor_membership_id is not null then
-      select m.id, m.email into actor_membership, actor_email
-      from membership m
-      where m.id = p_actor_membership_id
-        and m.user_id = caller_user
-        and m.tenant_id is not distinct from event_tenant;
-      if not found then
-        raise exception 'an audit event''s actor must be the member recording it'
-          using errcode = 'insufficient_privilege';
-      end if;
-    else
-      select m.id, m.email into actor_membership, actor_email
-      from membership m
-      where m.user_id = caller_user and m.tenant_id is not distinct from event_tenant
-      order by (m.status = 'active') desc, m.id
-      limit 1;
-      if not found then
-        actor_membership := null;
-        actor_email := nullif(claims ->> 'email', '');
-      end if;
-    end if;
-  end if;
-
-  insert into audit_event (
-    tenant_id, actor_membership_id, actor_email, action, target, outcome, trace_id
-  )
-  values (
-    event_tenant,
-    actor_membership,
-    actor_email,
-    p_action,
-    p_target,
-    p_outcome,
-    p_trace_id
-  )
-  returning id into new_id;
-
-  return new_id;
+  update public.cost_centre
+     set is_orphaned = true
+   where tenant_id = new.tenant_id
+     and budget_owner_membership_id = new.id
+     and not is_orphaned;
+  return null;
 end;
 $$;
+
+revoke execute on function membership_removal_orphans_cost_centres() from public;
+
+create trigger membership_removal_orphans_cost_centres
+  after update of status on membership
+  for each row
+  when (old.status = 'active' and new.status = 'removed')
+  execute function membership_removal_orphans_cost_centres();
 
 -- 4. Every policy calls current_tenant_id() once per statement: each of its 289 calls in the 213
 --    policies below becomes (select current_tenant_id()); each predicate, command and role list is

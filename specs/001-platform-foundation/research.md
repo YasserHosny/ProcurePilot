@@ -135,7 +135,8 @@ not the raw claim. `current_tenant_id()` returns the claim's workspace only for 
 (no `sub`) or a caller with an active membership there, so a removed member's still-valid token
 reads and writes nothing. Wrapped in `(select ...)`, the membership lookup runs once per statement;
 `check_privileges.py` check 13 fails on an unwrapped call. `claimed_tenant_id()`, the raw claim,
-is never used in a policy; `record_audit_event` and `assert_caller_tenant` read it.
+is never used in a policy; only `assert_caller_tenant` reads it, so any session holding a claim
+stays pinned to a workspace.
 
 **Service-role handling**: the service role bypasses RLS and is therefore restricted to
 migrations and the platform-invitation flow, which by definition runs before a workspace exists.
