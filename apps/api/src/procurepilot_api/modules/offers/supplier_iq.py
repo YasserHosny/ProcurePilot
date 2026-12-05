@@ -7,12 +7,13 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
+from functools import partial
 from uuid import UUID
 
 import psycopg
 from dateutil.relativedelta import relativedelta
 from psycopg.rows import dict_row
-from psycopg.types.json import Jsonb
+from psycopg.types.json import Jsonb, set_json_loads
 
 from procurepilot_api.config import Settings, get_settings
 from procurepilot_api.deps import CurrentMember
@@ -24,9 +25,10 @@ from procurepilot_api.errors import (
 )
 from procurepilot_api.modules.auth.jwt import MemberRole
 from procurepilot_api.modules.offers.delivery_scoring import (
+    DELIVERY_SOURCES_SQL,
     DeliverySources,
     ScoredDelivery,
-    load_delivery_sources,
+    rows_from_json,
     score_deliveries,
 )
 from procurepilot_api.modules.offers.schemas import (
@@ -73,6 +75,8 @@ class SupplierIqSourceData:
     # PPS-251: the orders, receipt lines and outcomes delivery is scored from, read together.
     # Without them, delivery is scored from `purchase_records` alone.
     delivery: DeliverySources | None = None
+    # The database clock when the evidence was read (PPS-276): what the snapshot is timed by.
+    read_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -98,6 +102,9 @@ class SupplierIqService:
         window_start = today - relativedelta(months=bounded_months)
         with _authenticated_db(self._settings, member) as conn:
             _supplier_visible(conn, supplier_id)
+            # One refresh of a supplier at a time, from before its evidence is read until its
+            # snapshot commits, so snapshots are saved in the order their evidence was read.
+            conn.execute(REFRESH_LOCK_SQL, (refresh_lock_key(member.tenant_id, supplier_id),))
             source_data = _load_source_data(
                 conn,
                 supplier_id=supplier_id,
@@ -108,7 +115,9 @@ class SupplierIqService:
                 supplier_id=supplier_id,
                 window_start=window_start,
                 window_end=today,
-                computed_at=_utc_now(),
+                # The database clock, read with the evidence under the refresh lock: API hosts'
+                # clocks can disagree, and offer comparison orders snapshots by this.
+                computed_at=source_data.read_at or _utc_now(),
                 source_data=source_data,
             )
             _persist_snapshot(conn, member=member, scorecard=scorecard)
@@ -579,36 +588,98 @@ def _load_source_data(
     window_start: date,
     window_end: date,
 ) -> SupplierIqSourceData:
+    """All the scorecard's evidence in one statement, so one snapshot of the database: separate
+    reads could see a purchase in one query and not in the next (PPS-276)."""
     params = {
         "supplier_id": supplier_id,
         "window_start": window_start,
         "window_end": window_end + timedelta(days=1),
     }
+    with conn.cursor(row_factory=dict_row) as cur:
+        set_json_loads(partial(json.loads, parse_float=Decimal), cur)
+        cur.execute(_SOURCE_DATA_SQL, params)
+        row = cur.fetchone()
+    assert row is not None
+    delivery = row["delivery"]
     return SupplierIqSourceData(
-        purchase_records=_fetch_rows(conn, _SUPPLIER_PURCHASE_SQL, params),
-        tenant_purchase_records=_fetch_rows(conn, _TENANT_PURCHASE_SQL, params),
-        quality_issues=_fetch_rows(conn, _QUALITY_SQL, params),
-        landed_costs=_fetch_rows(conn, _SUPPLIER_PRICE_SQL, params),
-        market_landed_costs=_fetch_rows(conn, _MARKET_PRICE_SQL, params),
-        saving_records=_fetch_rows(conn, _SUPPLIER_SAVING_SQL, params),
-        tenant_saving_records=_fetch_rows(conn, _TENANT_SAVING_SQL, params),
-        delivery=load_delivery_sources(
-            conn,
-            supplier_id=supplier_id,
-            window_start=window_start,
-            window_end=window_end + timedelta(days=1),
+        purchase_records=_typed_rows(row["purchase_records"]),
+        tenant_purchase_records=_typed_rows(row["tenant_purchase_records"]),
+        quality_issues=_typed_rows(row["quality_issues"]),
+        landed_costs=_typed_rows(row["landed_costs"]),
+        market_landed_costs=_typed_rows(row["market_landed_costs"]),
+        saving_records=_typed_rows(row["saving_records"]),
+        tenant_saving_records=_typed_rows(row["tenant_saving_records"]),
+        delivery=DeliverySources(
+            orders=rows_from_json(delivery["orders"]),
+            receipts=rows_from_json(delivery["receipts"]),
+            purchases=rows_from_json(delivery["purchases"]),
         ),
+        read_at=row["read_at"],
     )
 
 
-def _fetch_rows(
-    conn: psycopg.Connection,
-    query: str,
-    params: dict[str, object],
-) -> list[dict[str, object]]:
-    with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(query, params)
-        return [dict(row) for row in cur.fetchall()]
+_UUID_FIELDS = (
+    "id",
+    "supplier_id",
+    "purchase_order_id",
+    "purchase_order_line_id",
+    "workspace_product_id",
+)
+_TIMESTAMP_FIELDS = ("recorded_at", "created_at")
+_AMOUNT_FIELDS = ("total_paid_amount", "delta_amount", "normalised_unit_price")
+
+
+def _typed_rows(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Rows read as JSON, with ids, timestamps and amounts typed as a plain query returns them."""
+    typed = []
+    for raw in rows:
+        row = dict(raw)
+        for key in _UUID_FIELDS:
+            if row.get(key) is not None:
+                row[key] = UUID(str(row[key]))
+        for key in _TIMESTAMP_FIELDS:
+            if row.get(key) is not None:
+                row[key] = datetime.fromisoformat(str(row[key]))
+        for key in _AMOUNT_FIELDS:
+            if row.get(key) is not None:
+                row[key] = Decimal(str(row[key]))
+        typed.append(row)
+    return typed
+
+
+# A transaction-level lock, released when the refresh's transaction ends.
+REFRESH_LOCK_SQL = "select pg_advisory_xact_lock(hashtextextended(%s, 0))"
+
+
+def refresh_lock_key(tenant_id: UUID, supplier_id: UUID) -> str:
+    return f"supplier-scorecard:{tenant_id}:{supplier_id}"
+
+
+_FINGERPRINT_FIELDS = frozenset(
+    {
+        "supplier_id",
+        "window_start",
+        "window_end",
+        "metrics",
+        "risk_score",
+        "source_counts",
+        "confidence",
+        "insufficient_evidence",
+        "rule_version",
+    }
+)
+
+
+def scorecard_fingerprint(scorecard: SupplierScorecard) -> str:
+    """The scorecard's content, not when it was computed (PPS-276). A view whose fingerprint
+    differs from the latest snapshot of its supplier, window and rule writes a new snapshot; one
+    that changes nothing writes none."""
+    content = scorecard.model_dump(mode="json", include=set(_FINGERPRINT_FIELDS))
+    for metric in content["metrics"].values():
+        metric["source_ids"] = sorted(metric["source_ids"])
+    return hashlib.sha256(
+        json.dumps(content, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
 
 
 def _persist_snapshot(
@@ -617,6 +688,10 @@ def _persist_snapshot(
     member: CurrentMember,
     scorecard: SupplierScorecard,
 ) -> None:
+    """Append the scorecard unless the latest fingerprinted snapshot of its supplier, window and
+    rule is the same (a row without one, from the API before PPS-276, doesn't count). A score that
+    changes and changes back is saved again, so the latest snapshot, which offer comparison reads,
+    is always the current score. The caller holds the refresh lock."""
     with conn.cursor() as cur:
         cur.execute("savepoint supplier_iq_snapshot")
         try:
@@ -632,28 +707,42 @@ def _persist_snapshot(
                   risk_score,
                   source_counts,
                   computed_at,
-                  computed_by_membership_id
+                  computed_by_membership_id,
+                  source_fingerprint
                 )
-                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                on conflict do nothing
+                select %(tenant_id)s, %(supplier_id)s, %(window_start)s, %(window_end)s,
+                       %(rule_version)s, %(metrics)s, %(risk_score)s, %(source_counts)s,
+                       %(computed_at)s, %(membership_id)s, %(fingerprint)s
+                where %(fingerprint)s::text is distinct from (
+                  select latest.source_fingerprint
+                  from supplier_scorecard_snapshot latest
+                  where latest.supplier_id = %(supplier_id)s
+                    and latest.window_start = %(window_start)s
+                    and latest.window_end = %(window_end)s
+                    and latest.rule_version = %(rule_version)s
+                  order by latest.source_fingerprint is null, latest.computed_at desc,
+                           latest.id desc
+                  limit 1
+                )
                 """,
-                (
-                    member.tenant_id,
-                    scorecard.supplier_id,
-                    scorecard.window_start,
-                    scorecard.window_end,
-                    scorecard.rule_version,
-                    Jsonb(
+                {
+                    "tenant_id": member.tenant_id,
+                    "supplier_id": scorecard.supplier_id,
+                    "window_start": scorecard.window_start,
+                    "window_end": scorecard.window_end,
+                    "rule_version": scorecard.rule_version,
+                    "metrics": Jsonb(
                         {
                             name: metric.model_dump(mode="json")
                             for name, metric in scorecard.metrics.items()
                         }
                     ),
-                    Jsonb(scorecard.risk_score.model_dump(mode="json")),
-                    Jsonb(scorecard.source_counts),
-                    scorecard.computed_at,
-                    member.membership_id,
-                ),
+                    "risk_score": Jsonb(scorecard.risk_score.model_dump(mode="json")),
+                    "source_counts": Jsonb(scorecard.source_counts),
+                    "computed_at": scorecard.computed_at,
+                    "membership_id": member.membership_id,
+                    "fingerprint": scorecard_fingerprint(scorecard),
+                },
             )
         except psycopg.Error:
             cur.execute("rollback to savepoint supplier_iq_snapshot")
@@ -887,4 +976,22 @@ where status = 'verified'
   and recorded_at >= %(window_start)s
   and recorded_at < %(window_end)s
 order by recorded_at, id
+"""
+
+
+def _json_rows(query: str) -> str:
+    return f"(select coalesce(jsonb_agg(to_jsonb(t)), '[]'::jsonb) from ({query}) t)"
+
+
+_SOURCE_DATA_SQL = f"""
+select
+  clock_timestamp() as read_at,
+  {_json_rows(_SUPPLIER_PURCHASE_SQL)} as purchase_records,
+  {_json_rows(_TENANT_PURCHASE_SQL)} as tenant_purchase_records,
+  {_json_rows(_QUALITY_SQL)} as quality_issues,
+  {_json_rows(_SUPPLIER_PRICE_SQL)} as landed_costs,
+  {_json_rows(_MARKET_PRICE_SQL)} as market_landed_costs,
+  {_json_rows(_SUPPLIER_SAVING_SQL)} as saving_records,
+  {_json_rows(_TENANT_SAVING_SQL)} as tenant_saving_records,
+  (select to_jsonb(d) from ({DELIVERY_SOURCES_SQL}) d) as delivery
 """

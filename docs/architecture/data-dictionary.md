@@ -1677,7 +1677,11 @@ Cached, deterministic Supplier IQ scorecard calculation for a supplier and metri
 | `computed_by_membership_id` | uuid | Optional composite FK -> Membership `(tenant_id, id)` for human-triggered recompute |
 
 Constraints and RLS:
-- Unique `(tenant_id, supplier_id, window_start, window_end, rule_version)`.
+- Unique `(tenant_id, supplier_id, window_start, window_end, rule_version)` for rows other than v2
+  that have no `source_fingerprint` (rows saved before PPS-276).
+- Unique `(tenant_id, source_fingerprint)` for `supplier-scorecard-v2` rows. v1 rows with a
+  fingerprint are not unique by it: a new one is appended whenever it differs from the latest
+  snapshot of the same supplier, window and rule (PPS-276).
 - Check constraint: `window_end >= window_start`.
 - Snapshots are deterministic caches computed from seeded tenant records (quotations, deliveries, quality issues, purchase records).
 - RLS enabled and forced: tenant members may select; owner/buyer may insert/recompute via service.
@@ -1721,8 +1725,14 @@ grant. Existing v1 scorecard rows remain readable.
 The existing snapshot header remains the compatibility source for v1 consumers. V2 adds nullable
 `state`, `confidence`, `release_posture`, `valid_from`, `valid_until`, `source_fingerprint`, and
 `observed_history_days`. V2 rows require a fingerprint and use a partial unique index on
-`(tenant_id, source_fingerprint)`; legacy rows retain window uniqueness. All snapshot history is
-append-only.
+`(tenant_id, source_fingerprint)`. Since PPS-276 (migration `20261206130000`), the API saves v1 rows
+with one too: a hash of the computed scorecard (rule, supplier, window, every metric with its value
+and source ids, the risk score and source counts; not `computed_at`). It appends a row whenever the
+fingerprint differs from the latest snapshot of the same supplier, window and rule. A view that
+changes nothing writes none; a score that changes back is saved again. Refreshes of one supplier are
+serialised by an advisory lock; each reads all its evidence in one statement after taking it, and is
+timed (`computed_at`) by the database clock read with that evidence. Rows without a fingerprint keep window uniqueness. All snapshot
+history is append-only.
 
 ### `SupplierScorecardMetric`
 

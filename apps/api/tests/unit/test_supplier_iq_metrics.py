@@ -6,12 +6,14 @@ from decimal import Decimal
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from procurepilot_api.modules.offers.delivery_scoring import DeliverySources
+from procurepilot_api.modules.offers.schemas import SupplierScorecard
 from procurepilot_api.modules.offers.supplier_iq import (
     SUPPLIER_RISK_RULE_VERSION,
     SUPPLIER_SCORECARD_RULE_VERSION,
     SupplierIqSourceData,
     _attach_latest_v2,
     calculate_scorecard,
+    scorecard_fingerprint,
 )
 
 
@@ -372,3 +374,45 @@ def test_a_receipt_dated_after_the_window_end_is_not_counted_as_analysed() -> No
         source_data=source,
     )
     assert scorecard.source_counts["delivery_receipt_line"] == 1
+
+
+def test_a_scorecard_fingerprint_names_its_content_not_when_it_was_computed() -> None:
+    """PPS-276: the snapshot key. The same scorecard computed later has the same fingerprint; a
+    changed metric, supplier or window doesn't."""
+    supplier_id = uuid4()
+    now = datetime(2026, 9, 13, 12, tzinfo=UTC)
+
+    def scorecard(
+        source: SupplierIqSourceData,
+        *,
+        computed_at: datetime = now,
+        for_supplier: UUID = supplier_id,
+        window_start: date = date(2026, 3, 13),
+    ) -> SupplierScorecard:
+        return calculate_scorecard(
+            supplier_id=for_supplier,
+            window_start=window_start,
+            window_end=date(2026, 9, 13),
+            computed_at=computed_at,
+            source_data=source,
+        )
+
+    base = scorecard(_source_data(now))
+    same = scorecard(_source_data(now), computed_at=now + timedelta(hours=3))
+    more = _source_data(now)
+    more = dataclasses.replace(
+        more,
+        purchase_records=[
+            *more.purchase_records,
+            _purchase("delivered", "10.0000", now - timedelta(days=1)),
+        ],
+    )
+
+    assert scorecard_fingerprint(base) == scorecard_fingerprint(same)
+    assert scorecard_fingerprint(base) != scorecard_fingerprint(scorecard(more))
+    assert scorecard_fingerprint(base) != scorecard_fingerprint(
+        scorecard(_source_data(now), for_supplier=uuid4())
+    )
+    assert scorecard_fingerprint(base) != scorecard_fingerprint(
+        scorecard(_source_data(now), window_start=date(2026, 6, 13))
+    )

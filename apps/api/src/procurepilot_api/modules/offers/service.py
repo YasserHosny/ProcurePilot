@@ -179,31 +179,9 @@ class OfferService:
                 )
                 for row in rows[:COMPARE_OFFER_CAP]
             ]
-            supplier_risk_scores: dict[UUID, str] = {}
-            supplier_ids = list({offer.supplier_id for offer in offers})
-            if supplier_ids:
-                with conn.cursor(row_factory=dict_row) as cur:
-                    cur.execute(
-                        """
-                        select distinct on (supplier_id) supplier_id, risk_score
-                        from supplier_scorecard_snapshot
-                        where supplier_id = any(%s::uuid[])
-                        order by supplier_id, window_end desc, computed_at desc, id desc
-                        """,
-                        ([str(supplier_id) for supplier_id in supplier_ids],),
-                    )
-                    for snapshot_row in cur.fetchall():
-                        supp_id = snapshot_row["supplier_id"]
-                        risk_score = snapshot_row["risk_score"]
-                        if isinstance(risk_score, str):
-                            try:
-                                risk_score = json.loads(risk_score)
-                            except json.JSONDecodeError:
-                                pass
-                        if isinstance(risk_score, dict) and isinstance(
-                            risk_score.get("total"), (str, int, float)
-                        ):
-                            supplier_risk_scores[supp_id] = str(risk_score["total"])
+            supplier_risk_scores = latest_supplier_risks(
+                conn, list({offer.supplier_id for offer in offers})
+            )
 
         return OfferComparison(
             product=ProductRef(id=product_id, tenant_name=str(product["tenant_name"])),
@@ -303,6 +281,38 @@ def _authenticated_db(settings: Settings, member: CurrentMember) -> Iterator[psy
             yield conn
     except psycopg.Error as exc:
         raise ServiceUnavailableError(details={"dependency": "database"}) from exc
+
+
+def latest_supplier_risks(conn: psycopg.Connection, supplier_ids: list[UUID]) -> dict[UUID, str]:
+    """Each supplier's risk total from its latest scorecard snapshot, as offer comparison weighs
+    it. Within a window, a fingerprinted snapshot (PPS-276) wins over one saved without, which
+    during a rollout can carry older evidence."""
+    risks: dict[UUID, str] = {}
+    if not supplier_ids:
+        return risks
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            select distinct on (supplier_id) supplier_id, risk_score
+            from supplier_scorecard_snapshot
+            where supplier_id = any(%s::uuid[])
+            order by supplier_id, window_end desc, source_fingerprint is null,
+                     computed_at desc, id desc
+            """,
+            ([str(supplier_id) for supplier_id in supplier_ids],),
+        )
+        for snapshot_row in cur.fetchall():
+            risk_score = snapshot_row["risk_score"]
+            if isinstance(risk_score, str):
+                try:
+                    risk_score = json.loads(risk_score)
+                except json.JSONDecodeError:
+                    pass
+            if isinstance(risk_score, dict) and isinstance(
+                risk_score.get("total"), (str, int, float)
+            ):
+                risks[snapshot_row["supplier_id"]] = str(risk_score["total"])
+    return risks
 
 
 def _product(conn: psycopg.Connection, product_id: UUID) -> dict[str, object]:
