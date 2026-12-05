@@ -35,6 +35,10 @@ The analyst answers for the supplier or product a question names (PPS-273,
 [`fixes-pps-273/`](fixes-pps-273/README.md), where a name the workspace doesn't have still needs a real intent model on
 hosted (PPS-275).
 
+Supplier IQ scores delivery from delivery receipts, not «Record outcome» (PPS-251,
+[#683](https://github.com/YasserHosny/ProcurePilot/pull/683), ADR-029 amendment); checked live on 2026-12-05 in
+[`fixes-pps-251/`](fixes-pps-251/README.md).
+
 ## Flow at a glance
 
 The flow as it works on `main` today, not as it was recorded: matching reads the RFQ (spec 023), a split becomes
