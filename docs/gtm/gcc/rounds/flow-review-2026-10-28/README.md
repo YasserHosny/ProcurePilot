@@ -39,6 +39,10 @@ Supplier IQ scores delivery from delivery receipts, not «Record outcome» (PPS-
 [#683](https://github.com/YasserHosny/ProcurePilot/pull/683), ADR-029 amendment); checked live on 2026-12-05 in
 [`fixes-pps-251/`](fixes-pps-251/README.md).
 
+A scorecard that changes during the day is saved as a new snapshot, so offer comparison uses the current risk (PPS-276,
+[#691](https://github.com/YasserHosny/ProcurePilot/pull/691)); checked live on 2026-12-05 in
+[`fixes-pps-276/`](fixes-pps-276/README.md).
+
 ## Flow at a glance
 
 The flow as it works on `main` today, not as it was recorded: matching reads the RFQ (spec 023), a split becomes
