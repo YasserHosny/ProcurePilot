@@ -48,8 +48,8 @@ async function seedStorage(page: Page, access: string, refresh: string): Promise
       // Only on the first document: a later reload must see what the app itself stored.
       if (sessionStorage.getItem('pp.e2e.seeded')) return;
       sessionStorage.setItem('pp.e2e.seeded', '1');
-      localStorage.setItem('pp.access_token', a);
-      localStorage.setItem('pp.refresh_token', r);
+      // One value holding both tokens (PPS-270).
+      localStorage.setItem('pp.session', JSON.stringify({ access_token: a, refresh_token: r }));
     },
     [access, refresh],
   );
@@ -88,10 +88,10 @@ test.describe('Session refresh (demo finding 29)', () => {
     expect(page.url()).toContain('/requests');
     expect(refreshCalls).toEqual(['POST']);
 
-    const stored = await page.evaluate(() => ({
-      access: localStorage.getItem('pp.access_token'),
-      refresh: localStorage.getItem('pp.refresh_token'),
-    }));
+    const stored = await page.evaluate(() => {
+      const pair = JSON.parse(localStorage.getItem('pp.session') ?? '{}');
+      return { access: pair.access_token as string | null, refresh: pair.refresh_token as string | null };
+    });
     expect(stored.access).not.toBe(expired);
     expect(stored.refresh).not.toBe(real.refresh_token); // Supabase rotates it on use.
     expect(claims(stored.access ?? '').tenant_id).toBe(tenant);
@@ -125,7 +125,9 @@ test.describe('Session refresh (demo finding 29)', () => {
     expect(unauthorised.length).toBeGreaterThan(0);
     expect(refreshCalls).toEqual(['POST']);
 
-    const access = await page.evaluate(() => localStorage.getItem('pp.access_token'));
+    const access = await page.evaluate(
+      () => JSON.parse(localStorage.getItem('pp.session') ?? '{}').access_token as string | null,
+    );
     expect(access).not.toBe(refused);
     expect(claims(access ?? '').tenant_id).toBe(tenant);
   });
@@ -138,7 +140,7 @@ test.describe('Session refresh (demo finding 29)', () => {
     await page.goto('/requests');
 
     await expect(page).toHaveURL(/\/auth\/sign-in/);
-    const stored = await page.evaluate(() => localStorage.getItem('pp.refresh_token'));
+    const stored = await page.evaluate(() => localStorage.getItem('pp.session'));
     expect(stored).toBeNull();
   });
 });

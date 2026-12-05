@@ -1,14 +1,23 @@
 import { HttpContext, HttpErrorResponse } from '@angular/common/http';
 import { DestroyRef, Injectable, NgZone, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
-import { Observable, catchError, defer, finalize, map, of, shareReplay, switchMap, tap, throwError } from 'rxjs';
+import { Observable, catchError, defer, finalize, of, shareReplay, switchMap, throwError } from 'rxjs';
 
 import { ApiService } from '../api/api.service';
 import type { Me, Role, Session, WorkspaceSummary } from '../api/models';
 import { REBUILD_ON_REPLAY } from './http-context';
+import { SessionLock } from './session-lock';
 
-const ACCESS_TOKEN_KEY = 'pp.access_token';
-const REFRESH_TOKEN_KEY = 'pp.refresh_token';
+// The stored session: both tokens in one value, so a write can't leave one session's access token
+// next to another's refresh token (PPS-270). Before that they were two keys, read once and moved.
+const SESSION_KEY = 'pp.session';
+const LEGACY_ACCESS_KEY = 'pp.access_token';
+const LEGACY_REFRESH_KEY = 'pp.refresh_token';
+
+interface StoredSession {
+  access_token: string | null;
+  refresh_token: string | null;
+}
 
 /** Renew this long before `exp`, so a request in flight never carries a token about to lapse. */
 export const REFRESH_LEAD_MS = 60_000;
@@ -82,6 +91,7 @@ export class SessionService {
   private readonly api = inject(ApiService);
   private readonly zone = inject(NgZone);
   private readonly router = inject(Router);
+  private readonly sessionLock = inject(SessionLock);
   private inFlightRefresh: Observable<Session> | null = null;
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
   private switching = false;
@@ -100,7 +110,12 @@ export class SessionService {
     // Fired in this tab when ANOTHER tab writes the tokens: a refresh, a sign-in, a switch, a
     // sign-out.
     const onStorage = (event: StorageEvent): void => {
-      if (event.key !== null && event.key !== ACCESS_TOKEN_KEY && event.key !== REFRESH_TOKEN_KEY) {
+      if (
+        event.key !== null &&
+        event.key !== SESSION_KEY &&
+        event.key !== LEGACY_ACCESS_KEY &&
+        event.key !== LEGACY_REFRESH_KEY
+      ) {
         return;
       }
       this.zone.run(() => this.onStoredSessionChanged());
@@ -139,7 +154,7 @@ export class SessionService {
   );
 
   get accessToken(): string | null {
-    return localStorage.getItem(ACCESS_TOKEN_KEY);
+    return this.readStored()?.access_token ?? null;
   }
 
   /**
@@ -172,7 +187,15 @@ export class SessionService {
   }
 
   login(email: string, password: string): Observable<Session> {
-    return this.api.login(email, password).pipe(tap((s) => this.adopt(s, true)));
+    // Stored under the session lock, so a sign-out in another tab can't remove it half-way.
+    return this.api.login(email, password).pipe(
+      switchMap((s) =>
+        this.sessionLock.run(() => {
+          this.adopt(s, true);
+          return s;
+        }),
+      ),
+    );
   }
 
   /**
@@ -248,7 +271,9 @@ export class SessionService {
           }
           return throwError(() => error);
         }),
-        map((session) => {
+        // Decided and stored under the session lock: what another tab stored can't change between
+        // the checks below and the write (PPS-270).
+        switchMap((session) => this.sessionLock.run(() => {
           // Locked meanwhile (another session, or signed out): a late renewal never unlocks it.
           if (this.lockReason() !== null) throw new SessionSupersededError();
           // A start has no session of its own yet, and its two reads of storage may straddle
@@ -260,12 +285,13 @@ export class SessionService {
           // The server renewed it into another workspace (a switch that failed half-way): keep the
           // new tokens for the reload, but this tab's page is the old workspace's, so lock it.
           if (this.owner !== null && tokenOwner(session.access_token) !== this.owner) {
-            this.storeTokens(session);
+            this.writeStored(session);
             this.lock('other-session');
             throw new SessionSupersededError();
           }
+          this.adopt(session);
           return session;
-        }),
+        })),
         catchError((error: unknown) => {
           // A rejection ends the session only while the rejected token is still the stored one.
           if (refreshWasRejected(error) && this.refreshToken !== used) {
@@ -279,7 +305,6 @@ export class SessionService {
         }),
       );
     }).pipe(
-      tap((s) => this.adopt(s)),
       finalize(() => {
         if (this.inFlightRefresh === request) this.inFlightRefresh = null;
       }),
@@ -290,7 +315,7 @@ export class SessionService {
   }
 
   get refreshToken(): string | null {
-    return localStorage.getItem(REFRESH_TOKEN_KEY);
+    return this.readStored()?.refresh_token ?? null;
   }
 
   /**
@@ -333,14 +358,17 @@ export class SessionService {
           this.inFlightWorkspace = request;
           return this.api.setActiveWorkspace(tenantId, this.refreshToken ?? '', context);
         }),
-        tap((s) => {
+        switchMap((s) => {
           if (this.inFlightWorkspace === request) this.inFlightWorkspace = null;
-          // Someone else was stored while the switch was out, or this tab signed out and in again:
-          // theirs stays.
-          if (this.signOuts !== askedBefore || !this.holdsStoredSession()) {
-            throw new SessionSupersededError();
-          }
-          this.adopt(s);
+          return this.sessionLock.run(() => {
+            // Someone else was stored while the switch was out, or this tab signed out and in
+            // again: theirs stays.
+            if (this.signOuts !== askedBefore || !this.holdsStoredSession()) {
+              throw new SessionSupersededError();
+            }
+            this.adopt(s);
+            return s;
+          });
         }),
         finalize(() => {
           if (this.inFlightWorkspace === request) this.inFlightWorkspace = null;
@@ -362,13 +390,24 @@ export class SessionService {
   logout(): void {
     // Only this tab's own session may be removed from storage: one another tab stored, even one
     // this tab hasn't heard about yet, stays.
+    const heldOwner = this.owner;
     const ownsStorage =
       this.lockReason() === null &&
-      (this.owner === null || tokenOwner(this.accessToken) === this.owner);
+      (heldOwner === null || tokenOwner(this.accessToken) === heldOwner);
+    const seen = localStorage.getItem(SESSION_KEY);
     this.forgetSession();
     if (ownsStorage) {
-      localStorage.removeItem(ACCESS_TOKEN_KEY);
-      localStorage.removeItem(REFRESH_TOKEN_KEY);
+      // Removed under the session lock, after checking again: a session another tab stored while
+      // this waited for the lock stays (PPS-270).
+      this.sessionLock
+        .run(() => {
+          const stillOurs =
+            heldOwner === null
+              ? localStorage.getItem(SESSION_KEY) === seen
+              : tokenOwner(this.accessToken) === heldOwner;
+          if (stillOurs) this.removeStored();
+        })
+        .subscribe();
     }
     // Signed out: a page kept open (a cancelled leave prompt) must not act as whoever signs in
     // next, so the tab stays locked until it signs in or restores again.
@@ -377,8 +416,7 @@ export class SessionService {
 
   adopt(session: Session, interactive = false): void {
     this.interactiveSignIn.set(interactive);
-    localStorage.setItem(ACCESS_TOKEN_KEY, session.access_token);
-    localStorage.setItem(REFRESH_TOKEN_KEY, session.refresh_token);
+    this.writeStored(session);
     this.member.set(session.user);
     this.owner = tokenOwner(session.access_token);
     this.lockReason.set(null);
@@ -483,9 +521,38 @@ export class SessionService {
     this.clearRefreshTimer();
   }
 
-  private storeTokens(session: Session): void {
-    localStorage.setItem(ACCESS_TOKEN_KEY, session.access_token);
-    localStorage.setItem(REFRESH_TOKEN_KEY, session.refresh_token);
+  /** The stored pair, moving a pair stored under the two old keys into the one value first. */
+  private readStored(): StoredSession | null {
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (raw !== null) {
+      try {
+        return JSON.parse(raw) as StoredSession;
+      } catch {
+        return null;
+      }
+    }
+    const access = localStorage.getItem(LEGACY_ACCESS_KEY);
+    const refresh = localStorage.getItem(LEGACY_REFRESH_KEY);
+    if (access === null && refresh === null) return null;
+    const moved: StoredSession = { access_token: access, refresh_token: refresh };
+    localStorage.setItem(SESSION_KEY, JSON.stringify(moved));
+    localStorage.removeItem(LEGACY_ACCESS_KEY);
+    localStorage.removeItem(LEGACY_REFRESH_KEY);
+    return moved;
+  }
+
+  private writeStored(session: Session): void {
+    const stored: StoredSession = {
+      access_token: session.access_token,
+      refresh_token: session.refresh_token,
+    };
+    localStorage.setItem(SESSION_KEY, JSON.stringify(stored));
+  }
+
+  private removeStored(): void {
+    localStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem(LEGACY_ACCESS_KEY);
+    localStorage.removeItem(LEGACY_REFRESH_KEY);
   }
 
   private clearRefreshTimer(): void {

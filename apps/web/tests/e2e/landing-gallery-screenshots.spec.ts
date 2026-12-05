@@ -243,8 +243,10 @@ test.describe('PPS-36 landing gallery: synthetic Cairo restaurant procurement', 
         // and captures do not require repeated rate-limited login requests.
         await page.addInitScript(({ origin, accessToken, refreshToken, locale }) => {
           if (location.origin === origin) {
-            localStorage.setItem('pp.access_token', accessToken);
-            localStorage.setItem('pp.refresh_token', refreshToken);
+            localStorage.setItem(
+              'pp.session',
+              JSON.stringify({ access_token: accessToken, refresh_token: refreshToken }),
+            );
             localStorage.setItem('pp.locale', locale);
             localStorage.setItem('pp.locale.chosen', locale);
           }
