@@ -21,7 +21,8 @@ describe('AcceptInvitationComponent (T059)', () => {
   beforeEach(async () => {
     apiService = jasmine.createSpyObj('ApiService', ['acceptInvitation', 'previewInvitation']);
     apiService.previewInvitation.and.returnValue(of({ email: 'colleague@example.com' }));
-    sessionService = jasmine.createSpyObj('SessionService', ['adopt']);
+    sessionService = jasmine.createSpyObj('SessionService', ['signIn']);
+    sessionService.signIn.and.callFake((session: Session) => of(session));
 
     await TestBed.configureTestingModule({
       imports: [AcceptInvitationComponent],
@@ -132,7 +133,7 @@ describe('AcceptInvitationComponent (T059)', () => {
     );
   });
 
-  it('should call api.acceptInvitation, adopt session and navigate on success', () => {
+  it('should call api.acceptInvitation, store the session and navigate on success', () => {
     const mockSession: Session = {
       access_token: 'acc_123',
       refresh_token: 'ref_123',
@@ -165,7 +166,7 @@ describe('AcceptInvitationComponent (T059)', () => {
       'token_abc12345678901234567890',
       'SuperSecretPassword123!',
     );
-    expect(sessionService.adopt).toHaveBeenCalledWith(mockSession, true);
+    expect(sessionService.signIn).toHaveBeenCalledWith(mockSession);
     expect(router.navigate).toHaveBeenCalledWith(['/home']);
   });
 

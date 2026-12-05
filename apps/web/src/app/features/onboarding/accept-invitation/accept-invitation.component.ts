@@ -122,8 +122,7 @@ export class AcceptInvitationComponent implements OnInit {
     this.api.acceptInvitation(token.trim(), password).subscribe({
       next: (session) => {
         this.isSubmitting.set(false);
-        this.session.adopt(session, true);
-        void this.router.navigate(['/home']);
+        this.session.signIn(session).subscribe(() => void this.router.navigate(['/home']));
       },
       error: (err: unknown) => {
         this.isSubmitting.set(false);

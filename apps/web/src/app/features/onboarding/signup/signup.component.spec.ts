@@ -15,7 +15,7 @@ describe('SignupComponent', () => {
   let fixture: ComponentFixture<SignupComponent>;
   let apiService: jasmine.SpyObj<ApiService>;
   let sessionStub: {
-    adopt: jasmine.Spy;
+    signIn: jasmine.Spy;
     isAuthenticated: ReturnType<typeof signal<boolean>>;
     currentMember: ReturnType<typeof signal<null>>;
     role: ReturnType<typeof signal<null>>;
@@ -34,7 +34,7 @@ describe('SignupComponent', () => {
       }),
     );
     sessionStub = {
-      adopt: jasmine.createSpy('adopt'),
+      signIn: jasmine.createSpy('signIn').and.callFake((session: unknown) => of(session)),
       isAuthenticated: signal(false),
       currentMember: signal(null),
       role: signal(null),

@@ -9,7 +9,9 @@ import { REBUILD_ON_REPLAY } from './http-context';
 import { SessionLock } from './session-lock';
 
 // The stored session: both tokens in one value, so a write can't leave one session's access token
-// next to another's refresh token (PPS-270). Before that they were two keys, read once and moved.
+// next to another's refresh token (PPS-270). Before that they were two keys. A tab still running
+// that version writes only them, and this version removes them whenever it stores a session, so
+// when they are present they are the newer session.
 const SESSION_KEY = 'pp.session';
 const LEGACY_ACCESS_KEY = 'pp.access_token';
 const LEGACY_REFRESH_KEY = 'pp.refresh_token';
@@ -184,6 +186,17 @@ export class SessionService {
   hasRole(...roles: readonly Role[]): boolean {
     const current = this.role();
     return current !== null && roles.includes(current);
+  }
+
+  /**
+   * Stores a session the server just issued (sign-up, an accepted invitation) under the session
+   * lock, so a sign-out in another tab can't remove it half-way (PPS-270).
+   */
+  signIn(session: Session): Observable<Session> {
+    return this.sessionLock.run(() => {
+      this.adopt(session, true);
+      return session;
+    });
   }
 
   login(email: string, password: string): Observable<Session> {
@@ -521,24 +534,22 @@ export class SessionService {
     this.clearRefreshTimer();
   }
 
-  /** The stored pair, moving a pair stored under the two old keys into the one value first. */
+  /**
+   * The stored pair. A pair under the two old keys wins: only a tab still running the previous
+   * version writes them, after this version last stored. Reading never writes, since another tab
+   * may be storing a session at this moment; the next session stored here replaces them.
+   */
   private readStored(): StoredSession | null {
-    const raw = localStorage.getItem(SESSION_KEY);
-    if (raw !== null) {
-      try {
-        return JSON.parse(raw) as StoredSession;
-      } catch {
-        return null;
-      }
-    }
     const access = localStorage.getItem(LEGACY_ACCESS_KEY);
     const refresh = localStorage.getItem(LEGACY_REFRESH_KEY);
-    if (access === null && refresh === null) return null;
-    const moved: StoredSession = { access_token: access, refresh_token: refresh };
-    localStorage.setItem(SESSION_KEY, JSON.stringify(moved));
-    localStorage.removeItem(LEGACY_ACCESS_KEY);
-    localStorage.removeItem(LEGACY_REFRESH_KEY);
-    return moved;
+    if (access !== null || refresh !== null) return { access_token: access, refresh_token: refresh };
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (raw === null) return null;
+    try {
+      return JSON.parse(raw) as StoredSession;
+    } catch {
+      return null;
+    }
   }
 
   private writeStored(session: Session): void {
@@ -547,6 +558,8 @@ export class SessionService {
       refresh_token: session.refresh_token,
     };
     localStorage.setItem(SESSION_KEY, JSON.stringify(stored));
+    localStorage.removeItem(LEGACY_ACCESS_KEY);
+    localStorage.removeItem(LEGACY_REFRESH_KEY);
   }
 
   private removeStored(): void {

@@ -1082,7 +1082,8 @@ describe('another session on this browser (PPS-269)', () => {
     sessionService.adopt(session(fresh, 'refresh-fresh'));
 
     // Another tab's write from before, delivered only now; storage holds this tab's fresh session.
-    window.dispatchEvent(new StorageEvent('storage', { key: 'pp.session', newValue: localStorage.getItem('pp.session') }));
+    const stale = JSON.stringify({ access_token: bob, refresh_token: 'refresh-b' });
+    window.dispatchEvent(new StorageEvent('storage', { key: 'pp.session', newValue: stale }));
 
     expect(sessionService.superseded()).toBeFalse();
   });
@@ -1111,16 +1112,40 @@ describe('another session on this browser (PPS-269)', () => {
     expect(removed).not.toHaveBeenCalled();
   });
 
-  it('reads a session stored under the two old keys once, as one value', () => {
+  it('reads a session stored under the two old keys without rewriting storage', () => {
     const token = alice();
     localStorage.setItem('pp.access_token', token);
     localStorage.setItem('pp.refresh_token', 'refresh-old');
 
     expect(sessionService.accessToken).toBe(token);
+    expect(sessionService.refreshToken).toBe('refresh-old');
 
-    expect(storedPair()).toEqual({ access_token: token, refresh_token: 'refresh-old' });
+    // A read never writes: another tab may be storing a session at this very moment.
+    expect(localStorage.getItem('pp.session')).toBeNull();
+  });
+
+  it('a session this tab stores replaces the two old keys', () => {
+    localStorage.setItem('pp.access_token', alice(3600, 'old'));
+    localStorage.setItem('pp.refresh_token', 'refresh-old');
+    const token = alice();
+
+    sessionService.adopt(session(token, 'refresh-a'));
+
+    expect(storedPair()).toEqual({ access_token: token, refresh_token: 'refresh-a' });
     expect(localStorage.getItem('pp.access_token')).toBeNull();
     expect(localStorage.getItem('pp.refresh_token')).toBeNull();
+  });
+
+  it('a sign-in by a tab still running the previous version locks this tab', () => {
+    sessionService.adopt(session(alice(), 'refresh-a'));
+
+    // The previous version writes only the two old keys.
+    localStorage.setItem('pp.access_token', bob);
+    localStorage.setItem('pp.refresh_token', 'refresh-b');
+    window.dispatchEvent(new StorageEvent('storage', { key: 'pp.access_token', newValue: bob }));
+
+    expect(sessionService.superseded()).toBeTrue();
+    expect(sessionService.accessToken).toBe(bob);
   });
 
   it('stores a session as one value', () => {
@@ -1248,6 +1273,23 @@ describe('the session lock across tabs (PPS-270)', () => {
     await settle();
 
     expect(localStorage.getItem('pp.session')).toBeNull();
+  });
+
+  it('a session from sign-up or an accepted invitation is stored only once it holds the lock', async () => {
+    const otherTab = await anotherTabHoldsTheLock();
+    let stored = false;
+    sessionService.signIn(session(alice, 'refresh-a')).subscribe(() => (stored = true));
+    await settleWhileHeld();
+
+    expect(stored).toBeFalse();
+    expect(localStorage.getItem('pp.session')).toBeNull();
+
+    otherTab.release();
+    await otherTab.done;
+    await settle();
+
+    expect(stored).toBeTrue();
+    expect(storedPair()).toEqual({ access_token: alice, refresh_token: 'refresh-a' });
   });
 
   it('a sign-in is stored, and reported, only once it holds the lock', async () => {

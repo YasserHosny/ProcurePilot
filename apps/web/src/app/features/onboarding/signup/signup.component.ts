@@ -143,8 +143,9 @@ export class SignupComponent implements OnInit {
       .subscribe({
         next: (session) => {
           this.isSubmitting.set(false);
-          this.session.adopt(session, true);
-          void this.router.navigate(['/onboarding/plan']);
+          this.session
+            .signIn(session)
+            .subscribe(() => void this.router.navigate(['/onboarding/plan']));
         },
         error: (err: unknown) => {
           this.isSubmitting.set(false);
