@@ -4216,6 +4216,75 @@ def test_a_submitted_order_with_evidence_cannot_go_back_to_draft(
         conn.rollback()
 
 
+# Supplier confirmations and delivery receipts are written only by the API, as ledger_app
+# (PPS-265): it moves the order's status and runs the three-way match and the audit with them, and
+# a direct one would block a withdraw or an edit of the draft's lines with none of that.
+_EVIDENCE_INSERTS = {
+    "supplier_confirmation": (
+        "insert into supplier_confirmation (tenant_id,purchase_order_id,supplier_reference,"
+        "confirmed_at,recorded_by,source_reference) values (%(tenant)s,%(order)s,'SO-1',now(),"
+        "%(member)s,'t') returning id"
+    ),
+    "supplier_confirmation_line": (
+        "insert into supplier_confirmation_line (tenant_id,supplier_confirmation_id,"
+        "purchase_order_id,purchase_order_line_id,confirmed_quantity,"
+        "confirmed_unit_price_amount,confirmed_unit_price_currency) "
+        "select %(tenant)s,%(parent)s,%(order)s,id,1,10,'GBP' "
+        "from purchase_order_line where purchase_order_id = %(order)s"
+    ),
+    "delivery_receipt": (
+        "insert into delivery_receipt (tenant_id,purchase_order_id,receipt_reference,"
+        "receipt_date,received_by,source_reference) values (%(tenant)s,%(order)s,'GRN-1',"
+        "current_date,%(member)s,'t') returning id"
+    ),
+    "delivery_receipt_line": (
+        "insert into delivery_receipt_line (tenant_id,delivery_receipt_id,purchase_order_id,"
+        "purchase_order_line_id,received_quantity) select %(tenant)s,%(parent)s,%(order)s,id,1 "
+        "from purchase_order_line where purchase_order_id = %(order)s"
+    ),
+}
+
+
+@pytest.mark.parametrize("table", list(_EVIDENCE_INSERTS))
+def test_a_members_token_cannot_write_order_evidence_directly(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace], table: str
+) -> None:
+    """An owner's own token, as PostgREST would use it, is refused on every evidence table."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        act_as_ledger_app(cur, alpha)
+        order_id = _insert_order(cur, alpha, status="submitted")
+        params = {"tenant": alpha.tenant_id, "order": order_id, "member": alpha.membership_id}
+        if table.endswith("_line"):
+            # The parent row, as the API writes it.
+            cur.execute(_EVIDENCE_INSERTS[table.removesuffix("_line")], params)
+            params["parent"] = cur.fetchone()[0]
+
+        act_as(cur, alpha)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
+            cur.execute(_EVIDENCE_INSERTS[table], params)
+        conn.rollback()
+
+
+@pytest.mark.parametrize("table", list(_EVIDENCE_INSERTS))
+def test_the_api_role_still_writes_order_evidence(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace], table: str
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        act_as_ledger_app(cur, alpha)
+        order_id = _insert_order(cur, alpha, status="submitted")
+        params = {"tenant": alpha.tenant_id, "order": order_id, "member": alpha.membership_id}
+        if table.endswith("_line"):
+            cur.execute(_EVIDENCE_INSERTS[table.removesuffix("_line")], params)
+            params["parent"] = cur.fetchone()[0]
+
+        cur.execute(_EVIDENCE_INSERTS[table], params)
+
+        assert cur.rowcount == 1
+        conn.rollback()
+
+
 # member_invitation is written only by a live owner of the workspace (PPS-258). The API's
 # invitation routes are owner-only, but they write through PostgREST with the caller's own token,
 # so the database must hold the same line for a token used directly. Acceptance re-checks that

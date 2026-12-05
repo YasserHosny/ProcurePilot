@@ -212,3 +212,23 @@ def test_an_anon_insert_grant_on_invitations_is_reported() -> None:
         finally:
             conn.rollback()
     assert "anon can INSERT into member_invitation" in failures
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        "supplier_confirmation",
+        "supplier_confirmation_line",
+        "delivery_receipt",
+        "delivery_receipt_line",
+    ],
+)
+def test_a_client_insert_grant_on_order_evidence_is_reported(table: str) -> None:
+    """Confirmations and receipts are written only by the API, as ledger_app (PPS-265)."""
+    with connect(TEST_DATABASE_URL) as conn:
+        try:
+            conn.execute(f"grant insert on {table} to authenticated")
+            failures, _warnings = run(conn, None)
+        finally:
+            conn.rollback()
+    assert f"authenticated can INSERT {table}; only ledger_app writes it" in failures

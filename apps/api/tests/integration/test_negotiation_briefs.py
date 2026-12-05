@@ -231,7 +231,8 @@ def _seed_service_risk_rows(context: object) -> None:
     """Seed three non-matched results plus one linked quality report for supplier zero."""
     with psycopg.connect(TEST_DATABASE_URL or "", prepare_threshold=None) as conn:
         with conn.cursor() as cur:
-            act_as(cur, context.workspace)
+            # Delivery receipts are written only by the API's role (PPS-265).
+            act_as_ledger_app(cur, context.workspace)
             cur.execute(
                 """
                 select po.id, po.expected_delivery_date, pol.id, pol.ordered_quantity
