@@ -266,3 +266,33 @@ def test_a_policy_that_only_needs_the_token_role_to_be_present_is_reported() -> 
         "policy token_role_present_probe on webhook_subscription authorizes with the token's "
         "member_role" in failures
     )
+
+
+def test_a_client_insert_grant_on_audit_event_is_reported() -> None:
+    """audit_event is written only through record_audit_event, which binds the actor (PPS-259)."""
+    with connect(TEST_DATABASE_URL) as conn:
+        try:
+            conn.execute("grant insert on audit_event to authenticated")
+            failures, _warnings = run(conn, None)
+        finally:
+            conn.rollback()
+    assert (
+        "authenticated holds INSERT on audit_event, which is written only through "
+        "record_audit_event" in failures
+    )
+
+
+def test_a_client_column_insert_grant_on_audit_event_is_reported() -> None:
+    with connect(TEST_DATABASE_URL) as conn:
+        try:
+            conn.execute(
+                "grant insert (tenant_id, action, outcome, actor_membership_id) on audit_event "
+                "to authenticated"
+            )
+            failures, _warnings = run(conn, None)
+        finally:
+            conn.rollback()
+    assert (
+        "authenticated holds INSERT on audit_event, which is written only through "
+        "record_audit_event" in failures
+    )
