@@ -18,6 +18,7 @@ from procurepilot_api.modules.alerts.fingerprints import (
     supplier_quality_recurrence_key,
 )
 from procurepilot_api.modules.alerts.schemas import Alert
+from procurepilot_api.modules.offers.delivery_scoring import load_scored_deliveries
 from procurepilot_api.modules.offers.price_history import historical_average_excluding
 from procurepilot_api.modules.offers.schemas import Offer, PriceHistoryResponse
 from procurepilot_api.modules.offers.service import (
@@ -694,21 +695,29 @@ def _get_supplier_quality_stats(
     today = now.date()
     with _authenticated_db(settings, member) as conn:
         with conn.cursor(row_factory=dict_row) as cur:
+            # The deliveries Supplier IQ scores (PPS-251): orders from their receipts, purchases
+            # recorded by hand from their outcome. Disputes are still recorded outcomes.
+            sample_count = len(
+                load_scored_deliveries(
+                    conn,
+                    supplier_id=supplier_id,
+                    window_start=window_start,
+                    window_end=today + timedelta(days=1),
+                    today=today,
+                )
+            )
             cur.execute(
                 """
-                select count(*) as sample_count,
-                       count(*) filter (where delivery_result = 'disputed') as dispute_count
+                select count(*) as dispute_count
                 from current_purchase_record
                 where supplier_id = %s
                   and recorded_at >= %s
                   and recorded_at <= %s
-                  -- An open order's delivery isn't known yet (ADR-029).
-                  and delivery_result <> 'ordered'
+                  and delivery_result = 'disputed'
                 """,
                 (supplier_id, window_start, today),
             )
             purchases = cur.fetchone()
-            sample_count = int(purchases["sample_count"]) if purchases else 0
             dispute_count = int(purchases["dispute_count"]) if purchases else 0
 
             cur.execute(

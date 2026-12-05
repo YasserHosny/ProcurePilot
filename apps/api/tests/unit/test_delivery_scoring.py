@@ -1,0 +1,145 @@
+"""PPS-251: Supplier IQ scores delivery from what arrived (delivery receipts), not «Record outcome».
+
+An order earns the share of its ordered quantity received by its expected date, averaged over its
+lines. Orders not yet due are skipped. A purchase recorded by hand outside an order keeps its
+recorded outcome; an order with no receipts falls back to outcomes recorded on its lines.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+from uuid import UUID, uuid4
+
+from procurepilot_api.modules.offers.delivery_scoring import score_deliveries
+
+TODAY = date(2026, 12, 5)
+
+
+def _order(
+    *, due: date | None, status: str = "submitted", lines: dict[UUID, str]
+) -> tuple[UUID, list[dict[str, object]]]:
+    order_id = uuid4()
+    rows = [
+        {
+            "id": order_id,
+            "expected_delivery_date": due,
+            "status": status,
+            "line_id": line_id,
+            "ordered_quantity": Decimal(quantity),
+        }
+        for line_id, quantity in lines.items()
+    ]
+    return order_id, rows
+
+
+def _receipt(order_id: UUID, line_id: UUID, quantity: str, on: date) -> dict[str, object]:
+    return {
+        "purchase_order_id": order_id,
+        "purchase_order_line_id": line_id,
+        "received_quantity": Decimal(quantity),
+        "receipt_date": on,
+    }
+
+
+Rows = list[dict[str, object]]
+
+
+def _scores(
+    orders: Rows, receipts: Rows | None = None, purchases: Rows | None = None
+) -> dict[UUID, Decimal]:
+    return {
+        scored.id: scored.score
+        for scored in score_deliveries(
+            orders=orders, receipts=receipts or [], purchases=purchases or [], today=TODAY
+        )
+    }
+
+
+def test_an_order_received_in_full_by_its_due_date_scores_one() -> None:
+    line = uuid4()
+    order_id, rows = _order(due=date(2026, 12, 1), lines={line: "10"})
+
+    assert _scores(rows, [_receipt(order_id, line, "10", date(2026, 12, 1))]) == {
+        order_id: Decimal("1")
+    }
+
+
+def test_a_short_receipt_scores_the_share_received() -> None:
+    a, b = uuid4(), uuid4()
+    order_id, rows = _order(due=date(2026, 12, 1), lines={a: "10", b: "4"})
+    receipts = [
+        _receipt(order_id, a, "5", date(2026, 11, 30)),
+        _receipt(order_id, b, "4", date(2026, 12, 1)),
+    ]
+
+    # (5/10 + 4/4) / 2
+    assert _scores(rows, receipts) == {order_id: Decimal("0.75")}
+
+
+def test_a_receipt_after_the_due_date_counts_as_not_received() -> None:
+    line = uuid4()
+    order_id, rows = _order(due=date(2026, 12, 1), lines={line: "10"})
+
+    assert _scores(rows, [_receipt(order_id, line, "10", date(2026, 12, 2))]) == {
+        order_id: Decimal("0")
+    }
+
+
+def test_more_than_ordered_counts_as_in_full_not_more() -> None:
+    line = uuid4()
+    order_id, rows = _order(due=date(2026, 12, 1), lines={line: "10"})
+
+    assert _scores(rows, [_receipt(order_id, line, "12", date(2026, 12, 1))]) == {
+        order_id: Decimal("1")
+    }
+
+
+def test_an_order_not_yet_due_is_not_scored() -> None:
+    line = uuid4()
+    _order_id, rows = _order(due=TODAY, lines={line: "10"})
+
+    assert _scores(rows) == {}
+
+
+def test_a_received_order_without_a_due_date_is_scored_on_quantity() -> None:
+    line = uuid4()
+    order_id, rows = _order(due=None, status="received", lines={line: "8"})
+
+    assert _scores(rows, [_receipt(order_id, line, "6", date(2026, 12, 3))]) == {
+        order_id: Decimal("0.75")
+    }
+
+
+def test_an_open_order_without_a_due_date_is_not_scored() -> None:
+    line = uuid4()
+    _order_id, rows = _order(due=None, lines={line: "8"})
+
+    assert _scores(rows) == {}
+
+
+def test_an_order_without_receipts_keeps_outcomes_recorded_on_its_lines() -> None:
+    """Orders from before PPS-247 got their delivery outcome from «Record outcome»."""
+    line = uuid4()
+    order_id, rows = _order(due=date(2026, 11, 1), status="confirmed", lines={line: "10"})
+    recorded = {
+        "id": uuid4(),
+        "purchase_order_id": order_id,
+        "purchase_order_line_id": line,
+        "delivery_result": "partially_delivered",
+    }
+
+    assert _scores(rows, purchases=[recorded]) == {order_id: Decimal("0.5")}
+
+
+def test_a_purchase_recorded_outside_an_order_keeps_its_outcome() -> None:
+    purchase_id = uuid4()
+    manual = {
+        "id": purchase_id,
+        "purchase_order_id": None,
+        "purchase_order_line_id": None,
+        "delivery_result": "delivered",
+    }
+    still_open = {**manual, "id": uuid4(), "delivery_result": "ordered"}
+
+    assert _scores([], purchases=[manual, still_open]) == {purchase_id: Decimal("1")}

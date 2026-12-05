@@ -2204,9 +2204,9 @@ Contract: `specs/011-optimisation-supplier-iq/contracts/optimisation-supplier-iq
 - Returns `200` with `SupplierScorecard`:
   - `supplier_id`: the supplier evaluated.
   - `window_start` & `window_end`: date range evaluated.
-  - `metrics`: performance metrics (`fulfilment_rate`, `quality_score`, `price_competitiveness`, `spend_exposure`, `freshness_score`, `savings_contribution`). Fulfilment and quality count only purchases with a known delivery outcome (an `ordered` purchase recorded at order submission is not scored, ADR-029); `savings_contribution` counts verified savings only.
+  - `metrics`: performance metrics (`fulfilment_rate`, `quality_score`, `price_competitiveness`, `spend_exposure`, `freshness_score`, `savings_contribution`). Fulfilment is scored from delivery receipts: each order that is due or received/closed earns the share of its ordered quantity received by its expected date, averaged over its lines (a late receipt counts as not received); an order with no receipts falls back to outcomes recorded on its lines, and a purchase recorded without an order keeps its recorded outcome (ADR-029, amended by PPS-251). Quality uses the same scored set as its sample; `savings_contribution` counts verified savings only.
   - `risk_score`: deterministic risk evaluation (`total`, `rule_version`, sub-score breakdown).
-  - `source_counts`: counts of quotations, deliveries, and quality issues analysed.
+  - `source_counts`: counts of the sources analysed, including `purchase_order` (orders considered for delivery scoring) and `delivery_receipt_line`.
   - `confidence`: confidence rating (`high`, `medium`, `low`).
   - `insufficient_evidence`: boolean flag indicating whether transaction history was sparse.
   - `computed_at` and `rule_version`.

@@ -4,7 +4,7 @@ import hashlib
 import json
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
@@ -23,6 +23,12 @@ from procurepilot_api.errors import (
     UnprocessableEntityError,
 )
 from procurepilot_api.modules.auth.jwt import MemberRole
+from procurepilot_api.modules.offers.delivery_scoring import (
+    ORDERS_SQL,
+    RECEIPTS_SQL,
+    ScoredDelivery,
+    score_deliveries,
+)
 from procurepilot_api.modules.offers.schemas import (
     SupplierRiskScore,
     SupplierRiskSubScore,
@@ -42,7 +48,8 @@ from procurepilot_api.modules.offers.supplier_terms import _supplier_visible
 from procurepilot_api.shared.audit import AuditEventCreate, get_audit_writer
 from procurepilot_api.shared.logging import get_trace_id
 
-SUPPLIER_SCORECARD_RULE_VERSION = "supplier-scorecard-v1"
+# v1.1 (PPS-251): delivery and quality are scored from delivery receipts, not «Record outcome».
+SUPPLIER_SCORECARD_RULE_VERSION = "supplier-scorecard-v1.1"
 SUPPLIER_RISK_RULE_VERSION = "supplier-risk-v1"
 DEFAULT_WINDOW_DAYS = 180
 MIN_SAMPLE_COUNT = 3
@@ -63,6 +70,9 @@ class SupplierIqSourceData:
     market_landed_costs: list[dict[str, object]]
     saving_records: list[dict[str, object]]
     tenant_saving_records: list[dict[str, object]]
+    # PPS-251: the supplier's orders (one row per line) and their receipt lines, for delivery.
+    orders: list[dict[str, object]] = field(default_factory=list)
+    receipts: list[dict[str, object]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -311,9 +321,15 @@ def calculate_scorecard(
     computed_at: datetime,
     source_data: SupplierIqSourceData,
 ) -> SupplierScorecard:
+    deliveries = score_deliveries(
+        orders=source_data.orders,
+        receipts=source_data.receipts,
+        purchases=source_data.purchase_records,
+        today=computed_at.date(),
+    )
     metrics = {
-        "fulfilment_rate": _fulfilment_metric(source_data, window_start, window_end),
-        "quality_score": _quality_metric(source_data, window_start, window_end),
+        "fulfilment_rate": _fulfilment_metric(deliveries, window_start, window_end),
+        "quality_score": _quality_metric(deliveries, source_data, window_start, window_end),
         "price_competitiveness": _price_metric(source_data, window_start, window_end),
         "spend_exposure": _spend_exposure_metric(source_data, window_start, window_end),
         "freshness_score": _freshness_metric(source_data, window_start, window_end, computed_at),
@@ -328,6 +344,8 @@ def calculate_scorecard(
         "market_landed_cost": len(source_data.market_landed_costs),
         "saving_record": len(source_data.saving_records),
         "tenant_saving_record": len(source_data.tenant_saving_records),
+        "purchase_order": len({row["id"] for row in source_data.orders}),
+        "delivery_receipt_line": len(source_data.receipts),
     }
     insufficient_evidence = any(metric.insufficient_evidence for metric in metrics.values())
     return SupplierScorecard(
@@ -345,32 +363,33 @@ def calculate_scorecard(
 
 
 def _fulfilment_metric(
-    source_data: SupplierIqSourceData,
+    deliveries: list[ScoredDelivery],
     window_start: date,
     window_end: date,
 ) -> SupplierScoreMetric:
-    rows = _settled(source_data.purchase_records)
-    sample_count = len(rows)
+    """The average delivery score: receipts for orders, the recorded outcome otherwise."""
+    sample_count = len(deliveries)
     value: Decimal | None = None
     if sample_count >= MIN_SAMPLE_COUNT:
-        score = sum(_delivery_score(str(row["delivery_result"])) for row in rows)
-        value = score / Decimal(sample_count)
+        value = sum((delivery.score for delivery in deliveries), Decimal("0")) / Decimal(
+            sample_count
+        )
     return _metric(
         value=value,
         sample_count=sample_count,
-        source_ids=_ids(rows),
+        source_ids=[delivery.id for delivery in deliveries],
         window_start=window_start,
         window_end=window_end,
     )
 
 
 def _quality_metric(
+    deliveries: list[ScoredDelivery],
     source_data: SupplierIqSourceData,
     window_start: date,
     window_end: date,
 ) -> SupplierScoreMetric:
-    rows = _settled(source_data.purchase_records)
-    sample_count = len(rows)
+    sample_count = len(deliveries)
     value: Decimal | None = None
     if sample_count >= MIN_SAMPLE_COUNT:
         issue_rate = Decimal(len(source_data.quality_issues)) / Decimal(sample_count)
@@ -378,7 +397,7 @@ def _quality_metric(
     return _metric(
         value=value,
         sample_count=sample_count,
-        source_ids=[*_ids(rows), *_ids(source_data.quality_issues)],
+        source_ids=[*(delivery.id for delivery in deliveries), *_ids(source_data.quality_issues)],
         window_start=window_start,
         window_end=window_end,
     )
@@ -562,6 +581,8 @@ def _load_source_data(
         market_landed_costs=_fetch_rows(conn, _MARKET_PRICE_SQL, params),
         saving_records=_fetch_rows(conn, _SUPPLIER_SAVING_SQL, params),
         tenant_saving_records=_fetch_rows(conn, _TENANT_SAVING_SQL, params),
+        orders=_fetch_rows(conn, ORDERS_SQL, params),
+        receipts=_fetch_rows(conn, RECEIPTS_SQL, params),
     )
 
 
@@ -671,22 +692,6 @@ def _record_audit_db(
         )
 
 
-def _settled(purchase_records: list[dict[str, object]]) -> list[dict[str, object]]:
-    """Purchases whose delivery outcome is known. An «ordered» purchase (recorded when its order was
-    submitted, ADR-029) hasn't been delivered or failed yet, so it isn't scored."""
-    return [row for row in purchase_records if row["delivery_result"] != "ordered"]
-
-
-def _delivery_score(result: str) -> Decimal:
-    return {
-        "delivered": Decimal("1"),
-        "partially_delivered": Decimal("0.5000"),
-        "ordered": Decimal("0"),
-        "cancelled": Decimal("0"),
-        "disputed": Decimal("0"),
-    }.get(result, Decimal("0"))
-
-
 def _ids(rows: Iterable[dict[str, object]]) -> list[UUID]:
     return [UUID(str(row["id"])) for row in rows]
 
@@ -759,12 +764,15 @@ def _decimal_string(value: Decimal) -> str:
 
 
 _SUPPLIER_PURCHASE_SQL = """
-select id, delivery_result, total_paid_amount, total_paid_currency, recorded_at
-from current_purchase_record
-where supplier_id = %(supplier_id)s
-  and recorded_at >= %(window_start)s
-  and recorded_at < %(window_end)s
-order by recorded_at, id
+select pr.id, pr.delivery_result, pr.total_paid_amount, pr.total_paid_currency, pr.recorded_at,
+       pr.purchase_order_line_id, pol.purchase_order_id
+from current_purchase_record pr
+left join purchase_order_line pol
+  on pol.tenant_id = pr.tenant_id and pol.id = pr.purchase_order_line_id
+where pr.supplier_id = %(supplier_id)s
+  and pr.recorded_at >= %(window_start)s
+  and pr.recorded_at < %(window_end)s
+order by pr.recorded_at, pr.id
 """
 
 _TENANT_PURCHASE_SQL = """

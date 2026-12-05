@@ -853,3 +853,12 @@
   delete one with no audit (PPS-260 covers policies that trust the token's claims). Rejected: a status column on the match (the table is superseded by insert-then-delete,
   never updated) and matching the order's net total (a bill always carries the tax). Existing
   line-level matches stay as they are.
+- **Amended 2026-12-05 (PPS-251):** delivery is scored from what arrived, not from «Record outcome».
+  An order earns the share of its ordered quantity received by its expected date (delivery receipts),
+  averaged over its lines, each line capped at 1; a receipt after that date counts as not received.
+  An order is scored once it is due or received/closed; cancelled and draft orders, and open orders
+  not yet due or without an expected date, are not. An order with no receipts keeps the outcomes
+  recorded by hand on its lines (orders from before this ADR); a purchase recorded by hand outside
+  any order keeps its recorded outcome. Supplier IQ's fulfilment rate and quality sample, and the
+  supplier dispute alert's sample, all count this set (`offers/delivery_scoring.py`); disputes are
+  still recorded outcomes. Scorecard rule `supplier-scorecard-v1.1`.

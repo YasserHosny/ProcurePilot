@@ -41,6 +41,8 @@ def test_supplier_iq_metrics_are_deterministic_and_evidence_backed() -> None:
         "market_landed_cost": 3,
         "saving_record": 2,
         "tenant_saving_record": 4,
+        "purchase_order": 0,
+        "delivery_receipt_line": 0,
     }
 
 
@@ -72,6 +74,58 @@ def test_open_orders_count_toward_spend_but_not_delivery_or_quality() -> None:
     assert scorecard.metrics["spend_exposure"].sample_count == 5
 
 
+def test_receipts_score_delivery_without_record_outcome() -> None:
+    """PPS-251: an order submitted since PPS-247 is recorded as «ordered»; its receipt, not
+    «Record outcome», now scores the delivery. In full raises the rate, short lowers it."""
+    supplier_id = uuid4()
+    now = datetime(2026, 9, 13, 12, tzinfo=UTC)
+
+    def with_order(received: str) -> SupplierIqSourceData:
+        source = _source_data(now)
+        order_id, line_id = uuid4(), uuid4()
+        source.orders.append(
+            {
+                "id": order_id,
+                "expected_delivery_date": date(2026, 9, 1),
+                "status": "received",
+                "line_id": line_id,
+                "ordered_quantity": Decimal("10"),
+            }
+        )
+        source.receipts.append(
+            {
+                "purchase_order_id": order_id,
+                "purchase_order_line_id": line_id,
+                "received_quantity": Decimal(received),
+                "receipt_date": date(2026, 9, 1),
+            }
+        )
+        # Its purchase, recorded on submit, is still «ordered»: nobody recorded an outcome.
+        source.purchase_records.append(
+            {
+                **_purchase("ordered", "10.0000", now - timedelta(days=13)),
+                "purchase_order_id": order_id,
+                "purchase_order_line_id": line_id,
+            }
+        )
+        return source
+
+    def fulfilment(source: SupplierIqSourceData) -> tuple[str | None, int]:
+        metric = calculate_scorecard(
+            supplier_id=supplier_id,
+            window_start=date(2026, 3, 17),
+            window_end=date(2026, 9, 13),
+            computed_at=now,
+            source_data=source,
+        ).metrics["fulfilment_rate"]
+        return metric.value, metric.sample_count
+
+    # The three recorded outcomes alone: (1 + 0.5 + 0) / 3.
+    assert fulfilment(_source_data(now)) == ("0.5000", 3)
+    assert fulfilment(with_order("10")) == ("0.6250", 4)
+    assert fulfilment(with_order("5")) == ("0.5000", 4)
+
+
 def test_supplier_iq_sparse_evidence_is_explicit() -> None:
     supplier_id = uuid4()
     now = datetime(2026, 9, 13, 12, tzinfo=UTC)
@@ -82,9 +136,7 @@ def test_supplier_iq_sparse_evidence_is_explicit() -> None:
         computed_at=now,
         source_data=SupplierIqSourceData(
             purchase_records=[_purchase("delivered", "12.0000", now - timedelta(days=3))],
-            tenant_purchase_records=[
-                _purchase("delivered", "12.0000", now - timedelta(days=3))
-            ],
+            tenant_purchase_records=[_purchase("delivered", "12.0000", now - timedelta(days=3))],
             quality_issues=[],
             landed_costs=[],
             market_landed_costs=[],
@@ -134,9 +186,7 @@ def test_v1_scorecard_attaches_latest_v2_detail_without_losing_compatibility() -
                     "insufficient_evidence": False,
                     "excluded_counts": {"cancelled": 1},
                     "source_ids": [source_id],
-                    "source_refs": [
-                        {"source_id": source_id, "source_kind": "purchase_order"}
-                    ],
+                    "source_refs": [{"source_id": source_id, "source_kind": "purchase_order"}],
                     "window_start": date(2026, 3, 24),
                     "split_date": date(2026, 6, 22),
                     "window_end": date(2026, 9, 20),
