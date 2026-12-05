@@ -152,3 +152,63 @@ def test_an_orders_question_naming_a_supplier_lists_only_its_orders(case: OrderC
 
     assert answer.startswith(f"{WAFRA}: ")
     assert "1 order(s)" in answer
+
+
+def _conversation(case: OrderCase, *questions: str) -> list[str]:
+    """Ask `questions` in one conversation; return each turn's answer."""
+    service = AnalystService(settings=case.savings._settings, intent_provider=FakeIntentProvider())
+    conversation_id = None
+    answers = []
+    for question in questions:
+        conversation = service.ask(
+            member=case.member,
+            question_text=question,
+            idempotency_key=uuid4(),
+            bearer_token="unused-in-this-path",
+            conversation_id=conversation_id,
+        )
+        conversation_id = conversation.id
+        answers.append(conversation.turns[-1].answer_text)
+    return answers
+
+
+def test_answering_which_product_keeps_the_supplier_already_named(case: OrderCase) -> None:
+    first, second = _name_suppliers(case)
+    with db.connect(TEST_DATABASE_URL or "") as conn, conn.cursor() as cur:
+        rice_10 = make_workspace_product(cur, case.context.workspace, name="أرز بسمتي (كيس 10 كجم)")
+        make_workspace_product(cur, case.context.workspace, name="أرز بسمتي (كيس 5 كجم)")
+    _order(case, supplier=first, product=rice_10)
+    _order(case, supplier=second, product=rice_10)
+
+    asked, answered = _conversation(
+        case, "How much have we spent on أرز بسمتي with الذهبي?", "أرز بسمتي (كيس 10 كجم)"
+    )
+
+    assert asked.startswith("«ارز بسمتي» fits 2 products")
+    assert answered.startswith(f"{DAHABI} · أرز بسمتي (كيس 10 كجم) · All time: ")
+    assert _spend(case, 1) in answered
+
+
+def test_products_with_the_same_name_are_said_to_be_indistinguishable(case: OrderCase) -> None:
+    with db.connect(TEST_DATABASE_URL or "") as conn, conn.cursor() as cur:
+        make_workspace_product(cur, case.context.workspace, name="Nitrile Gloves")
+        make_workspace_product(cur, case.context.workspace, name="Nitrile Gloves")
+    _order(case)
+
+    answer = _ask(case, "How much have we spent on Nitrile Gloves?")
+
+    assert answer.startswith("«Nitrile Gloves» is the name of 2 products in this workspace")
+    assert "Total spend" not in answer
+
+
+def test_two_suppliers_named_in_one_question_are_asked_about_one_at_a_time(
+    case: OrderCase,
+) -> None:
+    _name_suppliers(case)
+    _order(case)
+
+    answer = _ask(case, f"How much have we spent with {DAHABI} and {WAFRA}?")
+
+    assert answer == (
+        f"The question names 2 suppliers: «{DAHABI}», «{WAFRA}». Ask about one at a time."
+    )

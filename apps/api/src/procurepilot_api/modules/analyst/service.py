@@ -59,7 +59,7 @@ from procurepilot_api.modules.analyst.intent import (
     PriorTurnContext,
     get_intent_provider,
 )
-from procurepilot_api.modules.analyst.names import CatalogueEntry, find_mention
+from procurepilot_api.modules.analyst.names import CatalogueEntry, Mention, find_mention
 from procurepilot_api.modules.analyst.period import period_label, resolve_period
 from procurepilot_api.modules.analyst.retrieval import (
     CALCULATION_VERSION,
@@ -558,22 +558,23 @@ def _resolve_names(
 
     A single match sets its id on the entities, so the turn stores it and a follow-up keeps it,
     and its name is returned to scope the answer. Several matches, or a name the model saw that
-    fits none, become the answer instead. A question that names none keeps an id the entities
-    already carry (a follow-up's).
+    fits none, become the answer instead; what was already matched stays on the entities, so the
+    reply to «which one?» keeps it. A question that names none keeps an id the entities already
+    carry (a follow-up's). The model's own reading of a name is tried before the question's
+    words.
     """
-    entities = intent.entities
     named: list[str] = []
-    updates: dict[str, str] = {}
     for kind, categories, id_field, name_field, load in (
         ("supplier", _SUPPLIER_CATEGORIES, "supplier_id", "supplier_name", _supplier_catalogue),
         ("product", _PRODUCT_CATEGORIES, "product_id", "product_name", _product_catalogue),
     ):
         if intent.category not in categories:
             continue
+        entities = intent.entities
         catalogue = load(conn)
         model_name = getattr(entities, name_field, None)
-        mention = find_mention(question, catalogue) or (
-            find_mention(model_name, catalogue) if model_name else None
+        mention = (find_mention(model_name, catalogue) if model_name else None) or find_mention(
+            question, catalogue
         )
         if mention is None:
             if model_name:
@@ -589,25 +590,36 @@ def _resolve_names(
             named += [entry.name for entry in catalogue if entry.id == given]
             continue
         if len(mention.entries) > 1:
-            listed = ", ".join(f"«{entry.name}»" for entry in mention.entries[:_AMBIGUOUS_LISTED])
-            more = len(mention.entries) - _AMBIGUOUS_LISTED
             return (
                 intent,
                 [],
-                NoGroundingData(
-                    reason="ambiguous_name",
-                    explanation=(
-                        f"«{mention.phrase}» fits {len(mention.entries)} {kind}s: {listed}"
-                        + (f" and {more} more" if more > 0 else "")
-                        + ". Ask again with the full name."
-                    ),
-                ),
+                NoGroundingData(reason="ambiguous_name", explanation=_which_one(kind, mention)),
             )
-        updates[id_field] = str(mention.entries[0].id)
+        intent = intent.model_copy(
+            update={"entities": entities.model_copy(update={id_field: str(mention.entries[0].id)})}
+        )
         named.append(mention.entries[0].name)
-    if updates:
-        intent = intent.model_copy(update={"entities": entities.model_copy(update=updates)})
     return intent, named, None
+
+
+def _which_one(kind: str, mention: Mention) -> str:
+    """The answer when a question names several suppliers or products."""
+    names = [entry.name for entry in mention.entries]
+    if mention.separate:
+        listed = ", ".join(f"«{name}»" for name in names)
+        return f"The question names {len(names)} {kind}s: {listed}. Ask about one at a time."
+    if len(set(names)) == 1:
+        return (
+            f"«{names[0]}» is the name of {len(names)} {kind}s in this workspace, so the analyst "
+            f"can't tell them apart. Give them different names in the catalogue."
+        )
+    listed = ", ".join(f"«{name}»" for name in names[:_AMBIGUOUS_LISTED])
+    more = len(names) - _AMBIGUOUS_LISTED
+    return (
+        f"«{mention.phrase}» fits {len(names)} {kind}s: {listed}"
+        + (f" and {more} more" if more > 0 else "")
+        + ". Ask again with the full name."
+    )
 
 
 def _supplier_catalogue(conn: psycopg.Connection) -> list[CatalogueEntry]:

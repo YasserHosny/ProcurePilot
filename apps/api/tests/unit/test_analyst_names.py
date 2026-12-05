@@ -68,3 +68,31 @@ def test_a_word_several_names_share_names_none_of_them() -> None:
 
     assert find_mention("What is our supplier risk score?", (first, second)) is None
     assert _entries("How reliable is Acme Supplier 2?", (first, second)) == (second,)
+
+
+def test_a_question_word_does_not_name_a_supplier_that_happens_to_contain_it() -> None:
+    spend = CatalogueEntry(uuid4(), "Spend Solutions")
+    acme = CatalogueEntry(uuid4(), "Acme Foods")
+
+    assert find_mention("How much did we spend last month?", (spend, acme)) is None
+    assert _entries("How much did we spend with Spend Solutions?", (spend, acme)) == (spend,)
+
+
+def test_two_suppliers_named_separately_are_both_returned_to_ask_about() -> None:
+    acme = CatalogueEntry(uuid4(), "Acme")
+    continental = CatalogueEntry(uuid4(), "Continental Foods")
+
+    mention = find_mention(
+        "How much did we spend with Acme and Continental Foods?", (acme, continental)
+    )
+
+    assert mention is not None and mention.separate
+    assert set(mention.entries) == {acme, continental}
+
+
+def test_a_pack_size_the_question_gives_must_be_the_products_own() -> None:
+    rice = CatalogueEntry(uuid4(), "Basmati Rice (10 kg)")
+
+    assert find_mention("How much did we spend on Basmati Rice (20 kg)?", (rice,)) is None
+    assert _entries("How much did we spend on Basmati Rice (10 kg)?", (rice,)) == (rice,)
+    assert _entries("How much did we spend on basmati rice?", (rice,)) == (rice,)
