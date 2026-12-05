@@ -98,6 +98,9 @@ class SupplierIqService:
         window_start = today - relativedelta(months=bounded_months)
         with _authenticated_db(self._settings, member) as conn:
             _supplier_visible(conn, supplier_id)
+            # One refresh of a supplier at a time, from before its evidence is read until its
+            # snapshot commits, so snapshots are saved in the order their evidence was read.
+            conn.execute(REFRESH_LOCK_SQL, (refresh_lock_key(member.tenant_id, supplier_id),))
             source_data = _load_source_data(
                 conn,
                 supplier_id=supplier_id,
@@ -611,6 +614,14 @@ def _fetch_rows(
         return [dict(row) for row in cur.fetchall()]
 
 
+# A transaction-level lock, released when the refresh's transaction ends.
+REFRESH_LOCK_SQL = "select pg_advisory_xact_lock(hashtextextended(%s, 0))"
+
+
+def refresh_lock_key(tenant_id: UUID, supplier_id: UUID) -> str:
+    return f"supplier-scorecard:{tenant_id}:{supplier_id}"
+
+
 _FINGERPRINT_FIELDS = frozenset(
     {
         "supplier_id",
@@ -627,9 +638,9 @@ _FINGERPRINT_FIELDS = frozenset(
 
 
 def scorecard_fingerprint(scorecard: SupplierScorecard) -> str:
-    """What a snapshot is unique by (PPS-276): the scorecard's content, not when it was computed.
-    A view that changes nothing writes no new snapshot; one that changes anything a reader sees
-    does."""
+    """The scorecard's content, not when it was computed (PPS-276). A view whose fingerprint
+    differs from the latest snapshot of its supplier, window and rule writes a new snapshot; one
+    that changes nothing writes none."""
     content = scorecard.model_dump(mode="json", include=set(_FINGERPRINT_FIELDS))
     for metric in content["metrics"].values():
         metric["source_ids"] = sorted(metric["source_ids"])
@@ -644,6 +655,9 @@ def _persist_snapshot(
     member: CurrentMember,
     scorecard: SupplierScorecard,
 ) -> None:
+    """Append the scorecard unless the latest snapshot of its supplier, window and rule is the
+    same. A score that changes and changes back is saved again, so the latest snapshot, which
+    offer comparison reads, is always the current score. The caller holds the refresh lock."""
     with conn.cursor() as cur:
         cur.execute("savepoint supplier_iq_snapshot")
         try:
@@ -662,27 +676,38 @@ def _persist_snapshot(
                   computed_by_membership_id,
                   source_fingerprint
                 )
-                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                on conflict do nothing
+                select %(tenant_id)s, %(supplier_id)s, %(window_start)s, %(window_end)s,
+                       %(rule_version)s, %(metrics)s, %(risk_score)s, %(source_counts)s,
+                       %(computed_at)s, %(membership_id)s, %(fingerprint)s
+                where %(fingerprint)s::text is distinct from (
+                  select latest.source_fingerprint
+                  from supplier_scorecard_snapshot latest
+                  where latest.supplier_id = %(supplier_id)s
+                    and latest.window_start = %(window_start)s
+                    and latest.window_end = %(window_end)s
+                    and latest.rule_version = %(rule_version)s
+                  order by latest.computed_at desc, latest.id desc
+                  limit 1
+                )
                 """,
-                (
-                    member.tenant_id,
-                    scorecard.supplier_id,
-                    scorecard.window_start,
-                    scorecard.window_end,
-                    scorecard.rule_version,
-                    Jsonb(
+                {
+                    "tenant_id": member.tenant_id,
+                    "supplier_id": scorecard.supplier_id,
+                    "window_start": scorecard.window_start,
+                    "window_end": scorecard.window_end,
+                    "rule_version": scorecard.rule_version,
+                    "metrics": Jsonb(
                         {
                             name: metric.model_dump(mode="json")
                             for name, metric in scorecard.metrics.items()
                         }
                     ),
-                    Jsonb(scorecard.risk_score.model_dump(mode="json")),
-                    Jsonb(scorecard.source_counts),
-                    scorecard.computed_at,
-                    member.membership_id,
-                    scorecard_fingerprint(scorecard),
-                ),
+                    "risk_score": Jsonb(scorecard.risk_score.model_dump(mode="json")),
+                    "source_counts": Jsonb(scorecard.source_counts),
+                    "computed_at": scorecard.computed_at,
+                    "membership_id": member.membership_id,
+                    "fingerprint": scorecard_fingerprint(scorecard),
+                },
             )
         except psycopg.Error:
             cur.execute("rollback to savepoint supplier_iq_snapshot")
