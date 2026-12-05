@@ -26,6 +26,10 @@ A reversed saving's evidence page shows the reversal instead of Verify (PPS-254,
 [#667](https://github.com/YasserHosny/ProcurePilot/pull/667)); checked live on 2026-12-04 in
 [`fixes-pps-254/`](fixes-pps-254/README.md).
 
+Supplier confirmations and delivery receipts are inserted only through the API since PPS-265
+([#676](https://github.com/YasserHosny/ProcurePilot/pull/676)); recording both in the app checked live on 2026-12-05 in
+[`fixes-pps-265/`](fixes-pps-265/README.md).
+
 ## Flow at a glance
 
 The flow as it works on `main` today, not as it was recorded: matching reads the RFQ (spec 023), a split becomes
