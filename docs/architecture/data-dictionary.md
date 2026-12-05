@@ -2857,9 +2857,9 @@ These tables have no field-level entry yet; the migration is the source of truth
 
 | Table | Creating migration | Purpose | Referenced in |
 |---|---|---|---|
-| `supplier_confirmation` | `20260919000006` | Append-only supplier confirmation of a purchase order, with the supplier's reference | `modules/orders/service.py`, `modules/accounting/three_way_sync_service.py` |
+| `supplier_confirmation` | `20260919000006` | Append-only supplier confirmation of a purchase order, with the supplier's reference. A member's rows and their lines are inserted only through the API, as `ledger_app`; `service_role` keeps INSERT (`20261205100000`, PPS-265) | `modules/orders/service.py`, `modules/accounting/three_way_sync_service.py` |
 | `supplier_confirmation_line` | `20260919000006` | Confirmed quantity and optional unit price per purchase order line | `modules/orders/service.py`, `modules/accounting/three_way_sync_service.py` |
-| `delivery_receipt` | `20260919000006` | Append-only delivery observation for a purchase order; several receipts keep receipt history | `modules/orders/service.py`, `modules/accounting/three_way_sync_service.py`, `modules/offers/supplier_iq_repository.py` |
+| `delivery_receipt` | `20260919000006` | Append-only delivery observation for a purchase order; several receipts keep receipt history. A member's rows and their lines are inserted only through the API, as `ledger_app`; `service_role` keeps INSERT (`20261205100000`, PPS-265) | `modules/orders/service.py`, `modules/accounting/three_way_sync_service.py`, `modules/offers/supplier_iq_repository.py` |
 | `delivery_receipt_line` | `20260919000006` | Received quantity per purchase order line within one delivery receipt | `modules/orders/service.py`, `modules/accounting/three_way_sync_service.py`, `modules/offers/supplier_iq_repository.py` |
 | `three_way_match` | `20260919000007` | Current order, receipt and bill comparison with replayable source hash and ruleset version | `modules/accounting/three_way_match_persistence.py`, `modules/accounting/reconciliation_service.py` |
 | `synced_bill_line` | `20260920000001` | Line items of a synced accounting bill, for R3.3 three-way matching | `modules/accounting/sync_service.py`, `modules/accounting/three_way_sync_service.py` |
