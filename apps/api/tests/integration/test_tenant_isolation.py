@@ -4672,12 +4672,51 @@ def test_a_member_cannot_record_an_event_as_another_member(
         _other_user, other, _other_claims = _member(cur, alpha, role="buyer")
         _user, _membership, claims = _member(cur, alpha, role="buyer")
         _act_with_claims(cur, claims)
-        cur.execute("savepoint forged_actor")
         with pytest.raises(psycopg.errors.InsufficientPrivilege, match="actor"):
             cur.execute(_RECORD, (alpha.tenant_id, other, None))
-        cur.execute("rollback to savepoint forged_actor")
-        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="actor"):
-            cur.execute(_RECORD, (alpha.tenant_id, None, "someone-else@example.test"))
+        conn.rollback()
+
+
+def test_an_events_actor_email_is_the_members_own_whatever_is_passed(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        user_id, membership_id, claims = _member(cur, alpha, role="buyer")
+        _act_with_claims(cur, claims)
+        cur.execute(_RECORD, (alpha.tenant_id, membership_id, "someone-else@example.test"))
+        event_id = cur.fetchone()[0]
+        cur.execute("reset role")
+        assert _actor_of(cur, event_id) == (membership_id, f"member-{user_id.hex[:8]}@example.test")
+        conn.rollback()
+
+
+def test_a_member_records_their_own_removal(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """The API audits a removal after it commits; the removed member is still the actor."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _user, membership_id, claims = _member(cur, alpha, role="buyer")
+        cur.execute("update membership set status = 'removed' where id = %s", (membership_id,))
+        _act_with_claims(cur, claims)
+        cur.execute(_RECORD, (alpha.tenant_id, membership_id, None))
+        event_id = cur.fetchone()[0]
+        cur.execute("reset role")
+        assert _actor_of(cur, event_id)[0] == membership_id
+        conn.rollback()
+
+
+def test_a_session_with_empty_claims_records_as_a_server(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """A pooled connection can carry an empty claims setting; that isn't a member session."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        cur.execute("select set_config('request.jwt.claims', '', true)")
+        cur.execute(_RECORD, (alpha.tenant_id, None, "signup@procurepilot.local"))
+        event_id = cur.fetchone()[0]
+        assert _actor_of(cur, event_id) == (None, "signup@procurepilot.local")
         conn.rollback()
 
 
@@ -4723,21 +4762,4 @@ def test_a_worker_session_still_records_events_without_an_actor(
         event_id = cur.fetchone()[0]
         cur.execute("reset role")
         assert _actor_of(cur, event_id) == (None, "accounting-sync@procurepilot.local")
-        conn.rollback()
-
-
-def test_a_member_may_record_under_their_current_sign_in_email(
-    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
-) -> None:
-    """The API's own sessions carry no email claim; a member who changed their sign-in address
-    since joining still records under it."""
-    conn, alpha, _beta = workspaces
-    with conn.cursor() as cur:
-        user_id, _membership, claims = _member(cur, alpha, role="buyer")
-        cur.execute(
-            "update auth.users set email = 'renamed@example.test' where id = %s", (user_id,)
-        )
-        _act_with_claims(cur, claims)
-        cur.execute(_RECORD, (alpha.tenant_id, None, "Renamed@example.test"))
-        assert cur.fetchone()[0] is not None
         conn.rollback()

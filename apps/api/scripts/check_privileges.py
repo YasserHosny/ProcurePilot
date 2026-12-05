@@ -174,11 +174,23 @@ def run(conn: psycopg.Connection[Any], migrations_dir: Path | None) -> tuple[lis
         for name, role, privilege in effective:
             if name == "audit_event" and privilege in ("UPDATE", "DELETE"):
                 failures.append(f"{role} holds {privilege} on audit_event, which is append-only")
-            if name == "audit_event" and privilege == "INSERT":
-                failures.append(
-                    f"{role} holds INSERT on audit_event, which is written only through "
-                    "record_audit_event"
-                )
+
+        # audit_event is written only through record_audit_event, which binds the actor (PPS-259):
+        # no client INSERT on the table or on any of its columns.
+        for (role,) in _rows(
+            cur,
+            """
+            select r
+            from unnest(array['anon', 'authenticated']) r
+            where has_table_privilege(r, 'audit_event', 'INSERT')
+               or has_any_column_privilege(r, 'audit_event', 'INSERT')
+            order by 1
+            """,
+        ):
+            failures.append(
+                f"{role} holds INSERT on audit_event, which is written only through "
+                "record_audit_event"
+            )
 
         for table, column, privilege, role, granted in _rows(
             cur,

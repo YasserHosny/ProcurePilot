@@ -280,3 +280,19 @@ def test_a_client_insert_grant_on_audit_event_is_reported() -> None:
         "authenticated holds INSERT on audit_event, which is written only through "
         "record_audit_event" in failures
     )
+
+
+def test_a_client_column_insert_grant_on_audit_event_is_reported() -> None:
+    with connect(TEST_DATABASE_URL) as conn:
+        try:
+            conn.execute(
+                "grant insert (tenant_id, action, outcome, actor_membership_id) on audit_event "
+                "to authenticated"
+            )
+            failures, _warnings = run(conn, None)
+        finally:
+            conn.rollback()
+    assert (
+        "authenticated holds INSERT on audit_event, which is written only through "
+        "record_audit_event" in failures
+    )
