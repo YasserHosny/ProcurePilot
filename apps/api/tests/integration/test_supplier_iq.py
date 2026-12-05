@@ -18,6 +18,7 @@ from integration.smart_compare_helpers import (
     committed_smart_context,
     settings_for_test_db,
 )
+from procurepilot_api import db
 from procurepilot_api.errors import NotFoundError
 from procurepilot_api.modules.offers import supplier_iq
 from procurepilot_api.modules.offers.supplier_iq import SupplierIqService
@@ -363,6 +364,24 @@ def _insert_quality_issue(context: SmartCompareContext, landed_cost_id: UUID) ->
                     context.workspace.membership_id,
                 ),
             )
+        conn.commit()
+    # PPS-277: an incident counts against the supplier of the order placed from its request.
+    with db.connect(TEST_DATABASE_URL) as conn:
+        conn.execute(
+            "insert into purchase_order (tenant_id,order_number,supplier_id,status,order_date,"
+            "total_amount,total_currency,tax_amount,tax_currency,source_kind,source_reference,"
+            "source_request_id,created_by,create_idempotency_key) "
+            "values (%s,%s,%s,'submitted',current_date,10,'GBP',0,'GBP','manual','pps-277',"
+            "%s,%s,%s)",
+            (
+                context.workspace.tenant_id,
+                f"PO-{uuid4().hex[:12]}",
+                context.supplier_ids[0],
+                request_id,
+                context.workspace.membership_id,
+                uuid4(),
+            ),
+        )
         conn.commit()
     return issue_id
 

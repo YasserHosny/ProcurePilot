@@ -31,6 +31,7 @@ from procurepilot_api.modules.offers.delivery_scoring import (
     rows_from_json,
     score_deliveries,
 )
+from procurepilot_api.modules.offers.quality_attribution import QUALITY_ISSUES_SQL
 from procurepilot_api.modules.offers.schemas import (
     SupplierRiskScore,
     SupplierRiskSubScore,
@@ -887,29 +888,7 @@ where recorded_at >= %(window_start)s
 order by recorded_at, id
 """
 
-_QUALITY_SQL = """
-select distinct dqi.id, dqi.created_at
-from delivery_quality_issue dqi
-join purchase_request pr
-  on pr.tenant_id = dqi.tenant_id
- and pr.id = dqi.purchase_request_id
-join purchase_request_line prl
-  on prl.tenant_id = pr.tenant_id
- and prl.purchase_request_id = pr.id
-join landed_cost lc
-  on lc.tenant_id = prl.tenant_id
- and lc.id = prl.estimated_unit_price_source_landed_cost_id
-join quotation_line ql
-  on ql.tenant_id = lc.tenant_id
- and ql.id = lc.quotation_line_id
-join quotation q
-  on q.tenant_id = ql.tenant_id
- and q.id = ql.quotation_id
-where q.supplier_id = %(supplier_id)s
-  and dqi.created_at >= %(window_start)s
-  and dqi.created_at < %(window_end)s
-order by dqi.created_at, dqi.id
-"""
+_QUALITY_SQL = QUALITY_ISSUES_SQL
 
 _SUPPLIER_PRICE_SQL = """
 select
