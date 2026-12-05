@@ -518,7 +518,7 @@ def test_v2_snapshot_fingerprint_preserves_recomputation_history(seeded_r4: tupl
               (id, tenant_id, supplier_id, window_start, window_end, rule_version,
                metrics, risk_score, source_counts, source_fingerprint)
             values (%s, %s, %s, %s, %s, 'supplier-scorecard-v1', '{}'::jsonb,
-                    '{}'::jsonb, '{}'::jsonb, 'legacy-fingerprint')
+                    '{}'::jsonb, '{}'::jsonb, null)
             """,
             (
                 legacy_snapshot_id,
@@ -536,7 +536,7 @@ def test_v2_snapshot_fingerprint_preserves_recomputation_history(seeded_r4: tupl
                   (id, tenant_id, supplier_id, window_start, window_end, rule_version,
                    metrics, risk_score, source_counts, source_fingerprint)
                 values (%s, %s, %s, %s, %s, 'supplier-scorecard-v1', '{}'::jsonb,
-                        '{}'::jsonb, '{}'::jsonb, 'another-legacy-fingerprint')
+                        '{}'::jsonb, '{}'::jsonb, null)
                 """,
                 (
                     uuid4(),
@@ -547,3 +547,29 @@ def test_v2_snapshot_fingerprint_preserves_recomputation_history(seeded_r4: tupl
                 ),
             )
         cur.execute("rollback to savepoint r4_legacy_duplicate")
+        # PPS-276: a v1 snapshot with a fingerprint is appended whenever its scorecard changes, so
+        # fingerprinted v1 rows share a window; only rows without one keep the window key.
+        for fingerprint in ("v1-fingerprint-a", "v1-fingerprint-b"):
+            cur.execute(
+                """
+                insert into supplier_scorecard_snapshot
+                  (id, tenant_id, supplier_id, window_start, window_end, rule_version,
+                   metrics, risk_score, source_counts, source_fingerprint)
+                values (%s, %s, %s, %s, %s, 'supplier-scorecard-v1.1', '{}'::jsonb,
+                        '{}'::jsonb, '{}'::jsonb, %s)
+                """,
+                (
+                    uuid4(),
+                    alpha.tenant_id,
+                    alpha_rows.supplier_id,
+                    window_start,
+                    window_end,
+                    fingerprint,
+                ),
+            )
+        cur.execute(
+            "select count(*) from supplier_scorecard_snapshot where tenant_id = %s "
+            "and supplier_id = %s and rule_version = 'supplier-scorecard-v1.1'",
+            (alpha.tenant_id, alpha_rows.supplier_id),
+        )
+        assert cur.fetchone() == (2,)
