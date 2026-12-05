@@ -98,6 +98,20 @@ def _rows(cur: psycopg.Cursor[Any], sql: str) -> list[tuple[Any, ...]]:
     return [tuple(row) for row in cur.fetchall()]
 
 
+# The policies a worker session (tenant claim, no member_role) writes through; they test the token
+# role for absence only (PPS-260, check 12).
+_WORKER_POLICIES = (
+    ("accounting_connection", "accounting_connection_worker_update"),
+    ("pos_connection", "pos_connection_worker_update"),
+    ("purchase_bill_match", "purchase_bill_match_automatic_delete"),
+    ("purchase_bill_match", "purchase_bill_match_automatic_insert"),
+    ("reconciliation_discrepancy", "reconciliation_discrepancy_worker_insert"),
+    ("reconciliation_discrepancy", "reconciliation_discrepancy_worker_update"),
+    ("three_way_match", "three_way_match_worker_insert"),
+    ("three_way_match", "three_way_match_worker_update"),
+)
+
+
 def run(conn: psycopg.Connection[Any], migrations_dir: Path | None) -> tuple[list[str], list[str]]:
     """Return (failures, warnings) as human-readable lines.
 
@@ -273,20 +287,27 @@ def run(conn: psycopg.Connection[Any], migrations_dir: Path | None) -> tuple[lis
         ):
             failures.append(f"{role} is a member of ledger_app, the API's own role")
 
-        # Policies authorize with the live membership, never the token's claim (PPS-260). A worker
-        # policy may test the claim for absence; any other use of it is a failure.
-        for policy, table in _rows(
-            cur,
+        # Policies authorize with the live membership, never the token's claim (PPS-260). Only the
+        # worker policies may read it, and only to test for its absence: a worker session carries
+        # no member_role, a member's token always does.
+        worker_policies = [f"{table}.{policy}" for table, policy in _WORKER_POLICIES]
+        cur.execute(
             """
             select policyname, tablename
             from pg_policies
-            where regexp_count(coalesce(qual, '') || coalesce(with_check, ''),
-                               'current_member_role\\(\\)')
-                > regexp_count(coalesce(qual, '') || coalesce(with_check, ''),
-                               'current_member_role\\(\\) IS NULL')
+            where coalesce(qual, '') || coalesce(with_check, '') like '%%current_member_role()%%'
+              and not (
+                tablename || '.' || policyname = any(%s)
+                and regexp_count(coalesce(qual, '') || coalesce(with_check, ''),
+                                 'current_member_role\\(\\)')
+                  = regexp_count(coalesce(qual, '') || coalesce(with_check, ''),
+                                 '\\(current_member_role\\(\\) IS NULL\\)')
+              )
             order by 2, 1
             """,
-        ):
+            (worker_policies,),
+        )
+        for policy, table in cur.fetchall():
             failures.append(f"policy {policy} on {table} authorizes with the token's member_role")
 
         # Stored addresses. One whose local part is another workspace's slug would take that
