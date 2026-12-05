@@ -237,10 +237,10 @@ class MemberService:
             raise _member_update_error(exc) from exc
 
         _one_member(response.data)
-        # The removal itself orphans the member's cost centres (a database trigger, PPS-278). An
-        # owner who removed themselves has a token that no longer reaches the workspace, so their
-        # removal is recorded server-side.
-        removed_themselves = member_id == actor.membership_id
+        # The removal itself orphans the member's cost centres (a database trigger, PPS-278). It is
+        # recorded server-side: by now the remover's own token may reach nothing (an owner who
+        # removed themselves, or one another owner removed meanwhile), and the actor comes from
+        # the verified session, not the request.
         get_audit_writer().record(
             AuditEventCreate(
                 tenant_id=actor.tenant_id,
@@ -250,7 +250,7 @@ class MemberService:
                 target={"member_id": str(member_id)},
                 outcome="success",
             ),
-            bearer_token=None if removed_themselves else bearer_token,
+            bearer_token=None,
         )
 
         # FR-009: a removed member may still be the assigned approver on pending requests. Re-route

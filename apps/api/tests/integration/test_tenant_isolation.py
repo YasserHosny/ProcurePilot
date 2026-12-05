@@ -4858,6 +4858,13 @@ def test_a_worker_session_still_reads_and_writes_the_workspace(
         assert cur.fetchone()[0] == alpha.tenant_id
         cur.execute("select count(*) from supplier where id = %s", (alpha.supplier_id,))
         assert cur.fetchone()[0] == 1
+        cur.execute(
+            "insert into synced_vendor "
+            "(tenant_id,connection_id,provider_vendor_id,display_name) "
+            "values (%s,%s,'vendor-own','Own Vendor') returning tenant_id",
+            (alpha.tenant_id, alpha.accounting_connection_id),
+        )
+        assert cur.fetchone()[0] == alpha.tenant_id
         conn.rollback()
 
 
@@ -4918,4 +4925,22 @@ def test_removing_a_member_orphans_only_their_cost_centres(
         cur.execute("update membership set status = 'removed' where id = %s", (buyer,))
         assert _is_orphaned(cur, theirs) is True
         assert _is_orphaned(cur, others) is False
+        conn.rollback()
+
+
+def test_retrying_a_removal_orphans_cost_centres_left_unflagged(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """A removal from before the trigger may have left them unflagged; a retry repairs it."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _user, buyer, _claims = _member(cur, alpha, role="buyer")
+        cost_centre_id = _cost_centre_owned_by(cur, alpha, buyer)
+        cur.execute("alter table membership disable trigger membership_removal_orphans_cost_centres")
+        cur.execute("update membership set status = 'removed' where id = %s", (buyer,))
+        cur.execute("alter table membership enable trigger membership_removal_orphans_cost_centres")
+        assert _is_orphaned(cur, cost_centre_id) is False
+        act_as(cur, alpha)
+        cur.execute("update membership set status = 'removed' where id = %s", (buyer,))
+        assert _is_orphaned(cur, cost_centre_id) is True
         conn.rollback()

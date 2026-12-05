@@ -145,7 +145,7 @@ which binds the actor for a member's session (a token with a `sub`): a given `ac
 must be one of the caller's own memberships in the event's workspace, an omitted one is the caller's, and `actor_email` is that membership's
 address whatever was passed; another member's id is refused. Worker and service sessions record
 their own actor or none. Since `20261206150000` (PPS-278) a removed member's token has no workspace,
-so it records nothing; the API audits an owner's removal of themselves server-side. Two privileged writers insert directly: `set_active_workspace` (a definer
+so it records nothing; the API records every member removal server-side. Two privileged writers insert directly: `set_active_workspace` (a definer
 function) and the operator script `apps/api/scripts/invite_member.py`. `check_privileges.py` check 7
 fails on a client INSERT, table- or column-level. The `audit_event_webhook_delivery` trigger
 (`20260920000002`) runs after insert and queues a `webhook_delivery` row for each active matching

@@ -14,7 +14,7 @@
 -- 2. claimed_tenant_id() is the claim as before, never for a policy: assert_caller_tenant reads it
 --    so that any session holding a tenant claim stays pinned to a workspace, checked against the
 --    membership-checked one. record_audit_event (PPS-259) keeps current_tenant_id(), so a removed
---    member records nothing; the API audits an owner's removal of themselves server-side.
+--    member records nothing; the API records every removal server-side.
 -- 3. A removal orphans the member's cost centres in the same statement (a trigger), not in a later
 --    request with a token that, after an owner removes themselves, no longer reaches them.
 -- 4. Every policy calls it as (select current_tenant_id()), so the membership lookup runs once per
@@ -83,6 +83,8 @@ $$;
 
 -- A removal orphans the member's cost centres in the removal's own statement. The API did this in a
 -- second request with the remover's token, which finds nothing once an owner has removed themselves.
+-- It fires on any update that leaves the status removed, so retrying a removal repairs cost
+-- centres an earlier best-effort update left unflagged.
 create or replace function membership_removal_orphans_cost_centres()
 returns trigger
 language plpgsql
@@ -104,7 +106,7 @@ revoke execute on function membership_removal_orphans_cost_centres() from public
 create trigger membership_removal_orphans_cost_centres
   after update of status on membership
   for each row
-  when (old.status = 'active' and new.status = 'removed')
+  when (new.status = 'removed')
   execute function membership_removal_orphans_cost_centres();
 
 -- 4. Every policy calls current_tenant_id() once per statement: each of its 289 calls in the 213

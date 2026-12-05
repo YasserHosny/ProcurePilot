@@ -1,8 +1,8 @@
-"""Who records «member.removed» (PPS-278).
+"""«member.removed» is recorded server-side (PPS-278).
 
-A removed member's token reaches nothing in the workspace, so record_audit_event refuses it. When an
-owner removes themselves, the API records the removal server-side; any other removal is recorded
-with the remover's own token, as before.
+The removal commits before the audit call. By then the remover's own token may reach nothing: an
+owner who removed themselves, or one another owner removed in the meantime. The actor comes from
+the verified session, not from the request.
 """
 
 from __future__ import annotations
@@ -88,7 +88,7 @@ def test_an_owner_removing_themselves_is_audited_server_side(
     assert _remove(monkeypatch, actor, actor.membership_id) == [("member.removed", None)]
 
 
-def test_removing_someone_else_is_audited_with_the_removers_token(
+def test_removing_someone_else_is_audited_server_side(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert _remove(monkeypatch, _owner(), uuid4()) == [("member.removed", "owner-token")]
+    assert _remove(monkeypatch, _owner(), uuid4()) == [("member.removed", None)]
