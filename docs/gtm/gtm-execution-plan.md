@@ -177,7 +177,7 @@ since the 2026-10-24 move; the old `PP` key is in brackets.
 | P-241 | PPS-268 | P-242 | PPS-269 | P-243 | PPS-270 |
 | P-244 | PPS-271 | P-245 | PPS-272 | P-246 | PPS-273 |
 | P-247 | PPS-274 | P-248 | PPS-275 | P-249 | PPS-276 |
-| P-250 | PPS-277 | P-251 | PPS-278 | | |
+| P-250 | PPS-277 | P-251 | PPS-278 | P-252 | PPS-279 |
 | P-160 | PPS-184 | P-161 | PPS-185 | P-162 | PPS-186 |
 | P-163 | PPS-187 | P-164 | PPS-188 | P-165 | PPS-189 |
 | P-166 | PPS-190 | P-167 | PPS-191 | P-168 | PPS-192 |
@@ -462,6 +462,7 @@ PR → CI → merge → link PR on the PPS task. Refs are in the GTM plan's curr
 | [x] P-233 | — | 66 RLS policies authorized with the token's `member_role` claim, so a demoted or removed member kept the old role's database powers until the token expired: alter each to `(select current_membership_role())`, predicate otherwise unchanged; `check_privileges.py` check 12. Hosted's approval-step visibility had been widened to buyers outside the migrations; owner decision 2026-12-05: restore owners only. Tenancy: in-house. Medium | — | — | **done 2026-12-05: #686 merged; migration `20261205200000` on hosted, privilege check 12 green there; PPS-260 Done** |
 | [ ] P-251 | — | A removed member's still-valid token keeps reading the workspace and passing tenant-only policies until it expires (split from P-233): `current_tenant_id()` to require an active membership for member tokens, with worker paths and list latency checked. Tenancy: in-house. Medium | — | — | To Do (PPS-278) |
 | [ ] P-232 | — | A member's token could record audit events under another member's name (directly, or through `record_audit_event` with any actor), and the webhook trigger forwards them: revoke direct INSERT from `authenticated` and bind the actor to the caller inside `record_audit_event`; check 7 covers INSERT. Owner decisions 2026-12-05: refuse a mismatched actor; reads unchanged. Medium | — | — | In Review (PPS-259): migration `20261206100000` (apply to hosted before merge) |
+| [ ] P-252 | — | Idempotent replay (request-group approval, match resolution) answers from an audit event a member's own token can write through `record_audit_event`, so a member can fake their own receipt and get «success» without the transition (PPS-259 review D1, pre-existing): server-only receipts committed with the transition, or an allow-list of client-recordable actions. Medium | — | — | To Do (PPS-279) |
 
 ### E — Pilot environment
 
