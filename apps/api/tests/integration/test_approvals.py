@@ -408,8 +408,9 @@ def _set_request_status(cur: psycopg.Cursor, request: UUID, membership: UUID, st
 
 @pytest.mark.parametrize("status", ["withdrawn", "rejected", "delivered"])
 def test_member_removal_escalates_only_live_pending_steps(
-    conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch, status: str
+    conn: psycopg.Connection, status: str
 ) -> None:
+    """The removal hands live pending steps to an owner (trigger, PPS-281); closed ones stay."""
     with conn.cursor() as cur:
         owner = make_workspace(cur, "escalate-terminal")
         removed = _make_member(cur, owner.tenant_id, "escalate-removed", "approver")
@@ -419,14 +420,15 @@ def test_member_removal_escalates_only_live_pending_steps(
             request = _make_submitted_request(cur, owner, branch)
             _make_pending_step(cur, owner.tenant_id, request, removed.membership_id)
             _set_request_status(cur, request, owner.membership_id, request_status)
-    service = _queue_service(conn, monkeypatch, owner)
-    monkeypatch.setattr(service, "_record", lambda **_: None)
-    count = service.escalate_pending_steps_for_removed_member(
-        bearer_token="test",
-        actor=member_from_workspace(owner),
-        removed_membership_id=removed.membership_id,
-    )
-    assert count == 1
+        cur.execute(
+            "update membership set status = 'removed' where id = %s", (removed.membership_id,)
+        )
+        cur.execute(
+            "select assigned_membership_id = %s and source = 'owner_fallback' from approval_step "
+            "where tenant_id = %s order by 1",
+            (owner.membership_id, owner.tenant_id),
+        )
+        assert [moved for (moved,) in cur.fetchall()] == [False, True]
 
 
 def test_approved_request_get_includes_recorded_decider_contact(

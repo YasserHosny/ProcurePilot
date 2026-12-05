@@ -4945,3 +4945,103 @@ def test_retrying_a_removal_orphans_cost_centres_left_unflagged(
         cur.execute("update membership set status = 'removed' where id = %s", (buyer,))
         assert _is_orphaned(cur, cost_centre_id) is True
         conn.rollback()
+
+
+# A removed member's pending approvals go to the longest-standing active owner in the removal's own
+# statement (PPS-281): after an owner removes themselves, their token reaches nothing, so a later
+# step on it found nothing to re-route.
+def _pending_step_for(
+    cur: psycopg.Cursor, workspace: Workspace, assignee: UUID, *, request_status: str = "submitted"
+) -> UUID:
+    request_id, step_id = uuid4(), uuid4()
+    cur.execute(
+        "insert into purchase_request "
+        "(id,tenant_id,branch_id,requested_by_membership_id,required_by_date,status) "
+        "values (%s,%s,%s,%s, current_date + interval '7 days', %s)",
+        (
+            request_id,
+            workspace.tenant_id,
+            workspace.branch_id,
+            workspace.membership_id,
+            request_status,
+        ),
+    )
+    cur.execute(
+        "insert into approval_step "
+        "(id,tenant_id,purchase_request_id,assigned_membership_id,source,status) "
+        "values (%s,%s,%s,%s,'threshold_match','pending')",
+        (step_id, workspace.tenant_id, request_id, assignee),
+    )
+    return step_id
+
+
+def _step(cur: psycopg.Cursor, step_id: UUID) -> tuple[object, object, object]:
+    cur.execute("reset role")
+    cur.execute(
+        "select assigned_membership_id, source::text, status::text from approval_step "
+        "where id = %s",
+        (step_id,),
+    )
+    return cur.fetchone()
+
+
+def _escalations(cur: psycopg.Cursor, step_id: UUID) -> list[tuple[object, object]]:
+    cur.execute("reset role")
+    cur.execute(
+        "select actor_membership_id, target ->> 'assigned_membership_id' from audit_event "
+        "where action = 'requests.approval_step_escalated' "
+        "and target ->> 'approval_step_id' = %s",
+        (str(step_id),),
+    )
+    return cur.fetchall()
+
+
+def test_an_owner_removing_themselves_hands_their_pending_approvals_to_an_owner(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _user, co_owner, claims = _member(cur, alpha, role="owner")
+        step_id = _pending_step_for(cur, alpha, co_owner)
+        _act_with_claims(cur, claims)
+        cur.execute("update membership set status = 'removed' where id = %s", (co_owner,))
+        assert _step(cur, step_id) == (alpha.membership_id, "owner_fallback", "pending")
+        assert _escalations(cur, step_id) == [(co_owner, str(alpha.membership_id))]
+        conn.rollback()
+
+
+def test_a_removed_members_approvals_go_to_the_longest_standing_owner(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """Not to whoever removed them, and not to an arbitrary owner."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        cur.execute(
+            "update membership set created_at = now() - interval '1 year' where id = %s",
+            (alpha.membership_id,),
+        )
+        _user, newer_owner, newer_claims = _member(cur, alpha, role="owner")
+        _user, buyer, _claims = _member(cur, alpha, role="buyer")
+        step_id = _pending_step_for(cur, alpha, buyer)
+        _act_with_claims(cur, newer_claims)
+        cur.execute("update membership set status = 'removed' where id = %s", (buyer,))
+        assert _step(cur, step_id) == (alpha.membership_id, "owner_fallback", "pending")
+        assert _escalations(cur, step_id) == [(newer_owner, str(alpha.membership_id))]
+        conn.rollback()
+
+
+def test_a_removal_leaves_closed_requests_and_other_members_approvals_alone(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _user, buyer, _claims = _member(cur, alpha, role="buyer")
+        _user, other, _claims = _member(cur, alpha, role="buyer")
+        withdrawn = _pending_step_for(cur, alpha, buyer, request_status="withdrawn")
+        others = _pending_step_for(cur, alpha, other)
+        act_as(cur, alpha)
+        cur.execute("update membership set status = 'removed' where id = %s", (buyer,))
+        assert _step(cur, withdrawn) == (buyer, "threshold_match", "pending")
+        assert _step(cur, others) == (other, "threshold_match", "pending")
+        assert _escalations(cur, withdrawn) == [] and _escalations(cur, others) == []
+        conn.rollback()
