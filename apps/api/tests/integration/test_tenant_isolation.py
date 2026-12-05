@@ -4285,6 +4285,56 @@ def test_the_api_role_still_writes_order_evidence(
         conn.rollback()
 
 
+_CROSS_TENANT_INSERTS = {
+    "supplier_confirmation": (
+        "insert into supplier_confirmation (tenant_id,purchase_order_id,supplier_reference,"
+        "confirmed_at,recorded_by,source_reference) values (%(tenant)s,%(order)s,'SO-X',now(),"
+        "%(member)s,'t')"
+    ),
+    "supplier_confirmation_line": (
+        "insert into supplier_confirmation_line (tenant_id,supplier_confirmation_id,"
+        "purchase_order_id,purchase_order_line_id,confirmed_quantity) "
+        "values (%(tenant)s,%(parent)s,%(order)s,%(line)s,1)"
+    ),
+    "delivery_receipt": (
+        "insert into delivery_receipt (tenant_id,purchase_order_id,receipt_reference,"
+        "receipt_date,received_by,source_reference) values (%(tenant)s,%(order)s,'GRN-X',"
+        "current_date,%(member)s,'t')"
+    ),
+    "delivery_receipt_line": (
+        "insert into delivery_receipt_line (tenant_id,delivery_receipt_id,purchase_order_id,"
+        "purchase_order_line_id,received_quantity) "
+        "values (%(tenant)s,%(parent)s,%(order)s,%(line)s,1)"
+    ),
+}
+
+
+@pytest.mark.parametrize("table", list(_EVIDENCE_INSERTS))
+def test_the_api_role_cannot_write_or_see_another_workspaces_order_evidence(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace], table: str
+) -> None:
+    """ledger_app is tenant-scoped like any member: with beta's claims, alpha's evidence is
+    invisible and an insert under alpha's tenant fails its INSERT policy."""
+    conn, alpha, beta = workspaces
+    with conn.cursor() as cur:
+        act_as_ledger_app(cur, alpha)
+        order_id = _insert_order(cur, alpha, status="submitted")
+        params = {"tenant": alpha.tenant_id, "order": order_id, "member": alpha.membership_id}
+        parent = table.removesuffix("_line")
+        cur.execute(_EVIDENCE_INSERTS[parent], params)
+        params["parent"] = cur.fetchone()[0]
+        cur.execute("select id from purchase_order_line where purchase_order_id = %s", (order_id,))
+        params["line"] = cur.fetchone()[0]
+
+        act_as_ledger_app(cur, beta)
+        cur.execute(f"select count(*) from {parent} where purchase_order_id = %s", (order_id,))  # noqa: S608
+        assert cur.fetchone()[0] == 0
+        # Explicit values under alpha's tenant, with alpha's real keys: only the policy stops it.
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="row-level security"):
+            cur.execute(_CROSS_TENANT_INSERTS[table], params)
+        conn.rollback()
+
+
 # member_invitation is written only by a live owner of the workspace (PPS-258). The API's
 # invitation routes are owner-only, but they write through PostgREST with the caller's own token,
 # so the database must hold the same line for a token used directly. Acceptance re-checks that

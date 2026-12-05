@@ -810,11 +810,13 @@
   around them) and a transaction flag a trigger checks (any caller that can run SQL could set it).
   `check_privileges.py` (check 11) fails when a client role can write these tables or is a member of
   `ledger_app`.
-- **Amended 2026-12-05 (PPS-265):** the order evidence follows: `supplier_confirmation`,
-  `delivery_receipt` and their lines are inserted only by `ledger_app` (migration `20261205100000`).
-  A direct one, from a member's own token, skipped the order's status progress, the three-way match and
-  the audit, and still blocked a withdraw or an edit of the draft's lines. The API already wrote them
-  as `ledger_app`, so one migration grants and revokes together. Check 11 covers the four tables.
+- **Amended 2026-12-05 (PPS-265):** the order evidence follows: a member's `supplier_confirmation`,
+  `delivery_receipt` and their lines are inserted only through the API, as `ledger_app` (migration
+  `20261205100000`); `service_role` keeps its INSERT for server-side jobs. A direct one, from a member's
+  own token, skipped the order's status progress and the audit that the API writes with it (accounting
+  sync runs the three-way match on stored evidence later either way), and still blocked a withdraw or an
+  edit of the draft's lines. The API already wrote them as `ledger_app`, so one migration grants and
+  revokes together. Check 11 covers the four tables.
 - **Amended 2026-12-03 (PPS-250):** an automatic saving can be corrected while it is pending.
   «Record outcome» on such a line (the prefill marks it `correction`) names the saving it replaces
   (`corrects_saving_id`), appends a `saving_reversal` with reason `corrected` and records the entered
