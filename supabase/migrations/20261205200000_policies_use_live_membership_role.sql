@@ -11,7 +11,10 @@
 -- `current_member_role()` with `(select current_membership_role())` (evaluated once per statement)
 -- and leaving every other part of each predicate, and each policy's command and roles, unchanged.
 -- The statements were generated from pg_policies on a database built from the migrations and
--- checked against hosted before applying.
+-- checked against hosted before applying. Hosted differed in one: approval_step_scoped_visibility
+-- also let buyers see every approval step, a change made outside the migrations. This restores the
+-- rule spec 008 (FR-007) and its tests set: owners see every step, others only their own (owner
+-- decision 2026-12-05, PPS-260).
 --
 -- Not changed: the 8 worker policies keyed on `current_member_role() IS NULL` (a member token always
 -- carries the claim, so they stay unreachable by members), the trigger function
