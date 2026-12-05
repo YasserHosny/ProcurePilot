@@ -202,8 +202,28 @@ def test_r4_tenant_visibility_and_cross_tenant_insert_are_blocked(seeded_r4: tup
             "values (%s, %s, 'insert_policy_probe', 'low', 'test')",
             (alpha.tenant_id, alpha_rows.snapshot_id),
         )
-        act_as(cur, replace(alpha, role="viewer"))
         cur.execute("savepoint r4_viewer_insert")
+        # A real viewer of alpha: policies follow the membership, not the token's role (PPS-260).
+        viewer_user, viewer_membership = uuid4(), uuid4()
+        cur.execute("reset role")
+        cur.execute(
+            "insert into auth.users (id,email) values (%s,%s)",
+            (viewer_user, f"viewer-{viewer_user.hex[:8]}@example.test"),
+        )
+        cur.execute(
+            "insert into membership (id,tenant_id,user_id,email,role) "
+            "values (%s,%s,%s,%s,'viewer')",
+            (
+                viewer_membership,
+                alpha.tenant_id,
+                viewer_user,
+                f"viewer-{viewer_user.hex[:8]}@example.test",
+            ),
+        )
+        act_as(
+            cur,
+            replace(alpha, role="viewer", user_id=viewer_user, membership_id=viewer_membership),
+        )
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             cur.execute(
                 "insert into supplier_scorecard_metric "

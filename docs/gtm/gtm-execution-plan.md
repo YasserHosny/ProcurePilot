@@ -177,7 +177,7 @@ since the 2026-10-24 move; the old `PP` key is in brackets.
 | P-241 | PPS-268 | P-242 | PPS-269 | P-243 | PPS-270 |
 | P-244 | PPS-271 | P-245 | PPS-272 | P-246 | PPS-273 |
 | P-247 | PPS-274 | P-248 | PPS-275 | P-249 | PPS-276 |
-| P-250 | PPS-277 | | | | |
+| P-250 | PPS-277 | P-251 | PPS-278 | | |
 | P-160 | PPS-184 | P-161 | PPS-185 | P-162 | PPS-186 |
 | P-163 | PPS-187 | P-164 | PPS-188 | P-165 | PPS-189 |
 | P-166 | PPS-190 | P-167 | PPS-191 | P-168 | PPS-192 |
@@ -459,6 +459,8 @@ PR → CI → merge → link PR on the PPS task. Refs are in the GTM plan's curr
 | [ ] P-248 | — | The hosted analyst runs the offline keyword stub (`ANALYST_INTENT_PROVIDER_MODE` is never set): no names or dates from the model, English keywords only, so «with Almarai» answers for all suppliers and most Arabic questions are refused. Configure Bedrock (credentials, secret, cost, residency) or add a local model (self-hosted plan Phase 3); decide first (PPS-273 live check). Medium | — | — | To Do (PPS-275) |
 | [ ] P-249 | — | Supplier IQ: a same-day change to a supplier's score isn't saved: v1 snapshots are unique per supplier, window and rule (`on conflict do nothing`), so offer comparison keeps the earlier risk until the next day; key snapshots by their evidence (migration). Predates PPS-251 (its review, D1). Medium | — | — | To Do (PPS-276) |
 | [ ] P-250 | — | Supplier IQ's quality metric and the supplier quality alert count a delivery incident against the supplier whose quote priced the request, not the one that fulfilled it; attribute through the fulfilling order. Predates PPS-251 (its review, rounds 4–5). Medium | — | — | To Do (PPS-277) |
+| [ ] P-233 | — | 66 RLS policies authorized with the token's `member_role` claim, so a demoted or removed member kept the old role's database powers until the token expired: alter each to `(select current_membership_role())`, predicate otherwise unchanged; `check_privileges.py` check 12. Hosted's approval-step visibility had been widened to buyers outside the migrations; owner decision 2026-12-05: restore owners only. Tenancy: in-house. Medium | — | — | In Review (PPS-260): migration `20261205200000` (apply to hosted before merge) |
+| [ ] P-251 | — | A removed member's still-valid token keeps reading the workspace and passing tenant-only policies until it expires (split from P-233): `current_tenant_id()` to require an active membership for member tokens, with worker paths and list latency checked. Tenancy: in-house. Medium | — | — | To Do (PPS-278) |
 
 ### E — Pilot environment
 

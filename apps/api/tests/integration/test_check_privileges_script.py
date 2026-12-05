@@ -232,3 +232,37 @@ def test_a_client_insert_grant_on_order_evidence_is_reported(table: str) -> None
         finally:
             conn.rollback()
     assert f"authenticated can INSERT {table}; only ledger_app writes it" in failures
+
+
+def test_a_policy_that_authorizes_with_the_token_role_is_reported() -> None:
+    """Only worker policies (`current_member_role() IS NULL`) may read the token role (PPS-260)."""
+    with connect(TEST_DATABASE_URL) as conn:
+        try:
+            conn.execute(
+                "create policy token_role_probe on webhook_subscription for select "
+                "to authenticated using (current_member_role() = 'owner')"
+            )
+            failures, _warnings = run(conn, None)
+        finally:
+            conn.rollback()
+    assert (
+        "policy token_role_probe on webhook_subscription authorizes with the token's member_role"
+        in failures
+    )
+
+
+def test_a_policy_that_only_needs_the_token_role_to_be_present_is_reported() -> None:
+    """The worker form is exempt only on the worker policies themselves, not in any shape."""
+    with connect(TEST_DATABASE_URL) as conn:
+        try:
+            conn.execute(
+                "create policy token_role_present_probe on webhook_subscription for select "
+                "to authenticated using (not (current_member_role() is null))"
+            )
+            failures, _warnings = run(conn, None)
+        finally:
+            conn.rollback()
+    assert (
+        "policy token_role_present_probe on webhook_subscription authorizes with the token's "
+        "member_role" in failures
+    )

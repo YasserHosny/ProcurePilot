@@ -451,8 +451,10 @@ def test_an_owner_demoted_after_their_token_was_issued_cannot_decide(fx: Fixture
         cur.execute("reset role")
         cur.execute("update membership set role='viewer' where id=%s", (fx.owner2.membership_id,))
     cur = fx.act_as(fx.owner2)  # the claim still says owner
-    with pytest.raises(psycopg.errors.InsufficientPrivilege):
-        _decide(cur, step_id, "approved", fx.owner2.membership_id)
+    # Visibility follows the live role (PPS-260): the step is no longer theirs to see, so the
+    # statement finds nothing to change.
+    _decide(cur, step_id, "approved", fx.owner2.membership_id)
+    assert cur.rowcount == 0
     _denied(fx.conn)
 
 
@@ -462,12 +464,11 @@ def test_an_owner_demoted_after_their_token_was_issued_cannot_reassign(fx: Fixtu
         cur.execute("reset role")
         cur.execute("update membership set role='viewer' where id=%s", (fx.owner2.membership_id,))
     cur = fx.act_as(fx.owner2)
-    with pytest.raises(psycopg.errors.InsufficientPrivilege):
-        cur.execute(
-            "update approval_step set assigned_membership_id=%s, source='owner_fallback' "
-            "where id=%s",
-            (fx.owner.membership_id, step_id),
-        )
+    cur.execute(
+        "update approval_step set assigned_membership_id=%s, source='owner_fallback' where id=%s",
+        (fx.owner.membership_id, step_id),
+    )
+    assert cur.rowcount == 0  # not visible to a viewer (PPS-260)
     _denied(fx.conn)
 
 
@@ -512,8 +513,8 @@ def test_a_removed_member_with_an_unexpired_owner_token_cannot_write(fx: Fixture
             "update membership set status='removed' where id=%s", (fx.owner2.membership_id,)
         )
     cur = fx.act_as(fx.owner2)
-    with pytest.raises(psycopg.errors.InsufficientPrivilege):
-        _decide(cur, step_id, "approved", fx.owner2.membership_id)
+    _decide(cur, step_id, "approved", fx.owner2.membership_id)
+    assert cur.rowcount == 0  # no active membership, so no owner's view of the step (PPS-260)
     _denied(fx.conn)
 
 
