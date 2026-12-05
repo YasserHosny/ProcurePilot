@@ -3,7 +3,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { ActivatedRoute, Router, provideRouter } from '@angular/router';
 import { TranslateService, provideTranslateService } from '@ngx-translate/core';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 
 import enCatalog from '../../../../../../../packages/i18n/en.json';
 import { ApiService } from '../../../core/api/api.service';
@@ -21,7 +21,8 @@ describe('AcceptInvitationComponent (T059)', () => {
   beforeEach(async () => {
     apiService = jasmine.createSpyObj('ApiService', ['acceptInvitation', 'previewInvitation']);
     apiService.previewInvitation.and.returnValue(of({ email: 'colleague@example.com' }));
-    sessionService = jasmine.createSpyObj('SessionService', ['adopt']);
+    sessionService = jasmine.createSpyObj('SessionService', ['signIn']);
+    sessionService.signIn.and.callFake((session: Session) => of(session));
 
     await TestBed.configureTestingModule({
       imports: [AcceptInvitationComponent],
@@ -132,7 +133,7 @@ describe('AcceptInvitationComponent (T059)', () => {
     );
   });
 
-  it('should call api.acceptInvitation, adopt session and navigate on success', () => {
+  it('should call api.acceptInvitation, store the session and navigate on success', () => {
     const mockSession: Session = {
       access_token: 'acc_123',
       refresh_token: 'ref_123',
@@ -165,7 +166,33 @@ describe('AcceptInvitationComponent (T059)', () => {
       'token_abc12345678901234567890',
       'SuperSecretPassword123!',
     );
-    expect(sessionService.adopt).toHaveBeenCalledWith(mockSession, true);
+    expect(sessionService.signIn).toHaveBeenCalledWith(mockSession);
+    expect(router.navigate).toHaveBeenCalledWith(['/home']);
+  });
+
+  it('says so, and lets the person try again, when the session can\'t be stored', () => {
+    sessionService.signIn.and.returnValue(throwError(() => new Error('QuotaExceededError')));
+    apiService.acceptInvitation.and.returnValue(of({} as Session));
+    component.form.controls.password.setValue('SuperSecretPassword123!');
+
+    component.onSubmit();
+
+    expect(component.isSubmitting()).toBeFalse();
+    expect(component.errorAlert()).not.toBeNull();
+    expect(router.navigate).not.toHaveBeenCalled();
+  });
+
+  it('stays submitting until the session is stored, so a second click sends nothing', () => {
+    const stored = new Subject<Session>();
+    sessionService.signIn.and.returnValue(stored);
+    apiService.acceptInvitation.and.returnValue(of({} as Session));
+    component.form.controls.password.setValue('SuperSecretPassword123!');
+
+    component.onSubmit();
+
+    expect(component.isSubmitting()).toBeTrue();
+    expect(router.navigate).not.toHaveBeenCalled();
+    stored.next({} as Session);
     expect(router.navigate).toHaveBeenCalledWith(['/home']);
   });
 

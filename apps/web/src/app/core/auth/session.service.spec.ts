@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 import { ApiService } from '../api/api.service';
+import { ImmediateSessionLock, SessionLock } from './session-lock';
 import { SessionService, tokenOwner } from './session.service';
 import type { Session } from '../api/models';
 
@@ -8,7 +9,12 @@ describe('SessionService home currency', () => {
   let service: SessionService;
 
   beforeEach(() => {
-    TestBed.configureTestingModule({ providers: [{ provide: ApiService, useValue: {} }] });
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: ApiService, useValue: {} },
+        { provide: SessionLock, useClass: ImmediateSessionLock },
+      ],
+    });
     service = TestBed.inject(SessionService);
   });
 
@@ -59,7 +65,12 @@ describe('SessionService signedInInteractively', () => {
 
   beforeEach(() => {
     apiSpy = jasmine.createSpyObj<ApiService>('ApiService', ['login', 'me']);
-    TestBed.configureTestingModule({ providers: [{ provide: ApiService, useValue: apiSpy }] });
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: ApiService, useValue: apiSpy },
+        { provide: SessionLock, useClass: ImmediateSessionLock },
+      ],
+    });
     service = TestBed.inject(SessionService);
   });
 

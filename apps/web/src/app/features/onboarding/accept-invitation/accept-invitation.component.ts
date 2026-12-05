@@ -121,9 +121,21 @@ export class AcceptInvitationComponent implements OnInit {
     const { token, password } = this.form.getRawValue();
     this.api.acceptInvitation(token.trim(), password).subscribe({
       next: (session) => {
-        this.isSubmitting.set(false);
-        this.session.adopt(session, true);
-        void this.router.navigate(['/home']);
+        // Still submitting until the session is stored, so a second click sends nothing.
+        this.session.signIn(session).subscribe({
+          next: () => {
+            this.isSubmitting.set(false);
+            void this.router.navigate(['/home']);
+          },
+          // The invitation was accepted, but this browser couldn't keep the sign-in: say so.
+          error: () => {
+            this.isSubmitting.set(false);
+            this.errorAlert.set({
+              title: this.translate.instant('onboarding.acceptInvitation.defaultErrorTitle'),
+              message: this.translate.instant('onboarding.acceptInvitation.sessionNotStored'),
+            });
+          },
+        });
       },
       error: (err: unknown) => {
         this.isSubmitting.set(false);

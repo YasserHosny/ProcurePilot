@@ -33,14 +33,18 @@ export function restoreSessionOnStartup(): Observable<null> {
   // Whose stored session this start renews or restores: another tab may store a different one
   // before the answer comes back (PPS-269).
   const started = tokenOwner(session.accessToken);
-  const restoreCurrent = (): Observable<null> =>
-    session.restore().pipe(
+  const restoreCurrent = (): Observable<null> => {
+    const attempted = tokenOwner(session.accessToken);
+    return session.restore().pipe(
       map(() => null),
       catchError(() => {
+        // Yet another session was stored while this restore was out: restore that one instead.
+        if (tokenOwner(session.accessToken) !== attempted) return restoreCurrent();
         session.leaveSignedOut();
         return of(null);
       }),
     );
+  };
   const usedRefresh = !!session.refreshToken && session.accessTokenNeedsRefresh();
   const start: Observable<unknown> = usedRefresh ? session.refresh() : session.restore();
 

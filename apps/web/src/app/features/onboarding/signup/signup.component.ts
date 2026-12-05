@@ -142,9 +142,22 @@ export class SignupComponent implements OnInit {
       })
       .subscribe({
         next: (session) => {
-          this.isSubmitting.set(false);
-          this.session.adopt(session, true);
-          void this.router.navigate(['/onboarding/plan']);
+          // Still submitting until the session is stored, so a second click sends nothing.
+          this.session.signIn(session).subscribe({
+            next: () => {
+              this.isSubmitting.set(false);
+              void this.router.navigate(['/onboarding/plan']);
+            },
+            // The account exists, but this browser couldn't keep the sign-in: say so.
+            error: () => {
+              this.isSubmitting.set(false);
+              this.errorAlert.set({
+                type: 'error',
+                title: this.translate.instant('onboarding.signup.defaultErrorTitle'),
+                message: this.translate.instant('onboarding.signup.sessionNotStored'),
+              });
+            },
+          });
         },
         error: (err: unknown) => {
           this.isSubmitting.set(false);
