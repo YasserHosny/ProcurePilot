@@ -27,7 +27,10 @@ while CI stays green. The checks mirror the schema-wide privilege tests in
 11. no client role can INSERT, UPDATE or DELETE the ledger tables (purchase_order,
     purchase_order_line, purchase_record, saving_record, saving_reversal) or the order evidence
     (supplier_confirmation, delivery_receipt and their lines), and none is a member of ledger_app,
-    the role the API writes them as (PPS-252, PPS-265).
+    the role the API writes them as (PPS-252, PPS-265);
+12. no policy authorizes with the token's member_role claim (`current_member_role()`): only worker
+    policies may read it, as `current_member_role() IS NULL`; authorization uses the live
+    `current_membership_role()` (PPS-260).
 
 Checks 2, 3, 6 and 7 use effective privileges (``has_table_privilege``), so a right reaching a
 client role through PUBLIC or through an inherited role counts the same as a direct grant.
@@ -269,6 +272,22 @@ def run(conn: psycopg.Connection[Any], migrations_dir: Path | None) -> tuple[lis
             """,
         ):
             failures.append(f"{role} is a member of ledger_app, the API's own role")
+
+        # Policies authorize with the live membership, never the token's claim (PPS-260). A worker
+        # policy may test the claim for absence; any other use of it is a failure.
+        for policy, table in _rows(
+            cur,
+            """
+            select policyname, tablename
+            from pg_policies
+            where regexp_count(coalesce(qual, '') || coalesce(with_check, ''),
+                               'current_member_role\\(\\)')
+                > regexp_count(coalesce(qual, '') || coalesce(with_check, ''),
+                               'current_member_role\\(\\) IS NULL')
+            order by 2, 1
+            """,
+        ):
+            failures.append(f"policy {policy} on {table} authorizes with the token's member_role")
 
         # Stored addresses. One whose local part is another workspace's slug would take that
         # workspace's inbound mail: a failure. Any other address the API would not have minted

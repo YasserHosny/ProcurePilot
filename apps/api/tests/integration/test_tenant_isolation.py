@@ -4592,3 +4592,59 @@ def test_an_owner_who_stops_being_an_owner_has_their_pending_invitations_revoked
         statuses = dict(cur.fetchall())
         assert statuses[theirs] == "revoked"
         assert statuses[others] == "pending"
+
+
+# Authorization follows the live membership, never the token's member_role claim (PPS-260): when an
+# owner demotes a member, the old role's database powers go at once, not when the token expires.
+
+
+def _demoted(cur: psycopg.Cursor, workspace: Workspace, *, was: str, now: str) -> tuple[UUID, str]:
+    """A member whose token still says `was` while their membership is now `now`."""
+    _user, membership_id, claims = _member(cur, workspace, role=was)
+    cur.execute("update membership set role = %s where id = %s", (now, membership_id))
+    return membership_id, claims
+
+
+_WEBHOOK_INSERT = (
+    "insert into webhook_subscription (tenant_id,endpoint_url,secret_encrypted,created_by) "
+    "values (%s,'https://example.test/hook','x',%s)"
+)
+
+
+@pytest.mark.parametrize(
+    ("was", "now", "allowed"), [("owner", "buyer", False), ("owner", "owner", True)]
+)
+def test_adding_a_webhook_follows_the_live_role_not_the_token(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace], was: str, now: str, allowed: bool
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        membership_id, claims = _demoted(cur, alpha, was=was, now=now)
+        _act_with_claims(cur, claims)
+        if allowed:
+            cur.execute(_WEBHOOK_INSERT, (alpha.tenant_id, membership_id))
+            assert cur.rowcount == 1
+        else:
+            with pytest.raises(psycopg.errors.InsufficientPrivilege, match="row-level security"):
+                cur.execute(_WEBHOOK_INSERT, (alpha.tenant_id, membership_id))
+        conn.rollback()
+
+
+@pytest.mark.parametrize(("now", "visible"), [("buyer", 0), ("owner", 1)])
+def test_seeing_other_members_digests_follows_the_live_role_not_the_token(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace], now: str, visible: int
+) -> None:
+    """Owners see every member's digest subscription; a demoted owner's token must not."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _other_user, other, _other_claims = _member(cur, alpha, role="buyer")
+        cur.execute(
+            "insert into digest_subscription (tenant_id,membership_id,filters_digest,next_run_at) "
+            "values (%s,%s,'d',now())",
+            (alpha.tenant_id, other),
+        )
+        _membership, claims = _demoted(cur, alpha, was="owner", now=now)
+        _act_with_claims(cur, claims)
+        cur.execute("select count(*) from digest_subscription where membership_id = %s", (other,))
+        assert cur.fetchone()[0] == visible
+        conn.rollback()
