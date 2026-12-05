@@ -16,7 +16,9 @@ while CI stays green. The checks mirror the schema-wide privilege tests in
 4. no client role can SELECT or UPDATE integration access/refresh tokens;
 5. the default privileges of role postgres grant nothing to anon or authenticated;
 6. every other table a client role can access has row-level security enabled and forced;
-7. no client role can UPDATE, DELETE or TRUNCATE audit_event (it is append-only);
+7. no client role can UPDATE, DELETE or TRUNCATE audit_event (it is append-only), nor INSERT
+   into it: it is written only through record_audit_event, which binds the actor to the caller
+   (PPS-259);
 8. no client role can INSERT into tenant_email_config or UPDATE its server-managed columns (the
    workspace's inbound address, its tenant and creator, and the daily counter), and none is a
    member of ingestion_app, the role the API inserts that row as;
@@ -172,6 +174,11 @@ def run(conn: psycopg.Connection[Any], migrations_dir: Path | None) -> tuple[lis
         for name, role, privilege in effective:
             if name == "audit_event" and privilege in ("UPDATE", "DELETE"):
                 failures.append(f"{role} holds {privilege} on audit_event, which is append-only")
+            if name == "audit_event" and privilege == "INSERT":
+                failures.append(
+                    f"{role} holds INSERT on audit_event, which is written only through "
+                    "record_audit_event"
+                )
 
         for table, column, privilege, role, granted in _rows(
             cur,

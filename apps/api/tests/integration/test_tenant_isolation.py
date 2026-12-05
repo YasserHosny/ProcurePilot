@@ -4648,3 +4648,79 @@ def test_seeing_other_members_digests_follows_the_live_role_not_the_token(
         cur.execute("select count(*) from digest_subscription where membership_id = %s", (other,))
         assert cur.fetchone()[0] == visible
         conn.rollback()
+
+
+# An audit event's actor is the caller (PPS-259): a member's session cannot record an event under
+# another member's name, and audit_event is written only through record_audit_event.
+_RECORD = (
+    "select record_audit_event('test.probe', 'success'::audit_outcome, %s, %s, %s, null, null)"
+)
+
+
+def _actor_of(cur: psycopg.Cursor, event_id: int) -> tuple[object, object]:
+    cur.execute(
+        "select actor_membership_id, actor_email from audit_event where id = %s", (event_id,)
+    )
+    return cur.fetchone()
+
+
+def test_a_member_cannot_record_an_event_as_another_member(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _other_user, other, _other_claims = _member(cur, alpha, role="buyer")
+        _user, _membership, claims = _member(cur, alpha, role="buyer")
+        _act_with_claims(cur, claims)
+        cur.execute("savepoint forged_actor")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="actor"):
+            cur.execute(_RECORD, (alpha.tenant_id, other, None))
+        cur.execute("rollback to savepoint forged_actor")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="actor"):
+            cur.execute(_RECORD, (alpha.tenant_id, None, "someone-else@example.test"))
+        conn.rollback()
+
+
+def test_an_event_a_member_records_without_an_actor_is_theirs(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        user_id, membership_id, claims = _member(cur, alpha, role="buyer")
+        _act_with_claims(cur, claims)
+        cur.execute(_RECORD, (alpha.tenant_id, None, None))
+        event_id = cur.fetchone()[0]
+        cur.execute("reset role")
+        assert _actor_of(cur, event_id) == (membership_id, f"member-{user_id.hex[:8]}@example.test")
+        conn.rollback()
+
+
+def test_a_member_cannot_insert_an_audit_event_directly(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        act_as(cur, alpha)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
+            cur.execute(
+                "insert into audit_event (tenant_id, action, outcome) "
+                "values (%s, 'test.direct', 'success')",
+                (alpha.tenant_id,),
+            )
+        conn.rollback()
+
+
+def test_a_worker_session_still_records_events_without_an_actor(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """A worker's session carries the tenant claim and no member (no `sub`)."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _act_with_claims(
+            cur, json.dumps({"tenant_id": str(alpha.tenant_id), "role": "authenticated"})
+        )
+        cur.execute(_RECORD, (alpha.tenant_id, None, "accounting-sync@procurepilot.local"))
+        event_id = cur.fetchone()[0]
+        cur.execute("reset role")
+        assert _actor_of(cur, event_id) == (None, "accounting-sync@procurepilot.local")
+        conn.rollback()
