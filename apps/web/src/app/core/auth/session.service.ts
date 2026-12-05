@@ -101,6 +101,9 @@ export class SessionService {
   // Who this tab's session is (tokenOwner: person and workspace), set when it signs in, restores
   // or switches. The tokens in storage are shared by every tab and may come to hold another.
   private owner: string | null = null;
+  // A sign-out still waiting for the session lock: run at once if the page closes first, or the
+  // session would outlive the sign-out (PPS-270).
+  private pendingSignOut: (() => void) | null = null;
   // Moves on every sign-out: what was asked before it (a workspace switch) belongs to a session
   // that has ended, whoever signs in next.
   private signOuts = 0;
@@ -122,13 +125,16 @@ export class SessionService {
       }
       this.zone.run(() => this.onStoredSessionChanged());
     };
+    const onPageHide = (): void => this.pendingSignOut?.();
     this.zone.runOutsideAngular(() => {
       document.addEventListener('visibilitychange', onVisibilityChange);
       window.addEventListener('storage', onStorage);
+      window.addEventListener('pagehide', onPageHide);
     });
     inject(DestroyRef).onDestroy(() => {
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('storage', onStorage);
+      window.removeEventListener('pagehide', onPageHide);
       this.clearRefreshTimer();
     });
   }
@@ -407,20 +413,23 @@ export class SessionService {
     const ownsStorage =
       this.lockReason() === null &&
       (heldOwner === null || tokenOwner(this.accessToken) === heldOwner);
-    const seen = localStorage.getItem(SESSION_KEY);
+    const seen = this.storedSnapshot();
     this.forgetSession();
     if (ownsStorage) {
       // Removed under the session lock, after checking again: a session another tab stored while
-      // this waited for the lock stays (PPS-270).
-      this.sessionLock
-        .run(() => {
-          const stillOurs =
-            heldOwner === null
-              ? localStorage.getItem(SESSION_KEY) === seen
-              : tokenOwner(this.accessToken) === heldOwner;
-          if (stillOurs) this.removeStored();
-        })
-        .subscribe();
+      // this waited for the lock stays (PPS-270). With no session of its own (a start), every key
+      // must be as it was, including the previous version's.
+      const removeIfOurs = (): void => {
+        if (this.pendingSignOut !== removeIfOurs) return;
+        this.pendingSignOut = null;
+        const stillOurs =
+          heldOwner === null
+            ? this.storedSnapshot() === seen
+            : tokenOwner(this.accessToken) === heldOwner;
+        if (stillOurs) this.removeStored();
+      };
+      this.pendingSignOut = removeIfOurs;
+      this.sessionLock.run(removeIfOurs).subscribe();
     }
     // Signed out: a page kept open (a cancelled leave prompt) must not act as whoever signs in
     // next, so the tab stays locked until it signs in or restores again.
@@ -484,6 +493,7 @@ export class SessionService {
   // this tab's own sign-in must not lock it. A switch away and back that finished before this tab
   // ran leaves the same sign-in in the same workspace stored, and the tab carries on.
   private onStoredSessionChanged(): void {
+    this.retireCopyBehindOldKeys();
     if (this.owner === null) return;
     if (!this.accessToken && !this.refreshToken) {
       // Signed out in another tab: nothing of this session may stay on screen, and nothing is
@@ -550,6 +560,31 @@ export class SessionService {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * A tab still running the previous version stored a session under the two old keys: the copy
+   * in pp.session is older, and would come back when that tab signs out (removing only its keys).
+   */
+  private retireCopyBehindOldKeys(): void {
+    const oldKeysInUse = (): boolean =>
+      localStorage.getItem(LEGACY_ACCESS_KEY) !== null ||
+      localStorage.getItem(LEGACY_REFRESH_KEY) !== null;
+    if (!oldKeysInUse() || localStorage.getItem(SESSION_KEY) === null) return;
+    this.sessionLock
+      .run(() => {
+        if (oldKeysInUse()) localStorage.removeItem(SESSION_KEY);
+      })
+      .subscribe();
+  }
+
+  /** Every key the stored session can live under, as one comparable value. */
+  private storedSnapshot(): string {
+    return JSON.stringify([
+      localStorage.getItem(SESSION_KEY),
+      localStorage.getItem(LEGACY_ACCESS_KEY),
+      localStorage.getItem(LEGACY_REFRESH_KEY),
+    ]);
   }
 
   private writeStored(session: Session): void {

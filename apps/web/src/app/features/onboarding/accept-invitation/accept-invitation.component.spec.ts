@@ -3,7 +3,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { ActivatedRoute, Router, provideRouter } from '@angular/router';
 import { TranslateService, provideTranslateService } from '@ngx-translate/core';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 
 import enCatalog from '../../../../../../../packages/i18n/en.json';
 import { ApiService } from '../../../core/api/api.service';
@@ -167,6 +167,20 @@ describe('AcceptInvitationComponent (T059)', () => {
       'SuperSecretPassword123!',
     );
     expect(sessionService.signIn).toHaveBeenCalledWith(mockSession);
+    expect(router.navigate).toHaveBeenCalledWith(['/home']);
+  });
+
+  it('stays submitting until the session is stored, so a second click sends nothing', () => {
+    const stored = new Subject<Session>();
+    sessionService.signIn.and.returnValue(stored);
+    apiService.acceptInvitation.and.returnValue(of({} as Session));
+    component.form.controls.password.setValue('SuperSecretPassword123!');
+
+    component.onSubmit();
+
+    expect(component.isSubmitting()).toBeTrue();
+    expect(router.navigate).not.toHaveBeenCalled();
+    stored.next({} as Session);
     expect(router.navigate).toHaveBeenCalledWith(['/home']);
   });
 

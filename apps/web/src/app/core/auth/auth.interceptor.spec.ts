@@ -996,8 +996,10 @@ describe('another session on this browser (PPS-269)', () => {
     sessionService.adopt(session(alice(), 'refresh-a'));
     // Both writes happen before this tab's queued events run; each event then reads the final state.
     setStoredAccess(bob);
+    const takeover = localStorage.getItem('pp.session');
     setStoredAccess(alice(3600, 'a4', 's4'));
-    window.dispatchEvent(new StorageEvent('storage', { key: 'pp.session', newValue: localStorage.getItem('pp.session') }));
+    // The queued event carries the takeover's value, though storage has moved on.
+    window.dispatchEvent(new StorageEvent('storage', { key: 'pp.session', newValue: takeover }));
 
     expect(sessionService.superseded()).toBeTrue();
   });
@@ -1136,6 +1138,20 @@ describe('another session on this browser (PPS-269)', () => {
     expect(localStorage.getItem('pp.refresh_token')).toBeNull();
   });
 
+  it('a sign-in by a tab on the previous version retires this version\'s stored copy', () => {
+    sessionService.adopt(session(alice(), 'refresh-a'));
+    localStorage.setItem('pp.access_token', bob);
+    localStorage.setItem('pp.refresh_token', 'refresh-b');
+    window.dispatchEvent(new StorageEvent('storage', { key: 'pp.access_token', newValue: bob }));
+
+    // That tab signs out (removing only the old keys): no earlier session comes back.
+    localStorage.removeItem('pp.access_token');
+    localStorage.removeItem('pp.refresh_token');
+
+    expect(localStorage.getItem('pp.session')).toBeNull();
+    expect(sessionService.accessToken).toBeNull();
+  });
+
   it('a sign-in by a tab still running the previous version locks this tab', () => {
     sessionService.adopt(session(alice(), 'refresh-a'));
 
@@ -1264,6 +1280,34 @@ describe('the session lock across tabs (PPS-270)', () => {
     await settle();
 
     expect(storedPair()).toEqual({ access_token: bob, refresh_token: 'refresh-b' });
+  });
+
+  it('a sign-out still waiting for the lock removes its own session if the page closes', async () => {
+    sessionService.adopt(session(alice, 'refresh-a'));
+    const otherTab = await anotherTabHoldsTheLock();
+
+    sessionService.logout();
+    window.dispatchEvent(new Event('pagehide'));
+
+    expect(localStorage.getItem('pp.session')).toBeNull();
+    otherTab.release();
+    await otherTab.done;
+  });
+
+  it('a start that signs out leaves a session the previous version stored meanwhile', async () => {
+    // No session of this tab's own: a start whose refresh was refused.
+    storePair(jwt(-10, 'a', 'tenant-a', 'user-1', 's1'), 'refresh-a');
+    const otherTab = await anotherTabHoldsTheLock();
+
+    sessionService.logout();
+    localStorage.setItem('pp.access_token', bob);
+    localStorage.setItem('pp.refresh_token', 'refresh-b');
+    otherTab.release();
+    await otherTab.done;
+    await settle();
+
+    expect(localStorage.getItem('pp.access_token')).toBe(bob);
+    expect(localStorage.getItem('pp.refresh_token')).toBe('refresh-b');
   });
 
   it('a sign-out removes its own session once it holds the lock', async () => {

@@ -3,9 +3,10 @@ import { signal } from '@angular/core';
 import { By } from '@angular/platform-browser';
 import { ActivatedRoute, provideRouter } from '@angular/router';
 import { TranslateService, provideTranslateService } from '@ngx-translate/core';
-import { of } from 'rxjs';
+import { Subject, of } from 'rxjs';
 
 import enCatalog from '../../../../../../../packages/i18n/en.json';
+import type { Session } from '../../../core/api/models';
 import { ApiService } from '../../../core/api/api.service';
 import { SessionService } from '../../../core/auth/session.service';
 import { SignupComponent } from './signup.component';
@@ -158,5 +159,26 @@ describe('SignupComponent', () => {
         display_name: 'Alice Owner',
       }),
     );
+  });
+
+  it('stays submitting until the session is stored, so a second click sends nothing', () => {
+    component.form.patchValue({
+      invitation_token: 'valid-invitation-token-123456789012',
+      business_name: 'Acme Corp',
+      display_name: 'Alice Owner',
+      email: 'owner@example.com',
+      password: 'password123456',
+      region: 'EG',
+      currency: 'EGP',
+      tax_model: 'standard',
+    });
+    const stored = new Subject<unknown>();
+    sessionStub.signIn.and.returnValue(stored);
+    apiService.signup.and.returnValue(of({} as Session));
+
+    component.onSubmit();
+
+    expect(component.isSubmitting()).toBeTrue();
+    stored.next({});
   });
 });

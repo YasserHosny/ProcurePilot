@@ -121,8 +121,11 @@ export class AcceptInvitationComponent implements OnInit {
     const { token, password } = this.form.getRawValue();
     this.api.acceptInvitation(token.trim(), password).subscribe({
       next: (session) => {
-        this.isSubmitting.set(false);
-        this.session.signIn(session).subscribe(() => void this.router.navigate(['/home']));
+        // Still submitting until the session is stored, so a second click sends nothing.
+        this.session.signIn(session).subscribe(() => {
+          this.isSubmitting.set(false);
+          void this.router.navigate(['/home']);
+        });
       },
       error: (err: unknown) => {
         this.isSubmitting.set(false);
