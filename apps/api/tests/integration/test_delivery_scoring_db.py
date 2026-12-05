@@ -105,10 +105,11 @@ def test_receipts_score_orders_for_supplier_iq_and_the_dispute_alert(case: Order
     disputed = case.create()
     case.submit(disputed)
     _dispute_on_its_line(case, disputed)
-    # Placed before the window and received in it; its line's dispute was recorded before the
-    # window and still stands (review round 4, F1 and F2).
+    # Placed before the window, undated, and received in it, so only its receipt places it in the
+    # window; its line's dispute was recorded before the window and still stands (review round 4,
+    # F1 and F2).
     case.payload = case.payload.model_copy(
-        update={"expected_delivery_date": DUE, "order_date": BEFORE_WINDOW}
+        update={"expected_delivery_date": None, "order_date": BEFORE_WINDOW}
     )
     older = case.create()
     case.submit(older)
