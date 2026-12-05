@@ -239,3 +239,12 @@ def test_a_scored_delivery_names_the_records_behind_its_score() -> None:
         order_id: (receipt["id"],),
         legacy_id: (outcome["id"],),
     }
+
+
+def test_a_closed_order_received_only_by_a_later_dated_receipt_waits_for_its_due_date() -> None:
+    # Review round 3, F1: a receipt dated tomorrow can let the order be closed; closing it doesn't
+    # make it a failed delivery before its due date.
+    line = uuid4()
+    order_id, orders = _order(due=date(2026, 12, 7), status="closed", lines={line: "4"})
+    receipts = [_receipt(order_id, line, "4", date(2026, 12, 6))]
+    assert _scores(orders, receipts) == {}

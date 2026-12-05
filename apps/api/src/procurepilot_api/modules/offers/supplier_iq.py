@@ -326,7 +326,8 @@ def calculate_scorecard(
         orders=delivery.orders,
         receipts=delivery.receipts,
         purchases=delivery.purchases,
-        today=computed_at.date(),
+        # As of the date the sources were loaded for, not a clock read later.
+        today=window_end,
     )
     metrics = {
         "fulfilment_rate": _fulfilment_metric(deliveries, window_start, window_end),

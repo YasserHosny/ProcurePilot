@@ -316,3 +316,31 @@ def _saving(delta: str, recorded_at: datetime) -> dict[str, object]:
 def _row(**values: object) -> dict[str, object]:
     fingerprint = repr(sorted((key, str(value)) for key, value in values.items()))
     return {"id": uuid5(NAMESPACE_URL, fingerprint), **values}
+
+
+def test_delivery_is_scored_as_of_the_window_end() -> None:
+    """Review round 3, F3: computed just after midnight, the scorecard still scores delivery as
+    of its window end, the date its sources were loaded for."""
+    order_id, line_id = uuid4(), uuid4()
+    source = dataclasses.replace(
+        _source_data(datetime(2026, 9, 13, 12, tzinfo=UTC)),
+        delivery=DeliverySources(
+            orders=[
+                {
+                    "id": order_id,
+                    "expected_delivery_date": date(2026, 9, 13),
+                    "status": "submitted",
+                    "line_id": line_id,
+                    "ordered_quantity": Decimal("10"),
+                }
+            ]
+        ),
+    )
+    scorecard = calculate_scorecard(
+        supplier_id=uuid4(),
+        window_start=date(2026, 3, 13),
+        window_end=date(2026, 9, 13),
+        computed_at=datetime(2026, 9, 14, 0, 0, 1, tzinfo=UTC),
+        source_data=source,
+    )
+    assert order_id not in scorecard.metrics["fulfilment_rate"].source_ids

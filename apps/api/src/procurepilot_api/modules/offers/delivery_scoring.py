@@ -7,8 +7,8 @@ longer how a delivery gets its outcome. Delivery is scored from delivery receipt
   its lines (a line's share is capped at 1). A receipt after the expected date counts as not
   received.
 - Only receipts dated today or earlier count; a receipt dated later doesn't count yet.
-- An order is scored once it is due (expected date before today), closed, or all of it has
-  arrived by receipts dated today or earlier; otherwise it isn't scored yet.
+- An order is scored once it is due (expected date before today) or all of it has arrived by
+  receipts dated today or earlier; otherwise it isn't scored yet, whatever its status.
 - An order with no receipts keeps any delivery outcome recorded by hand on its lines (orders from
   before PPS-247), whatever its status or expected date: a person settled it. Such an order counts
   in the window its outcome was recorded in, even when it was placed before it.
@@ -130,7 +130,8 @@ def score_deliveries(
                 sum((qty for qty, _ in received[line_id]), ZERO) >= ordered
                 for line_id, ordered in order_lines
             )
-            if not (overdue or arrived or header.get("status") == "closed"):
+            # Not the status: a receipt dated later can already have set it to received or closed.
+            if not (overdue or arrived):
                 continue
             shares = []
             for line_id, ordered in order_lines:

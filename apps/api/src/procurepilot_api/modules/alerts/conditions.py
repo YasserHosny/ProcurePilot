@@ -719,9 +719,9 @@ def _get_supplier_quality_stats(
                 join quotation q on q.id = ql.quotation_id
                 where q.supplier_id = %s
                   and dqi.created_at >= %s
-                  and dqi.created_at <= %s
+                  and dqi.created_at < %s
                 """,
-                (supplier_id, window_start, today),
+                (supplier_id, window_start, today + timedelta(days=1)),
             )
             issues = cur.fetchone()
             incident_count = int(issues["incident_count"]) if issues else 0

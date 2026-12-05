@@ -117,7 +117,18 @@ def test_receipts_score_orders_for_supplier_iq_and_the_dispute_alert(case: Order
     fulfilment = scorecard.metrics["fulfilment_rate"]
     assert (fulfilment.value, fulfilment.sample_count) == ("0.5000", 3)
 
+    # A quality issue reported today counts, as today's deliveries do (review round 3, F2).
+    with db.connect(TEST_DATABASE_URL or "") as conn:
+        conn.execute(
+            "insert into delivery_quality_issue "
+            "(tenant_id, purchase_request_id, reported_by_membership_id, description) "
+            "select tenant_id, purchase_request_id, %s, 'pps-251: damaged' "
+            "from purchase_request_line where id = %s",
+            (case.member.membership_id, case.payload.lines[0].source_request_line_id),
+        )
+        conn.commit()
+
     stats = _get_supplier_quality_stats(case.savings._settings, case.member, supplier_id)
     assert stats is not None
-    dispute_rate, _quality, _incidents, sample_count = stats
-    assert (dispute_rate, sample_count) == (Decimal(1) / Decimal(3), 3)
+    dispute_rate, _quality, incidents, sample_count = stats
+    assert (dispute_rate, incidents, sample_count) == (Decimal(1) / Decimal(3), 1, 3)
