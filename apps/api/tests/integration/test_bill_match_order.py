@@ -57,8 +57,10 @@ def _worker_session(conn: psycopg.Connection, case: OrderCase) -> None:
     )
 
 
-def _member_session(conn: psycopg.Connection, case: OrderCase, member_role: str) -> None:
-    """A member's own token against the database API."""
+def _member_session(
+    conn: psycopg.Connection, case: OrderCase, member_role: str, *, user_id: UUID | None = None
+) -> None:
+    """A member's own token against the database API (the case's owner unless `user_id`)."""
     conn.execute("set local role authenticated")
     conn.execute(
         "select set_config('request.jwt.claims', %s, true)",
@@ -68,7 +70,7 @@ def _member_session(conn: psycopg.Connection, case: OrderCase, member_role: str)
                     "tenant_id": str(case.member.tenant_id),
                     "role": "authenticated",
                     "member_role": member_role,
-                    "sub": str(case.member.user_id),
+                    "sub": str(user_id or case.member.user_id),
                     "membership_id": str(case.member.membership_id),
                 }
             ),
@@ -348,9 +350,20 @@ def test_a_viewer_cannot_delete_an_automatic_match(case: OrderCase) -> None:
     order = _two_line_taxed_order(case)
     bill = _bill(case, "100.63")
     _match(case, bill, order=order, record=None)
+    viewer_user = uuid4()
+    with psycopg.connect(TEST_DATABASE_URL or "") as conn:
+        # A real viewer: policies follow the live membership, not the token's role (PPS-260).
+        conn.execute(
+            "insert into auth.users (id,email) values (%s,%s)",
+            (viewer_user, f"viewer-{viewer_user.hex[:8]}@example.test"),
+        )
+        conn.execute(
+            "insert into membership (tenant_id,user_id,email,role) values (%s,%s,%s,'viewer')",
+            (case.member.tenant_id, viewer_user, f"viewer-{viewer_user.hex[:8]}@example.test"),
+        )
 
     with psycopg.connect(TEST_DATABASE_URL or "") as conn:
-        _member_session(conn, case, "viewer")
+        _member_session(conn, case, "viewer", user_id=viewer_user)
         conn.execute("delete from purchase_bill_match where synced_bill_id = %s", (bill,))
         conn.commit()
 
