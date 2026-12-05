@@ -1725,7 +1725,7 @@ grant. Existing v1 scorecard rows remain readable.
 The existing snapshot header remains the compatibility source for v1 consumers. V2 adds nullable
 `state`, `confidence`, `release_posture`, `valid_from`, `valid_until`, `source_fingerprint`, and
 `observed_history_days`. V2 rows require a fingerprint and use a partial unique index on
-`(tenant_id, source_fingerprint)`. Since PPS-276 (migration `20261206100000`), the API saves v1 rows
+`(tenant_id, source_fingerprint)`. Since PPS-276 (migration `20261206130000`), the API saves v1 rows
 with one too: a hash of the computed scorecard (rule, supplier, window, every metric with its value
 and source ids, the risk score and source counts; not `computed_at`). It appends a row whenever the
 fingerprint differs from the latest snapshot of the same supplier, window and rule. A view that

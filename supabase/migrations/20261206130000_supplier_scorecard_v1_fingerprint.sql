@@ -1,4 +1,4 @@
--- 20261206100000_supplier_scorecard_v1_fingerprint.sql — PPS-276
+-- 20261206130000_supplier_scorecard_v1_fingerprint.sql — PPS-276
 --
 -- A Supplier IQ v1 scorecard is computed on every view, with its window ending today, and saved as
 -- a snapshot. v1 snapshots were unique per supplier, window and rule version
