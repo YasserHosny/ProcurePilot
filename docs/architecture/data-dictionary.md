@@ -31,6 +31,11 @@ workspace and `tenant_update` lets only an owner (live membership, `current_memb
 update it. `authenticated` has no INSERT or DELETE and a column UPDATE grant on `name`,
 `default_locale`, `reporting_timezone` and `currency` only.
 
+Every tenant policy in this dictionary that reads `current_tenant_id()` gets the workspace only
+while the caller is an active member of it, or is a worker session with no `sub` (PPS-278,
+`20261206150000`). A removed member's token reads and writes nothing until it expires. Policies
+call it as `(select current_tenant_id())`, once per statement (`check_privileges.py` check 13).
+
 ## `User` / `Membership`
 
 | Field | Type | Notes |
