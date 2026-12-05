@@ -130,6 +130,14 @@ role.
   benchmarking (a stated Year-3 asset) becomes impossible. Rejected by roadmap §10.1's shared
   canonical spine.
 
+**Amended 2026-12-06 (PPS-278)**: policies compare the column to `(select current_tenant_id())`,
+not the raw claim. `current_tenant_id()` returns the claim's workspace only for a worker session
+(no `sub`) or a caller with an active membership there, so a removed member's still-valid token
+reads and writes nothing. Wrapped in `(select ...)`, the membership lookup runs once per statement;
+`check_privileges.py` check 13 fails on an unwrapped call. `claimed_tenant_id()`, the raw claim,
+is never used in a policy; only `assert_caller_tenant` reads it, so any session holding a claim
+stays pinned to a workspace.
+
 **Service-role handling**: the service role bypasses RLS and is therefore restricted to
 migrations and the platform-invitation flow, which by definition runs before a workspace exists.
 It is never used to serve an authenticated request. This restriction is itself a test.

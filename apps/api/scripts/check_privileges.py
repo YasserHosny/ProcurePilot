@@ -32,7 +32,10 @@ while CI stays green. The checks mirror the schema-wide privilege tests in
     the role the API writes them as (PPS-252, PPS-265);
 12. no policy authorizes with the token's member_role claim (`current_member_role()`): only worker
     policies may read it, as `current_member_role() IS NULL`; authorization uses the live
-    `current_membership_role()` (PPS-260).
+    `current_membership_role()` (PPS-260);
+13. every policy calls `current_tenant_id()` as `(select current_tenant_id())`, once per statement
+    (it looks the caller's membership up), and none reads `claimed_tenant_id()`, the raw claim that
+    ignores removal (PPS-278).
 
 Checks 2, 3, 6 and 7 use effective privileges (``has_table_privilege``), so a right reaching a
 client role through PUBLIC or through an inherited role counts the same as a direct grant.
@@ -328,6 +331,35 @@ def run(conn: psycopg.Connection[Any], migrations_dir: Path | None) -> tuple[lis
         )
         for policy, table in cur.fetchall():
             failures.append(f"policy {policy} on {table} authorizes with the token's member_role")
+
+        # current_tenant_id() looks the caller's membership up (PPS-278): a policy calls it once per
+        # statement, as (select current_tenant_id()), never per row. claimed_tenant_id() is the raw
+        # claim, which ignores removal: never in a policy.
+        for policy, table in _rows(
+            cur,
+            r"""
+            select policyname, tablename
+            from pg_policies
+            where regexp_count(coalesce(qual, '') || coalesce(with_check, ''),
+                               'current_tenant_id\(\)')
+                > regexp_count(coalesce(qual, '') || coalesce(with_check, ''),
+                               '\( SELECT current_tenant_id\(\) AS current_tenant_id\)')
+            order by 2, 1
+            """,
+        ):
+            failures.append(
+                f"policy {policy} on {table} calls current_tenant_id() without (select ...)"
+            )
+        for policy, table in _rows(
+            cur,
+            """
+            select policyname, tablename
+            from pg_policies
+            where coalesce(qual, '') || coalesce(with_check, '') like '%claimed_tenant_id()%'
+            order by 2, 1
+            """,
+        ):
+            failures.append(f"policy {policy} on {table} reads claimed_tenant_id()")
 
         # Stored addresses. One whose local part is another workspace's slug would take that
         # workspace's inbound mail: a failure. Any other address the API would not have minted

@@ -296,3 +296,34 @@ def test_a_client_column_insert_grant_on_audit_event_is_reported() -> None:
         "authenticated holds INSERT on audit_event, which is written only through "
         "record_audit_event" in failures
     )
+
+
+def test_a_policy_that_calls_the_tenant_check_per_row_is_reported() -> None:
+    """current_tenant_id() looks the membership up, so policies call it once per statement."""
+    with connect(TEST_DATABASE_URL) as conn:
+        try:
+            conn.execute(
+                "create policy per_row_tenant_probe on webhook_subscription for select "
+                "to authenticated using (tenant_id = current_tenant_id())"
+            )
+            failures, _warnings = run(conn, None)
+        finally:
+            conn.rollback()
+    assert (
+        "policy per_row_tenant_probe on webhook_subscription calls current_tenant_id() without "
+        "(select ...)" in failures
+    )
+
+
+def test_a_policy_that_reads_the_raw_tenant_claim_is_reported() -> None:
+    """claimed_tenant_id() ignores removal; no policy may read it (PPS-278)."""
+    with connect(TEST_DATABASE_URL) as conn:
+        try:
+            conn.execute(
+                "create policy raw_claim_probe on webhook_subscription for select "
+                "to authenticated using (tenant_id = (select claimed_tenant_id()))"
+            )
+            failures, _warnings = run(conn, None)
+        finally:
+            conn.rollback()
+    assert "policy raw_claim_probe on webhook_subscription reads claimed_tenant_id()" in failures

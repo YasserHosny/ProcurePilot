@@ -4691,19 +4691,18 @@ def test_an_events_actor_email_is_the_members_own_whatever_is_passed(
         conn.rollback()
 
 
-def test_a_member_records_their_own_removal(
+def test_a_removed_member_records_no_event_in_the_workspace(
     workspaces: tuple[psycopg.Connection, Workspace, Workspace],
 ) -> None:
-    """The API audits a removal after it commits; the removed member is still the actor."""
+    """A removed member's token has no workspace (PPS-278); the API audits a self-removal
+    server-side."""
     conn, alpha, _beta = workspaces
     with conn.cursor() as cur:
         _user, membership_id, claims = _member(cur, alpha, role="buyer")
         cur.execute("update membership set status = 'removed' where id = %s", (membership_id,))
         _act_with_claims(cur, claims)
-        cur.execute(_RECORD, (alpha.tenant_id, membership_id, None))
-        event_id = cur.fetchone()[0]
-        cur.execute("reset role")
-        assert _actor_of(cur, event_id)[0] == membership_id
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="without its claim"):
+            cur.execute(_RECORD, (alpha.tenant_id, membership_id, None))
         conn.rollback()
 
 
@@ -4762,4 +4761,187 @@ def test_a_worker_session_still_records_events_without_an_actor(
         event_id = cur.fetchone()[0]
         cur.execute("reset role")
         assert _actor_of(cur, event_id) == (None, "accounting-sync@procurepilot.local")
+        conn.rollback()
+
+
+# A tenant claim counts only while the caller is an active member of that workspace (PPS-278): a
+# removed member's token, still valid until it expires, reads and writes nothing there. A worker
+# session (no `sub`) keeps its tenant claim.
+_WORKSPACE_ROWS = (
+    "select (select count(*) from tenant where id = %(t)s)"
+    " + (select count(*) from membership where tenant_id = %(t)s)"
+    " + (select count(*) from supplier where tenant_id = %(t)s)"
+    " + (select count(*) from workspace_product where tenant_id = %(t)s)"
+    " + (select count(*) from audit_event where tenant_id = %(t)s)"
+)
+
+
+def _removed_member(cur: psycopg.Cursor, workspace: Workspace, *, role: str) -> str:
+    _user, membership_id, claims = _member(cur, workspace, role=role)
+    cur.execute("update membership set status = 'removed' where id = %s", (membership_id,))
+    return claims
+
+
+def test_a_removed_members_token_reads_nothing_in_the_workspace(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        claims = _removed_member(cur, alpha, role="owner")
+        _act_with_claims(cur, claims)
+        cur.execute(_WORKSPACE_ROWS, {"t": alpha.tenant_id})
+        assert cur.fetchone()[0] == 0
+        conn.rollback()
+
+
+def test_a_removed_members_token_writes_nothing_in_the_workspace(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        claims = _removed_member(cur, alpha, role="owner")
+        _act_with_claims(cur, claims)
+        cur.execute("update supplier set name = 'renamed' where id = %s", (alpha.supplier_id,))
+        assert cur.rowcount == 0
+        cur.execute("delete from supplier where id = %s", (alpha.supplier_id,))
+        assert cur.rowcount == 0
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(
+                "insert into supplier (tenant_id,name) values (%s,'after removal co')",
+                (alpha.tenant_id,),
+            )
+        conn.rollback()
+
+
+def test_a_token_for_someone_who_never_joined_the_workspace_reads_nothing(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """A user with no membership there, whatever tenant claim their token carries."""
+    conn, alpha, beta = workspaces
+    with conn.cursor() as cur:
+        _act_with_claims(
+            cur,
+            json.dumps(
+                {
+                    "sub": str(beta.user_id),
+                    "tenant_id": str(alpha.tenant_id),
+                    "role": "authenticated",
+                    "member_role": "owner",
+                }
+            ),
+        )
+        cur.execute(_WORKSPACE_ROWS, {"t": alpha.tenant_id})
+        assert cur.fetchone()[0] == 0
+        conn.rollback()
+
+
+def test_an_active_members_token_still_reads_the_workspace(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _user, _membership, claims = _member(cur, alpha, role="viewer")
+        _act_with_claims(cur, claims)
+        cur.execute("select name from supplier where id = %s", (alpha.supplier_id,))
+        assert cur.fetchone() == ("alpha Supplier Co",)
+        conn.rollback()
+
+
+def test_a_worker_session_still_reads_and_writes_the_workspace(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """Sync, ingestion, digest and export workers carry a tenant claim and no member."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _act_as_tenant_sync(cur, alpha.tenant_id)
+        cur.execute("select current_tenant_id()")
+        assert cur.fetchone()[0] == alpha.tenant_id
+        cur.execute("select count(*) from supplier where id = %s", (alpha.supplier_id,))
+        assert cur.fetchone()[0] == 1
+        cur.execute(
+            "insert into synced_vendor "
+            "(tenant_id,connection_id,provider_vendor_id,display_name) "
+            "values (%s,%s,'vendor-own','Own Vendor') returning tenant_id",
+            (alpha.tenant_id, alpha.accounting_connection_id),
+        )
+        assert cur.fetchone()[0] == alpha.tenant_id
+        conn.rollback()
+
+
+def test_a_tenant_pinned_call_with_a_removed_members_claims_is_refused_in_any_role(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """assert_caller_tenant pins any session holding a tenant claim, not only client roles."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        claims = _removed_member(cur, alpha, role="owner")
+        cur.execute("set local role ledger_app")
+        cur.execute("select set_config('request.jwt.claims', %s, true)", (claims,))
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="tenant-pinned"):
+            cur.execute("select assert_caller_tenant(%s)", (alpha.tenant_id,))
+        conn.rollback()
+
+
+def _cost_centre_owned_by(cur: psycopg.Cursor, workspace: Workspace, membership_id: UUID) -> UUID:
+    cost_centre_id = uuid4()
+    cur.execute(
+        "insert into cost_centre (id,tenant_id,name,code,budget_owner_membership_id) "
+        "values (%s,%s,'Kitchen',%s,%s)",
+        (cost_centre_id, workspace.tenant_id, f"CC-{cost_centre_id.hex[:6]}", membership_id),
+    )
+    return cost_centre_id
+
+
+def _is_orphaned(cur: psycopg.Cursor, cost_centre_id: UUID) -> bool:
+    cur.execute("reset role")
+    cur.execute("select is_orphaned from cost_centre where id = %s", (cost_centre_id,))
+    return cur.fetchone()[0]
+
+
+def test_an_owner_removing_themselves_orphans_their_cost_centres(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """Flagged in the removal's own statement: afterwards their token reaches nothing."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _user, co_owner, claims = _member(cur, alpha, role="owner")
+        cost_centre_id = _cost_centre_owned_by(cur, alpha, co_owner)
+        _act_with_claims(cur, claims)
+        cur.execute("update membership set status = 'removed' where id = %s", (co_owner,))
+        assert cur.rowcount == 1
+        assert _is_orphaned(cur, cost_centre_id) is True
+        conn.rollback()
+
+
+def test_removing_a_member_orphans_only_their_cost_centres(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _user, buyer, _claims = _member(cur, alpha, role="buyer")
+        theirs = _cost_centre_owned_by(cur, alpha, buyer)
+        others = _cost_centre_owned_by(cur, alpha, alpha.membership_id)
+        act_as(cur, alpha)
+        cur.execute("update membership set status = 'removed' where id = %s", (buyer,))
+        assert _is_orphaned(cur, theirs) is True
+        assert _is_orphaned(cur, others) is False
+        conn.rollback()
+
+
+def test_retrying_a_removal_orphans_cost_centres_left_unflagged(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """A removal from before the trigger may have left them unflagged; a retry repairs it."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _user, buyer, _claims = _member(cur, alpha, role="buyer")
+        cost_centre_id = _cost_centre_owned_by(cur, alpha, buyer)
+        trigger = "membership_removal_orphans_cost_centres"
+        cur.execute(f"alter table membership disable trigger {trigger}")
+        cur.execute("update membership set status = 'removed' where id = %s", (buyer,))
+        cur.execute(f"alter table membership enable trigger {trigger}")
+        assert _is_orphaned(cur, cost_centre_id) is False
+        act_as(cur, alpha)
+        cur.execute("update membership set status = 'removed' where id = %s", (buyer,))
+        assert _is_orphaned(cur, cost_centre_id) is True
         conn.rollback()

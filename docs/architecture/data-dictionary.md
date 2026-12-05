@@ -31,6 +31,11 @@ workspace and `tenant_update` lets only an owner (live membership, `current_memb
 update it. `authenticated` has no INSERT or DELETE and a column UPDATE grant on `name`,
 `default_locale`, `reporting_timezone` and `currency` only.
 
+Every tenant policy in this dictionary that reads `current_tenant_id()` gets the workspace only
+while the caller is an active member of it, or is a worker session with no `sub` (PPS-278,
+`20261206150000`). A removed member's token reads and writes nothing until it expires. Policies
+call it as `(select current_tenant_id())`, once per statement (`check_privileges.py` check 13).
+
 ## `User` / `Membership`
 
 | Field | Type | Notes |
@@ -137,10 +142,10 @@ update or delete policy exists, update/delete privileges are revoked, and the se
 granted only select/insert. Since `20261206100000` (PPS-259) a client role cannot insert
 directly: the API writes every event through the `record_audit_event` security-definer function,
 which binds the actor for a member's session (a token with a `sub`): a given `actor_membership_id`
-must be one of the caller's own memberships in the event's workspace (a removed one still counts, so
-a removal is audited), an omitted one is the caller's, and `actor_email` is that membership's
+must be one of the caller's own memberships in the event's workspace, an omitted one is the caller's, and `actor_email` is that membership's
 address whatever was passed; another member's id is refused. Worker and service sessions record
-their own actor or none. Two privileged writers insert directly: `set_active_workspace` (a definer
+their own actor or none. Since `20261206150000` (PPS-278) a removed member's token has no workspace,
+so it records nothing; the API records every member removal server-side. Two privileged writers insert directly: `set_active_workspace` (a definer
 function) and the operator script `apps/api/scripts/invite_member.py`. `check_privileges.py` check 7
 fails on a client INSERT, table- or column-level. The `audit_event_webhook_delivery` trigger
 (`20260920000002`) runs after insert and queues a `webhook_delivery` row for each active matching
@@ -1123,7 +1128,7 @@ as owner. Owner-only writes.
 | `code` | text | Required; unique per tenant (FR-003) |
 | `budget_owner_membership_id` | uuid | Optional FK -> Membership; kept pointing at the row even after removal, since member removal is a soft delete |
 | `branch_id` | uuid | Optional FK -> Branch; null = organisation-wide cost centre |
-| `is_orphaned` | boolean | Required; default `false`; set by application logic when the linked branch is deactivated or the budget owner is removed (FR-010) |
+| `is_orphaned` | boolean | Required; default `false`; set when the linked branch is deactivated (application logic) or the budget owner is removed (trigger `membership_removal_orphans_cost_centres`, in the removal's own statement since PPS-278) (FR-010) |
 | `is_archived` | boolean | Required; default `false` |
 | `idempotency_key` | uuid | Optional create key (`20260928000008`); partial unique `(tenant_id, idempotency_key)` where not null |
 | `created_at` | timestamptz | Audit field |
