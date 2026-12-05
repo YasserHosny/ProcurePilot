@@ -145,10 +145,20 @@ def cairo_host_clock(monkeypatch: pytest.MonkeyPatch) -> Iterator[datetime]:
         time.tzset()
 
 
-def test_supplier_scorecard_window_ends_on_utc_date_on_a_cairo_host_after_midnight(
+def _database_utc_date() -> date:
+    with db.connect(TEST_DATABASE_URL) as conn:
+        row = conn.execute("select (clock_timestamp() at time zone 'utc')::date").fetchone()
+    assert row is not None
+    return row[0]
+
+
+def test_supplier_scorecard_window_ends_on_the_database_utc_date_whatever_the_host_clock(
     monkeypatch: pytest.MonkeyPatch,
     cairo_host_clock: datetime,
 ) -> None:
+    """PPS-280: the window ends on the database's UTC date, read under the refresh lock. A host
+    whose clock runs ahead, or whose local date is past midnight (Cairo), can't move it: offer
+    comparison orders snapshots by window end first."""
     settings = settings_for_test_db(monkeypatch)
     assert cairo_host_clock.astimezone().date() == date(2026, 10, 29)
     with committed_smart_context("supplier-iq-cairo-midnight") as context:
@@ -157,8 +167,21 @@ def test_supplier_scorecard_window_ends_on_utc_date_on_a_cairo_host_after_midnig
             supplier_id=context.supplier_ids[0],
         )
 
-        assert scorecard.window_end == date(2026, 10, 28)
-        assert scorecard.window_start <= _scorecard_today() <= scorecard.window_end
+        assert scorecard.window_end == _database_utc_date()
+
+
+def test_a_host_clock_a_day_ahead_does_not_move_the_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = settings_for_test_db(monkeypatch)
+    monkeypatch.setattr(supplier_iq, "_utc_now", lambda: datetime.now(UTC) + timedelta(days=1))
+    with committed_smart_context("supplier-iq-host-ahead") as context:
+        scorecard = SupplierIqService(settings).get_scorecard(
+            member=context.member,
+            supplier_id=context.supplier_ids[0],
+        )
+
+        assert scorecard.window_end == _database_utc_date()
 
 
 def test_cross_tenant_supplier_scorecard_reference_returns_not_found(

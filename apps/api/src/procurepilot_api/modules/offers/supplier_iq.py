@@ -98,14 +98,17 @@ class SupplierIqService:
         bearer_token: str | None = None,
         window_months: int = 6,
     ) -> SupplierScorecard:
-        today = _utc_now().date()
         bounded_months = max(1, min(24, int(window_months)))
-        window_start = today - relativedelta(months=bounded_months)
         with _authenticated_db(self._settings, member) as conn:
             _supplier_visible(conn, supplier_id)
             # One refresh of a supplier at a time, from before its evidence is read until its
             # snapshot commits, so snapshots are saved in the order their evidence was read.
             conn.execute(REFRESH_LOCK_SQL, (refresh_lock_key(member.tenant_id, supplier_id),))
+            # The window ends on the database's UTC date, read under the lock (PPS-280): an API
+            # host whose clock runs ahead could otherwise save tomorrow's window, which offer
+            # comparison would prefer over a later, fresher refresh.
+            today = _database_utc_date(conn)
+            window_start = today - relativedelta(months=bounded_months)
             source_data = _load_source_data(
                 conn,
                 supplier_id=supplier_id,
@@ -646,6 +649,12 @@ def _typed_rows(rows: list[dict[str, object]]) -> list[dict[str, object]]:
                 row[key] = Decimal(str(row[key]))
         typed.append(row)
     return typed
+
+
+def _database_utc_date(conn: psycopg.Connection) -> date:
+    row = conn.execute("select (clock_timestamp() at time zone 'utc')::date").fetchone()
+    assert row is not None
+    return row[0]
 
 
 # A transaction-level lock, released when the refresh's transaction ends.
