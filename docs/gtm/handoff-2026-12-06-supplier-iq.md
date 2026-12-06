@@ -42,7 +42,7 @@ This file is in a **public repo**: it names no people, passwords or addresses.
 - The incident counts against the supplier of the order placed from the request (`source_request_id`, any order not
   draft or cancelled).
 - It counts against none for a split request, or for a request with no order.
-- Supplier IQ v1 and the quality alert share one query (`offers/quality_attribution.py`). v2 keeps its stricter rule.
+- Supplier IQ v1 and the quality alert share one query (`offers/quality_attribution.py`). Negotiation briefs' service-risk rate keeps its own, stricter rule on purpose; the v2 risk score counts no incidents (PPS-283). An order cancelled after a partial delivery still counts.
 
 ## 2. Open work
 

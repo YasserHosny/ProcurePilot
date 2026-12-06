@@ -16,6 +16,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from procurepilot_api.deps import CurrentMember
+from procurepilot_api.modules.offers.quality_attribution import order_counts
 from procurepilot_api.modules.offers.schemas import SupplierRiskEvidenceRef, SupplierRiskResult
 from procurepilot_api.modules.offers.supplier_iq_v2 import (
     Alternative,
@@ -96,7 +97,7 @@ def load_service_risk_evidence(
         # PPS-283). Both sets come from one statement, so one snapshot: a receipt committed
         # between two reads could add an order without its incident.
         cur.execute(
-            """
+            f"""
             with completed as (
               select po.id, po.tenant_id, po.source_request_id
               from purchase_order po
@@ -105,7 +106,9 @@ def load_service_risk_evidence(
                 and po.status in ('received', 'closed')
             )
             select
-              coalesce((select array_agg(c.id order by c.id) from completed c), '{}') as completed,
+              coalesce(
+                (select array_agg(c.id order by c.id) from completed c), '{{}}'
+              ) as completed,
               coalesce((
                 select array_agg(distinct dqi.id order by dqi.id)
                 from delivery_quality_issue dqi
@@ -114,16 +117,16 @@ def load_service_risk_evidence(
                 -- purchase_order.source_request_id is deliberately non-unique (one request can
                 -- fan out to several POs via basket-split): a quality issue reported against the
                 -- request has no per-order attribution, so a request another supplier also
-                -- fulfilled is left out of this rate rather than double-counted. Draft and
-                -- cancelled orders don't make a request split (as in quality_attribution.py).
+                -- fulfilled is left out of this rate rather than double-counted. Which orders
+                -- make a request split is the shared rule (quality_attribution.order_counts).
                 where not exists (
                   select 1 from purchase_order other
                   where other.tenant_id = c.tenant_id
                     and other.source_request_id = c.source_request_id
                     and other.supplier_id <> %(supplier_id)s
-                    and other.status not in ('draft', 'cancelled')
+                    and {order_counts("other")}
                 )
-              ), '{}') as issues
+              ), '{{}}') as issues
             """,
             {"supplier_id": supplier_id, "window_start": window_start, "window_end": window_end},
         )

@@ -10,11 +10,13 @@ the estimate would always name A.
 """
 
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from uuid import UUID
 
 import pytest
 
 from integration.catalogue_helpers import TEST_DATABASE_URL
+from integration.test_delivery_scoring_db import _receive
 from integration.test_saving_on_submit import OrderCase, case  # noqa: F401  (fixture)
 from procurepilot_api import db
 from procurepilot_api.modules.alerts.conditions import _get_supplier_quality_stats
@@ -191,3 +193,39 @@ def test_a_cancelled_order_from_another_supplier_does_not_split_the_brief(
     incident = _report_incident(case)
 
     assert _brief_evidence(case, fulfilling) == ({incident}, {replacement})
+
+
+def test_a_negotiation_brief_leaves_out_an_incident_on_a_request_split_across_suppliers(
+    case: OrderCase,  # noqa: F811
+) -> None:
+    """Review round 2, F1: one supplier's order received, another's still open on the same
+    request: the brief keeps the received order in its denominator and charges no one."""
+    open_supplier, fulfilling = case.context.supplier_ids
+    _room_for_orders(case, 10)
+    case.payload = case.payload.model_copy(update={"order_date": date.today()})
+    _order_from(case, open_supplier)
+    received = _order_from(case, fulfilling)
+    _mark_received(received)
+    _report_incident(case)
+
+    assert _brief_evidence(case, fulfilling) == (set(), {received})
+
+
+def test_an_order_cancelled_after_a_partial_delivery_still_splits_the_request(
+    case: OrderCase,  # noqa: F811
+) -> None:
+    """Review round 2, D1: an order cancelled after part of it arrived still delivered, so the
+    incident can't be pinned on the other supplier, in the brief or the scorecard."""
+    partly, fulfilling = case.context.supplier_ids
+    _room_for_orders(case, 10)
+    case.payload = case.payload.model_copy(update={"order_date": date.today()})
+    partial = _order_from(case, partly)
+    _receive(case, partial, Decimal("0.5"), date.today())
+    case.cancel(partial)
+    received = _order_from(case, fulfilling)
+    _mark_received(received)
+    incident = _report_incident(case)
+
+    assert _brief_evidence(case, fulfilling) == (set(), {received})
+    assert incident not in _scorecard_incidents(case, fulfilling)
+    assert incident not in _scorecard_incidents(case, partly)
