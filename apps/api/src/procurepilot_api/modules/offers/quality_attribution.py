@@ -4,8 +4,8 @@ An incident is reported on a purchase request. It counts against the supplier of
 from that request (`purchase_order.source_request_id`), and against none when orders from more
 than one supplier were placed from it (a split request can't say whose delivery the incident was
 about) or when no order was. An order counts unless it is a draft, or cancelled with nothing
-received on it: one cancelled after a partial delivery still delivered. The supplier whose quote
-priced the request is not used: it may not be the one that delivered.
+received on it by today: one cancelled after a partial delivery still delivered. The supplier
+whose quote priced the request is not used: it may not be the one that delivered.
 
 Supplier IQ v1's quality metric and the supplier quality alert both count this set. The negotiation
 brief's service-risk rate keeps its own rule on purpose: incidents on received or closed orders
@@ -22,9 +22,13 @@ def order_counts(alias: str) -> str:
         {alias}.status <> 'cancelled'
         or exists (
           select 1 from delivery_receipt_line drl
+          join delivery_receipt dr
+            on dr.tenant_id = drl.tenant_id and dr.id = drl.delivery_receipt_id
           where drl.tenant_id = {alias}.tenant_id
             and drl.purchase_order_id = {alias}.id
             and drl.received_quantity > 0
+            -- a receipt dated later hasn't arrived yet (as in delivery_scoring, PPS-251)
+            and dr.receipt_date <= (clock_timestamp() at time zone 'utc')::date
         )
       )
     )"""

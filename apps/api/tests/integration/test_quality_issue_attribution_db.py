@@ -222,10 +222,33 @@ def test_an_order_cancelled_after_a_partial_delivery_still_splits_the_request(
     partial = _order_from(case, partly)
     _receive(case, partial, Decimal("0.5"), date.today())
     case.cancel(partial)
+    incident = _report_incident(case)
+    # Review round 3, F2: alone on the request, the supplier that partly delivered is charged.
+    assert incident in _scorecard_incidents(case, partly)
+    assert _alert_incidents(case, partly) == 1
+
     received = _order_from(case, fulfilling)
     _mark_received(received)
-    incident = _report_incident(case)
 
     assert _brief_evidence(case, fulfilling) == (set(), {received})
     assert incident not in _scorecard_incidents(case, fulfilling)
     assert incident not in _scorecard_incidents(case, partly)
+
+
+def test_a_cancelled_order_with_only_a_later_dated_receipt_does_not_split_the_request(
+    case: OrderCase,  # noqa: F811
+) -> None:
+    """Review round 3, F1: a receipt dated after today hasn't arrived, so the cancelled order
+    delivered nothing yet and the supplier that did deliver is charged."""
+    cancelled, fulfilling = case.context.supplier_ids
+    _room_for_orders(case, 10)
+    case.payload = case.payload.model_copy(update={"order_date": date.today()})
+    later = _order_from(case, cancelled)
+    _receive(case, later, Decimal("0.5"), date.today() + timedelta(days=2))
+    case.cancel(later)
+    received = _order_from(case, fulfilling)
+    _mark_received(received)
+    incident = _report_incident(case)
+
+    assert incident in _scorecard_incidents(case, fulfilling)
+    assert _brief_evidence(case, fulfilling) == ({incident}, {received})
