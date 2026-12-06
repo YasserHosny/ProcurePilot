@@ -16,7 +16,6 @@ from procurepilot_api.deps import CurrentMember
 from procurepilot_api.modules.auth.jwt import MemberRole
 from procurepilot_api.modules.members import service as members_module
 from procurepilot_api.modules.members.service import MemberService
-from procurepilot_api.modules.requests.service import RequestsService
 from procurepilot_api.shared.audit import AuditEventCreate
 
 
@@ -74,9 +73,6 @@ def _remove(
         members_module, "authenticated_client", lambda _settings, _token: _Client(member_id)
     )
     monkeypatch.setattr(members_module, "get_audit_writer", lambda: writer)
-    monkeypatch.setattr(
-        RequestsService, "escalate_pending_steps_for_removed_member", lambda *_a, **_k: 0
-    )
     MemberService().remove_member(bearer_token="owner-token", actor=actor, member_id=member_id)
     return [(event.action, token) for event, token in writer.calls]
 

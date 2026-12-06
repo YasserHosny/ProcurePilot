@@ -145,8 +145,9 @@ which binds the actor for a member's session (a token with a `sub`): a given `ac
 must be one of the caller's own memberships in the event's workspace, an omitted one is the caller's, and `actor_email` is that membership's
 address whatever was passed; another member's id is refused. Worker and service sessions record
 their own actor or none. Since `20261206150000` (PPS-278) a removed member's token has no workspace,
-so it records nothing; the API records every member removal server-side. Two privileged writers insert directly: `set_active_workspace` (a definer
-function) and the operator script `apps/api/scripts/invite_member.py`. `check_privileges.py` check 7
+so it records nothing; the API records every member removal server-side. Three privileged writers insert directly: `set_active_workspace` and the removal trigger
+`membership_removal_reroutes_approvals` (definer functions), and the operator script
+`apps/api/scripts/invite_member.py`. `check_privileges.py` check 7
 fails on a client INSERT, table- or column-level. The `audit_event_webhook_delivery` trigger
 (`20260920000002`) runs after insert and queues a `webhook_delivery` row for each active matching
 `webhook_subscription`; it never changes the event.
@@ -1323,8 +1324,12 @@ decision is made by the assignee or an owner, recorded as themselves, together w
 own status; a pending step is otherwise changed only by an owner reassigning it to an owner
 (`owner_fallback`); a decided step cannot be changed and no step can be deleted.
 Produced by `resolve_approver()` at submission time and never silently re-resolved; the one
-exception is member removal, which re-routes a still-`pending` step to the owner
-(`source = 'owner_fallback'`, audited `requests.approval_step_escalated`, FR-009).
+exception is member removal, which re-routes a still-`pending` step on a request that isn't closed
+to the longest-standing active owner, never the request's requester while another owner remains
+(`source = 'owner_fallback'`, audited
+`requests.approval_step_escalated` with the remover as actor, FR-009). Since `20261206170000`
+(PPS-281) the trigger `membership_removal_reroutes_approvals` does this in the removal's own
+statement, so it also works when an owner removes themselves.
 `group_threshold_match` (spec 024) applies when the step is created on a group submission and
 the approver was resolved from the group's combined total rather than a single request's;
 `owner_fallback` still applies.

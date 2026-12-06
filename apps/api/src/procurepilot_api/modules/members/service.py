@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import base64
 import json
-import logging
 from uuid import UUID
 
 from postgrest.exceptions import APIError
@@ -33,8 +32,6 @@ from procurepilot_api.modules.organisation.schemas import (
 )
 from procurepilot_api.modules.tenants.models import Tenant
 from procurepilot_api.shared.audit import AuditEventCreate, get_audit_writer
-
-logger = logging.getLogger(__name__)
 
 
 def authenticated_client(settings: Settings, bearer_token: str) -> Client:
@@ -237,7 +234,8 @@ class MemberService:
             raise _member_update_error(exc) from exc
 
         _one_member(response.data)
-        # The removal itself orphans the member's cost centres (a database trigger, PPS-278). It is
+        # The removal itself orphans the member's cost centres and hands their pending approvals to
+        # the longest-standing owner (database triggers, PPS-278 and PPS-281). It is
         # recorded server-side: by now the remover's own token may reach nothing (an owner who
         # removed themselves, or one another owner removed meanwhile), and the actor comes from
         # the verified session, not the request.
@@ -252,26 +250,6 @@ class MemberService:
             ),
             bearer_token=None,
         )
-
-        # FR-009: a removed member may still be the assigned approver on pending requests. Re-route
-        # those to the owner now that the membership is marked removed. Best-effort — the removal
-        # itself has already committed and must not be undone if this follow-up fails; the requests
-        # module records its own audit entry per escalated step. Imported lazily because
-        # requests.service imports from this module.
-        try:
-            from procurepilot_api.modules.requests.service import RequestsService
-
-            RequestsService(self._settings).escalate_pending_steps_for_removed_member(
-                bearer_token=bearer_token,
-                actor=actor,
-                removed_membership_id=member_id,
-            )
-        except Exception:
-            logger.warning(
-                "Could not escalate pending approval steps after member removal",
-                extra={"member_id": str(member_id)},
-                exc_info=True,
-            )
 
     def create_branch_role_assignment(
         self,
