@@ -9,10 +9,12 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 import psycopg
+import pytest
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from integration.catalogue_helpers import Workspace, act_as
+from procurepilot_api.shared.audit import AuditWriter
 
 
 @dataclass(frozen=True)
@@ -650,3 +652,29 @@ def _column_sql(column: str) -> sql.SQL | sql.Identifier:
         json_column, json_key = column.split("->>", maxsplit=1)
         return sql.SQL("{}->>{}").format(sql.Identifier(json_column), sql.Literal(json_key))
     return sql.Identifier(column)
+
+
+def record_audit_on(conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Record the API's audit events on the test's own connection.
+
+    The API records workspace events over its own database connection (PPS-279). In a test that
+    connection is a separate transaction, which cannot see the workspace the test made and never
+    committed, so the events would fail their tenant foreign key.
+    """
+
+    def _record(_writer: AuditWriter, payload: dict[str, object]) -> None:
+        conn.execute(
+            "select record_audit_event(%s, %s::audit_outcome, %s::uuid, %s::uuid, %s, "
+            "%s::jsonb, %s)",
+            (
+                payload["action"],
+                payload["outcome"],
+                payload["tenant_id"],
+                payload["actor_membership_id"],
+                payload["actor_email"],
+                Jsonb(payload["target"]) if payload["target"] is not None else None,
+                payload["trace_id"],
+            ),
+        )
+
+    monkeypatch.setattr(AuditWriter, "_record_server_side", _record)

@@ -14,6 +14,7 @@ from integration.quotation_helpers import (
     make_document,
     make_extracted_quotation,
     make_quotation,
+    record_audit_on,
 )
 from procurepilot_api.deps import CurrentMember
 from procurepilot_api.errors import ConflictError, NotFoundError
@@ -52,6 +53,7 @@ def test_previous_quotation_id_is_persisted_only_at_confirm_time(
     with conn.cursor() as cur:
         workspace = make_workspace(cur, "quotation-versioning")
         current = make_extracted_quotation(cur, workspace)
+        record_audit_on(conn, monkeypatch)
         previous_id = make_quotation(
             cur,
             workspace,

@@ -16,7 +16,7 @@ import pytest
 from pydantic import ValidationError
 
 from integration.catalogue_helpers import TEST_DATABASE_URL, Workspace, make_workspace
-from integration.quotation_helpers import PsycopgSupabaseClient
+from integration.quotation_helpers import PsycopgSupabaseClient, record_audit_on
 from integration.smart_compare_helpers import member_from_workspace, settings_for_test_db
 from procurepilot_api.modules.auth.jwt import MemberRole
 from procurepilot_api.modules.members import invitations as invitations_module
@@ -54,6 +54,7 @@ def test_an_owner_names_a_member_and_the_team_list_shows_it(
 ) -> None:
     cur = conn.cursor()
     workspace = make_workspace(cur, "names-owner")
+    record_audit_on(conn, monkeypatch)
     buyer_id = _add_buyer(cur, workspace)
     client = PsycopgSupabaseClient(conn, claims=workspace.claims())
     monkeypatch.setattr(members_module, "authenticated_client", lambda *_: client)
