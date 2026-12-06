@@ -5100,9 +5100,11 @@ def _through_the_data_api(cur: psycopg.Cursor, claims: str | None) -> None:
     cur.execute("select set_config('request.jwt.claims', %s, true)", (claims or "",))
 
 
+@pytest.mark.parametrize("names_the_workspace", [True, False])
 def test_a_workspace_event_cannot_be_recorded_through_the_data_api(
-    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace], names_the_workspace: bool
 ) -> None:
+    """Whether the call names the workspace or leaves it to the token's claim."""
     conn, alpha, _beta = workspaces
     with conn.cursor() as cur:
         _through_the_data_api(cur, alpha.claims())
@@ -5110,7 +5112,11 @@ def test_a_workspace_event_cannot_be_recorded_through_the_data_api(
             cur.execute(
                 "select record_audit_event('requests.group_approved', 'success'::audit_outcome, "
                 "%s, %s, null, %s::jsonb, null)",
-                (alpha.tenant_id, alpha.membership_id, '{"idempotency_key": "k"}'),
+                (
+                    alpha.tenant_id if names_the_workspace else None,
+                    alpha.membership_id,
+                    '{"idempotency_key": "k"}',
+                ),
             )
         conn.rollback()
 

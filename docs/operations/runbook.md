@@ -30,9 +30,26 @@ curl -I https://<host>/index.html
 
 ### 3.1 Backend container unhealthy
 1. Check Bunny container logs for crash or OOM.
-2. If image issue, roll back to previous `ghcr` tag in Bunny dashboard.
+2. If image issue, roll back to previous `ghcr` tag in Bunny dashboard, but never to an image older than
+   the schema compatibility floor (3.1.1) for the migrations hosted has applied.
 3. Verify `BACKEND_HOST` is not set incorrectly on frontend.
 4. If DB connection fails, check Supabase connection pooler / PgBouncer.
+
+#### 3.1.1 Schema compatibility floor
+
+Some migrations make older API images misbehave. Deploys never run migrations, so after one of these
+is applied, an image built before the commit that added it is not a safe rollback target. The first
+compatible commit is the one that added the migration:
+`git log --diff-filter=A --format=%h -- supabase/migrations/<file>`.
+
+| Migration | Older images | Why |
+|---|---|---|
+| `20261206150000_tenant_claim_needs_active_membership.sql` (PPS-278) | An owner who removes themselves loses the «member.removed» audit event, and the request returns 503 after the removal commits | They audit with the remover's token, which no longer reaches the workspace |
+| `20261206190000_audit_events_not_through_the_data_api.sql` (PPS-279) | Any request that records a workspace audit event with the caller's token returns 503, often after its change has committed (e.g. quotation archive) | They record through the Data API, which `record_audit_event` now refuses |
+
+If an older image is unavoidable, first apply a **new forward migration** that restores the earlier
+behaviour (for PPS-279: `record_audit_event` as in `20261206100000`). Never edit or revert an applied
+migration, and never `supabase migration repair`.
 
 ### 3.2 Extraction latency spikes
 1. Check Bedrock/Azure status pages.
