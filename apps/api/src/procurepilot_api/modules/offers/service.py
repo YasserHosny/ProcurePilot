@@ -284,9 +284,10 @@ def _authenticated_db(settings: Settings, member: CurrentMember) -> Iterator[psy
 
 
 def latest_supplier_risks(conn: psycopg.Connection, supplier_ids: list[UUID]) -> dict[UUID, str]:
-    """Each supplier's risk total from its latest scorecard snapshot, as offer comparison weighs
-    it. Within a window, a fingerprinted snapshot (PPS-276) wins over one saved without, which
-    during a rollout can carry older evidence."""
+    """Each supplier's risk total from its latest v1 scorecard snapshot, as offer comparison
+    weighs it: the risk the scorecard page shows, one model for every supplier (PPS-282). v2
+    recomputes (supplier risk) don't replace it. Within a window, a fingerprinted snapshot
+    (PPS-276) wins over one saved without, which during a rollout can carry older evidence."""
     risks: dict[UUID, str] = {}
     if not supplier_ids:
         return risks
@@ -296,6 +297,7 @@ def latest_supplier_risks(conn: psycopg.Connection, supplier_ids: list[UUID]) ->
             select distinct on (supplier_id) supplier_id, risk_score
             from supplier_scorecard_snapshot
             where supplier_id = any(%s::uuid[])
+              and rule_version like 'supplier-scorecard-v1%%'
             order by supplier_id, window_end desc, source_fingerprint is null,
                      computed_at desc, id desc
             """,

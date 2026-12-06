@@ -914,6 +914,10 @@ Example:
   `evidence`.
 - Recommendation evidence includes score weights, score components, winning margin, and tie-break
   evidence. The deterministic tie-break is disclosed when applied.
+- When any supplier has a scorecard, supplier risk is one score component. Each supplier's risk is the total of
+  its latest v1 Supplier IQ scorecard snapshot (`supplier-scorecard-v1*`), the risk the scorecard
+  page shows. Supplier IQ v2 recomputes don't replace it (PPS-282). A supplier without one is
+  weighed at a neutral 0.5.
 - Returns `404` when the product is not in the caller's workspace.
 - Returns `422` when validation fails.
 
