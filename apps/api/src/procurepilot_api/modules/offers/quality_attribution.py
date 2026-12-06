@@ -6,8 +6,10 @@ against none when orders from more than one supplier were placed from it (a spli
 say whose delivery the incident was about) or when no order was. The supplier whose quote priced the
 request is not used: it may not be the one that delivered.
 
-Supplier IQ v1's quality metric and the supplier quality alert both count this set. Supplier IQ v2
-keeps its own, stricter rule (received or closed orders, windowed by order date).
+Supplier IQ v1's quality metric and the supplier quality alert both count this set. The negotiation
+brief's service-risk rate keeps its own rule on purpose: incidents on received or closed orders
+divided by those orders, both windowed by order date (`load_service_risk_evidence`, PPS-283). The
+Supplier IQ v2 risk score doesn't count incidents.
 """
 
 # Incidents reported in [window_start, window_end) attributed to `supplier_id`.

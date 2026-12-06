@@ -89,6 +89,12 @@ def load_service_risk_evidence(
             for row in cur.fetchall()
         )
         cur.execute(
+            # The negotiation brief's service-risk rate is these incidents ÷ the completed orders
+            # loaded below, so both count received or closed orders placed in the window. This
+            # differs on purpose from the scorecard and the quality alert, which count an incident
+            # once any order was submitted (offers/quality_attribution.py, PPS-277): counting
+            # incidents on open orders here would divide them by orders that don't include them
+            # (owner decision 2026-12-06, PPS-283).
             """
             select distinct dqi.id
             from delivery_quality_issue dqi

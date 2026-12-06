@@ -20,6 +20,7 @@ from procurepilot_api import db
 from procurepilot_api.modules.alerts.conditions import _get_supplier_quality_stats
 from procurepilot_api.modules.offers.service import _authenticated_db
 from procurepilot_api.modules.offers.supplier_iq import _load_source_data
+from procurepilot_api.modules.offers.supplier_iq_repository import load_service_risk_evidence
 
 pytestmark = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_URL not set")
 
@@ -120,3 +121,44 @@ def test_an_incident_on_a_request_with_no_order_counts_against_none(
 
     assert incident not in _scorecard_incidents(case, quoted)
     assert _alert_incidents(case, quoted) == 0
+
+
+def _brief_incidents(case: OrderCase, supplier_id: UUID) -> set[UUID]:  # noqa: F811
+    """The incidents a negotiation brief's service-risk line counts (incidents ÷ completed
+    orders)."""
+    today = datetime.now(UTC).date()
+    with _authenticated_db(case.savings._settings, case.member) as conn:
+        evidence = load_service_risk_evidence(
+            conn,
+            supplier_id=supplier_id,
+            window_start=today - timedelta(days=180),
+            window_end=today + timedelta(days=1),
+        )
+    return set(evidence.quality_issue_ids)
+
+
+def _mark_received(order_id: UUID) -> None:
+    """Move the order to received as the table owner (a fixture; receipts go through the API)."""
+    with db.connect(TEST_DATABASE_URL or "") as conn:
+        conn.execute("set session_replication_role = replica")
+        conn.execute("update purchase_order set status = 'received' where id = %s", (order_id,))
+        conn.commit()
+
+
+def test_a_negotiation_brief_counts_an_incident_only_once_its_order_is_completed(
+    case: OrderCase,  # noqa: F811
+) -> None:
+    """PPS-283 (owner decision 2026-12-06): a brief's service-risk rate is incidents on completed
+    orders ÷ completed orders, so an incident on an open order isn't in it yet, while the
+    scorecard and the quality alert (PPS-277) already count it."""
+    _quoted, fulfilling = case.context.supplier_ids
+    case.payload = case.payload.model_copy(update={"order_date": date.today()})
+    order_id = _order_from(case, fulfilling)
+    incident = _report_incident(case)
+
+    assert incident in _scorecard_incidents(case, fulfilling)
+    assert incident not in _brief_incidents(case, fulfilling)
+
+    _mark_received(order_id)
+
+    assert incident in _brief_incidents(case, fulfilling)
