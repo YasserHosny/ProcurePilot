@@ -178,7 +178,8 @@ since the 2026-10-24 move; the old `PP` key is in brackets.
 | P-244 | PPS-271 | P-245 | PPS-272 | P-246 | PPS-273 |
 | P-247 | PPS-274 | P-248 | PPS-275 | P-249 | PPS-276 |
 | P-250 | PPS-277 | P-251 | PPS-278 | P-252 | PPS-279 |
-| P-253 | PPS-280 | P-254 | PPS-281 | | |
+| P-253 | PPS-280 | P-254 | PPS-281 | P-255 | PPS-282 |
+| P-256 | PPS-283 | | | | |
 | P-160 | PPS-184 | P-161 | PPS-185 | P-162 | PPS-186 |
 | P-163 | PPS-187 | P-164 | PPS-188 | P-165 | PPS-189 |
 | P-166 | PPS-190 | P-167 | PPS-191 | P-168 | PPS-192 |
@@ -466,6 +467,8 @@ PR → CI → merge → link PR on the PPS task. Refs are in the GTM plan's curr
 | [x] P-232 | — | A member's token could record audit events under another member's name (directly, or through `record_audit_event` with any actor), and the webhook trigger forwards them: revoke direct INSERT from `authenticated` and bind the actor to the caller inside `record_audit_event`; check 7 covers INSERT. Owner decisions 2026-12-05: refuse a mismatched actor; reads unchanged. Medium | — | — | Done (PPS-259): #689; migration `20261206100000` applied to hosted before merge |
 | [ ] P-252 | — | Idempotent replay (request-group approval, match resolution) answers from an audit event a member's own token can write through `record_audit_event`, so a member can fake their own receipt and get «success» without the transition (PPS-259 review D1, pre-existing): server-only receipts committed with the transition, or an allow-list of client-recordable actions. Medium | — | — | To Do (PPS-279) |
 | [x] P-253 | — | Supplier IQ: the scorecard window ends on the API host's UTC date, set before the refresh lock; a host whose clock is past midnight can save tomorrow's window and hide a later, fresher refresh from offer comparison (which orders by window end first). Take the end date from the database clock under the lock. Predates PPS-276 (its review, round 3). Low | — | — | **done 2026-12-06: PPS-280, #697; v1 views and v2 recomputes take the window end from the database clock; closed on tests** |
+| [ ] P-255 | — | Offer comparison weighs the latest scorecard snapshot whatever its rule version (`latest_supplier_risks`): a v2 recompute can replace the v1 risk, and a v2 snapshot with an empty total leaves the supplier with no risk. Decide v1 only, v2 only, or the newest with a total. Owner decision 2026-12-06 kept it out of PPS-276. Low | — | — | To Do (PPS-282) |
+| [ ] P-256 | — | Supplier IQ v2 attributes delivery incidents more strictly (received or closed orders, windowed by order date) than v1 and the quality alert (any submitted order, by report date; PPS-277). Align them or record why. Low | — | — | To Do (PPS-283) |
 
 ### E — Pilot environment
 
