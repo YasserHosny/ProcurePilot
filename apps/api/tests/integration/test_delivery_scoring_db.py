@@ -73,7 +73,7 @@ def _dispute_on_its_line(case: OrderCase, order_id: UUID) -> None:  # noqa: F811
 def _backdate_outcomes(order_id: UUID, recorded_at: date) -> None:
     """Move the order's outcomes back in time, as the table owner (a fixture)."""
     with db.connect(TEST_DATABASE_URL or "") as conn:
-        conn.execute("set session_replication_role = replica")
+        conn.execute("set local session_replication_role = replica")
         conn.execute(
             "update purchase_record set recorded_at = %s where purchase_order_line_id in "
             "(select id from purchase_order_line where purchase_order_id = %s)",

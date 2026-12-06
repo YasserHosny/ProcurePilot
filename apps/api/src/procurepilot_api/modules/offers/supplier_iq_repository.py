@@ -16,6 +16,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from procurepilot_api.deps import CurrentMember
+from procurepilot_api.modules.offers.quality_attribution import order_counts
 from procurepilot_api.modules.offers.schemas import SupplierRiskEvidenceRef, SupplierRiskResult
 from procurepilot_api.modules.offers.supplier_iq_v2 import (
     Alternative,
@@ -88,45 +89,51 @@ def load_service_risk_evidence(
             (UUID(str(row["id"])), str(row["result"]), str(row["order_status"]))
             for row in cur.fetchall()
         )
+        # The negotiation brief's service-risk rate is these incidents ÷ these completed orders,
+        # so both count received or closed orders placed in the window. This differs on purpose
+        # from the scorecard and the quality alert, which count an incident once any order was
+        # submitted (offers/quality_attribution.py, PPS-277): counting incidents on open orders
+        # here would divide them by orders that don't include them (owner decision 2026-12-06,
+        # PPS-283). Both sets come from one statement, so one snapshot: a receipt committed
+        # between two reads could add an order without its incident.
         cur.execute(
-            """
-            select distinct dqi.id
-            from delivery_quality_issue dqi
-            join purchase_order po
-              on po.tenant_id = dqi.tenant_id
-             and po.source_request_id = dqi.purchase_request_id
-            where po.supplier_id = %s
-              and po.order_date >= %s and po.order_date < %s
-              and po.status in ('received', 'closed')
-              -- purchase_order.source_request_id is deliberately non-unique (one request can
-              -- fan out to several POs via basket-split) -- a quality issue reported against
-              -- the request has no per-order attribution, so counting it for every supplier
-              -- who fulfilled any part of a split request would double-count one incident
-              -- across innocent suppliers. Excluding split requests entirely from this rate is
-              -- conservative but correct; the single-supplier-per-request case (the common one)
-              -- is unaffected.
-              and not exists (
-                select 1 from purchase_order other
-                where other.tenant_id = po.tenant_id
-                  and other.source_request_id = po.source_request_id
-                  and other.supplier_id <> po.supplier_id
-              )
-            order by dqi.id
+            f"""
+            with completed as (
+              select po.id, po.tenant_id, po.source_request_id
+              from purchase_order po
+              where po.supplier_id = %(supplier_id)s
+                and po.order_date >= %(window_start)s and po.order_date < %(window_end)s
+                and po.status in ('received', 'closed')
+            )
+            select
+              coalesce(
+                (select array_agg(c.id order by c.id) from completed c), '{{}}'
+              ) as completed,
+              coalesce((
+                select array_agg(distinct dqi.id order by dqi.id)
+                from delivery_quality_issue dqi
+                join completed c
+                  on c.tenant_id = dqi.tenant_id and c.source_request_id = dqi.purchase_request_id
+                -- purchase_order.source_request_id is deliberately non-unique (one request can
+                -- fan out to several POs via basket-split): a quality issue reported against the
+                -- request has no per-order attribution, so a request another supplier also
+                -- fulfilled is left out of this rate rather than double-counted. Which orders
+                -- make a request split is the shared rule (quality_attribution.order_counts).
+                where not exists (
+                  select 1 from purchase_order other
+                  where other.tenant_id = c.tenant_id
+                    and other.source_request_id = c.source_request_id
+                    and other.supplier_id <> %(supplier_id)s
+                    and {order_counts("other")}
+                )
+              ), '{{}}') as issues
             """,
-            (supplier_id, window_start, window_end),
+            {"supplier_id": supplier_id, "window_start": window_start, "window_end": window_end},
         )
-        issues = tuple(UUID(str(row["id"])) for row in cur.fetchall())
-        cur.execute(
-            """
-            select po.id
-            from purchase_order po
-            where po.supplier_id = %s and po.order_date >= %s and po.order_date < %s
-              and po.status in ('received', 'closed')
-            order by po.id
-            """,
-            (supplier_id, window_start, window_end),
-        )
-        completed = tuple(UUID(str(row["id"])) for row in cur.fetchall())
+        row = cur.fetchone()
+        assert row is not None
+        issues = tuple(UUID(str(value)) for value in row["issues"])
+        completed = tuple(UUID(str(value)) for value in row["completed"])
     return ServiceRiskEvidence(matches, issues, completed)
 
 

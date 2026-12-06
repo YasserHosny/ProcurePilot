@@ -42,14 +42,14 @@ This file is in a **public repo**: it names no people, passwords or addresses.
 - The incident counts against the supplier of the order placed from the request (`source_request_id`, any order not
   draft or cancelled).
 - It counts against none for a split request, or for a request with no order.
-- Supplier IQ v1 and the quality alert share one query (`offers/quality_attribution.py`). v2 keeps its stricter rule.
+- Supplier IQ v1 and the quality alert share one query (`offers/quality_attribution.py`). Negotiation briefs' service-risk rate keeps its own, stricter rule on purpose; the v2 risk score counts no incidents (PPS-283). An order cancelled after a partial delivery still counts.
 
 ## 2. Open work
 
 | Ticket | What | Notes |
 |---|---|---|
-| — | Offer comparison reads v1 and v2 snapshots version-blind | Owner decision 2026-12-06: out of scope for PPS-276. v2's `total` can be empty when evidence is short. Decide whether comparison should read one version only. No ticket yet. |
-| — | Supplier IQ v2 incident attribution | v2 counts only received or closed orders, windowed by order date. v1 and the alert count any submitted order. Align if wanted. No ticket yet. |
+| PPS-282 | Offer comparison reads v1 and v2 snapshots version-blind | **Done** (#701): owner decision 2026-12-06, comparison weighs the v1 scorecard's risk only. |
+| PPS-283 | "v2" incident attribution | **Done**: the stricter rule is only in negotiation briefs' service-risk rate (incidents on completed orders ÷ completed orders), and stays on purpose (owner decision 2026-12-06); pinned by a test. The v2 risk score doesn't count incidents. |
 | P-253 | Plan row | Marked done in this change (PPS-280). |
 
 ## 3. Things that bit this session

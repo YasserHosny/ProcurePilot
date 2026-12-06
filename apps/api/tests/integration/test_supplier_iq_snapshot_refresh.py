@@ -72,7 +72,7 @@ def _forget_purchase(purchase_id: UUID) -> None:
     """Take a purchase out of the record, as the table owner (a fixture): the scorecard goes back
     to what it was before it, as when an order's purchases are reversed."""
     with db.connect(TEST_DATABASE_URL) as conn:
-        conn.execute("set session_replication_role = replica")
+        conn.execute("set local session_replication_role = replica")
         conn.execute("delete from purchase_record where id = %s", (purchase_id,))
         conn.commit()
 
