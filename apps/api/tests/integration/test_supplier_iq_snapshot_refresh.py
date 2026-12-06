@@ -244,3 +244,55 @@ def test_a_later_snapshot_from_the_previous_api_does_not_displace_a_fingerprinte
 
         assert _comparison_risk(context, supplier_id) == current.risk_score.total
         assert _snapshot_count(context, supplier_id) == 2
+
+
+def _v2_snapshot(context: SmartCompareContext, *, total: str | None) -> None:
+    """A v2 recompute's snapshot for the same window, saved after the v1 one."""
+    with db.connect(TEST_DATABASE_URL) as conn:
+        window_start, window_end = conn.execute(
+            "select window_start, window_end from supplier_scorecard_snapshot "
+            "where supplier_id = %s order by computed_at desc limit 1",
+            (context.supplier_ids[0],),
+        ).fetchone()
+        conn.execute(
+            """
+            insert into supplier_scorecard_snapshot
+              (id, tenant_id, supplier_id, window_start, window_end, rule_version,
+               metrics, risk_score, source_counts, computed_at, state, confidence,
+               release_posture, valid_from, valid_until, source_fingerprint, observed_history_days)
+            values (%s, %s, %s, %s, %s, 'supplier-scorecard-v2', '{}'::jsonb, %s, '{}'::jsonb,
+                    now() + interval '1 hour', 'insufficient_data', 'low', 'g3_unmet', now(),
+                    now() + interval '1 day', %s, 0)
+            """,
+            (
+                uuid4(),
+                context.workspace.tenant_id,
+                context.supplier_ids[0],
+                window_start,
+                window_end,
+                Jsonb({"total": total, "components": {}, "weights": {}}),
+                f"pps-282-{uuid4().hex}",
+            ),
+        )
+        conn.commit()
+
+
+@pytest.mark.parametrize("v2_total", [None, "0.9000"])
+def test_offer_comparison_weighs_the_v1_scorecard_risk_only(
+    monkeypatch: pytest.MonkeyPatch, v2_total: str | None
+) -> None:
+    """PPS-282 (owner decision 2026-12-06): offer comparison weighs the v1 scorecard's risk, the
+    one the scorecard page shows. A later v2 recompute, with or without a total, doesn't replace
+    it."""
+    settings = settings_for_test_db(monkeypatch)
+    with committed_smart_context("pps-282-v1-only") as context:
+        supplier_id = context.supplier_ids[0]
+        for result in ("partially_delivered", "disputed", "disputed"):
+            _insert_purchase_record(context, result, Decimal("10.0000"))
+        v1 = SupplierIqService(settings).get_scorecard(
+            member=context.member, supplier_id=supplier_id
+        )
+
+        _v2_snapshot(context, total=v2_total)
+
+        assert _comparison_risk(context, supplier_id) == v1.risk_score.total
