@@ -42,11 +42,12 @@ class AuditWriter:
         against the caller's own claim, so pre-authentication and refused events can be recorded
         without putting an RLS bypass in the request path (research R4).
 
-        `bearer_token` is the CALLER's access token and must be supplied for any request-path
-        event belonging to a workspace. Omit it only for genuinely pre-authentication events
-        such as a failed sign-in, which have no tenant, and for server-side events (workers):
-        an event with a tenant but no token is written over DATABASE_URL, because the anon key
-        is not allowed to name a workspace.
+        An event that names a workspace is written over DATABASE_URL, the API's own connection,
+        with the actor the API verified. record_audit_event refuses one sent directly through the
+        Data API (PPS-279): several API paths read events back as receipts or state, so a
+        member's token must not be able to write one. `bearer_token` is therefore not used for a
+        workspace event. An event naming no workspace (a failed sign-in) still goes through the
+        anon key.
         """
         payload = {
             "tenant_id": str(event.tenant_id) if event.tenant_id else None,
@@ -60,7 +61,7 @@ class AuditWriter:
             "trace_id": event.trace_id or get_trace_id(),
         }
         try:
-            if bearer_token is None and payload["tenant_id"] is not None:
+            if payload["tenant_id"] is not None or bearer_token is not None:
                 self._record_server_side(payload)
             else:
                 self._client(bearer_token).rpc(
@@ -83,9 +84,9 @@ class AuditWriter:
             raise ServiceUnavailableError(details={"dependency": "audit_event"}) from exc
 
     def _record_server_side(self, payload: dict[str, object]) -> None:
-        # A workspace event with no caller token comes from a worker or other server-side code.
-        # The anon key can no longer name a workspace (migration 20261018000004), so these go
-        # over DATABASE_URL, the same trusted connection the workers already hold.
+        # Every workspace event: the anon key cannot name a workspace (20261018000004) and the
+        # Data API cannot record one (PPS-279), so these go over DATABASE_URL, the same trusted
+        # connection the workers already hold.
         with db.connect(self._settings.database_url.get_secret_value()) as conn:
             conn.execute(
                 "select record_audit_event(%s, %s::audit_outcome, %s::uuid, %s::uuid, %s, "

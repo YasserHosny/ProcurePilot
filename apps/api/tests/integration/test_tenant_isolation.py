@@ -5083,3 +5083,73 @@ def test_a_re_routed_approval_goes_to_the_requester_when_they_are_the_only_owner
         cur.execute("update membership set status = 'removed' where id = %s", (buyer,))
         assert _step(cur, step_id) == (alpha.membership_id, "owner_fallback", "pending")
         conn.rollback()
+
+
+# A workspace's audit events are recorded by the API, never directly through the Data API (PPS-279):
+# several API paths read events back as receipts or state, so a member's token must not be able to
+# write one. Database functions and triggers that record a fixed action still can.
+def _through_the_data_api(cur: psycopg.Cursor, claims: str | None) -> None:
+    """Become a PostgREST request: session user `authenticator`, then the token's role."""
+    cur.execute(
+        "do $$ begin create role authenticator noinherit login; "
+        "exception when duplicate_object then null; end $$"
+    )
+    cur.execute("grant anon, authenticated to authenticator")
+    cur.execute("set local session authorization authenticator")
+    cur.execute("set local role " + ("authenticated" if claims else "anon"))
+    cur.execute("select set_config('request.jwt.claims', %s, true)", (claims or "",))
+
+
+@pytest.mark.parametrize("names_the_workspace", [True, False])
+def test_a_workspace_event_cannot_be_recorded_through_the_data_api(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace], names_the_workspace: bool
+) -> None:
+    """Whether the call names the workspace or leaves it to the token's claim."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _through_the_data_api(cur, alpha.claims())
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="Data API"):
+            cur.execute(
+                "select record_audit_event('requests.group_approved', 'success'::audit_outcome, "
+                "%s, %s, null, %s::jsonb, null)",
+                (
+                    alpha.tenant_id if names_the_workspace else None,
+                    alpha.membership_id,
+                    '{"idempotency_key": "k"}',
+                ),
+            )
+        conn.rollback()
+
+
+def test_an_event_naming_no_workspace_is_still_recorded_through_the_data_api(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """Pre-sign-in events (a failed sign-in) come through the anon key."""
+    conn, _alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _through_the_data_api(cur, None)
+        cur.execute(
+            "select record_audit_event('auth.sign_in_failed', 'refused'::audit_outcome, "
+            "null, null, 'someone@example.test', null, null)"
+        )
+        assert cur.fetchone()[0] is not None
+        conn.rollback()
+
+
+def test_a_workspace_setting_changed_through_the_data_api_is_still_audited(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """The settings functions record a fixed action themselves; that call is allowed."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _through_the_data_api(cur, alpha.claims())
+        cur.execute("select set_tenant_default_locale('ar')")
+        cur.execute("reset role")
+        cur.execute("reset session authorization")
+        cur.execute(
+            "select count(*) from audit_event where tenant_id = %s "
+            "and action = 'tenant.default_locale_changed'",
+            (alpha.tenant_id,),
+        )
+        assert cur.fetchone()[0] == 1
+        conn.rollback()
