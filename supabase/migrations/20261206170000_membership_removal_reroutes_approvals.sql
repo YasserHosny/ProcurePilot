@@ -7,8 +7,9 @@
 --
 -- Every pending step assigned to the removed member, on a request that isn't closed (withdrawn,
 -- rejected, delivered), goes to the longest-standing active owner (oldest membership, then id; owner
--- decision 2026-12-06) with source owner_fallback, and is audited as
--- requests.approval_step_escalated, the remover as the actor, as the API recorded it. Security
+-- decision 2026-12-06), never the request's own requester while another owner remains (ADR-024),
+-- with source owner_fallback, and is audited as requests.approval_step_escalated, the remover as
+-- the actor, as the API recorded it. Security
 -- definer: approval_step_guard_client_write leaves server-side writers alone, and the audit row is
 -- written directly because record_audit_event refuses a member who has just removed themselves.
 -- It fires on any update that leaves the status removed, so retrying a removal re-routes steps an
@@ -21,26 +22,14 @@ security definer
 set search_path = pg_catalog, public
 as $$
 declare
-  fallback uuid;
   caller uuid := nullif(
     nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub', ''
   )::uuid;
   actor_id uuid;
   actor_mail text;
   step record;
+  fallback uuid;
 begin
-  select m.id into fallback
-    from public.membership m
-   where m.tenant_id = new.tenant_id
-     and m.role = 'owner'
-     and m.status = 'active'
-     and m.id <> new.id
-   order by m.created_at, m.id
-   limit 1;
-  if fallback is null then
-    return null;
-  end if;
-
   if caller is not null then
     select m.id, m.email into actor_id, actor_mail
       from public.membership m
@@ -48,18 +37,34 @@ begin
   end if;
 
   for step in
-    update public.approval_step s
-       set assigned_membership_id = fallback,
-           source = 'owner_fallback'
-      from public.purchase_request pr
+    select s.id, s.purchase_request_id, pr.requested_by_membership_id
+      from public.approval_step s
+      join public.purchase_request pr
+        on pr.tenant_id = s.tenant_id and pr.id = s.purchase_request_id
      where s.tenant_id = new.tenant_id
        and s.assigned_membership_id = new.id
        and s.status = 'pending'
-       and pr.tenant_id = s.tenant_id
-       and pr.id = s.purchase_request_id
        and pr.status::text not in ('withdrawn', 'rejected', 'delivered')
-    returning s.id, s.purchase_request_id
+       for update of s
   loop
+    -- The longest-standing active owner, the request's own requester last (ADR-024: a request
+    -- goes to its requester only when they are the only owner left).
+    select m.id into fallback
+      from public.membership m
+     where m.tenant_id = new.tenant_id
+       and m.role = 'owner'
+       and m.status = 'active'
+       and m.id <> new.id
+     order by (m.id = step.requested_by_membership_id), m.created_at, m.id
+     limit 1;
+    continue when fallback is null;
+
+    update public.approval_step
+       set assigned_membership_id = fallback,
+           source = 'owner_fallback'
+     where tenant_id = new.tenant_id and id = step.id and status = 'pending';
+    continue when not found;
+
     insert into public.audit_event (tenant_id, actor_membership_id, actor_email, action, target, outcome)
     values (
       new.tenant_id,

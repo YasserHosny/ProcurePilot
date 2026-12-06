@@ -1325,7 +1325,8 @@ own status; a pending step is otherwise changed only by an owner reassigning it 
 (`owner_fallback`); a decided step cannot be changed and no step can be deleted.
 Produced by `resolve_approver()` at submission time and never silently re-resolved; the one
 exception is member removal, which re-routes a still-`pending` step on a request that isn't closed
-to the longest-standing active owner (`source = 'owner_fallback'`, audited
+to the longest-standing active owner, never the request's requester while another owner remains
+(`source = 'owner_fallback'`, audited
 `requests.approval_step_escalated` with the remover as actor, FR-009). Since `20261206170000`
 (PPS-281) the trigger `membership_removal_reroutes_approvals` does this in the removal's own
 statement, so it also works when an owner removes themselves.

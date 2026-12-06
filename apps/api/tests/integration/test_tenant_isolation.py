@@ -4951,7 +4951,12 @@ def test_retrying_a_removal_orphans_cost_centres_left_unflagged(
 # statement (PPS-281): after an owner removes themselves, their token reaches nothing, so a later
 # step on it found nothing to re-route.
 def _pending_step_for(
-    cur: psycopg.Cursor, workspace: Workspace, assignee: UUID, *, request_status: str = "submitted"
+    cur: psycopg.Cursor,
+    workspace: Workspace,
+    assignee: UUID,
+    *,
+    request_status: str = "submitted",
+    requester: UUID | None = None,
 ) -> UUID:
     request_id, step_id = uuid4(), uuid4()
     cur.execute(
@@ -4962,7 +4967,7 @@ def _pending_step_for(
             request_id,
             workspace.tenant_id,
             workspace.branch_id,
-            workspace.membership_id,
+            requester or workspace.membership_id,
             request_status,
         ),
     )
@@ -5022,7 +5027,8 @@ def test_a_removed_members_approvals_go_to_the_longest_standing_owner(
         )
         _user, newer_owner, newer_claims = _member(cur, alpha, role="owner")
         _user, buyer, _claims = _member(cur, alpha, role="buyer")
-        step_id = _pending_step_for(cur, alpha, buyer)
+        _user, requester, _claims = _member(cur, alpha, role="buyer")
+        step_id = _pending_step_for(cur, alpha, buyer, requester=requester)
         _act_with_claims(cur, newer_claims)
         cur.execute("update membership set status = 'removed' where id = %s", (buyer,))
         assert _step(cur, step_id) == (alpha.membership_id, "owner_fallback", "pending")
@@ -5044,4 +5050,36 @@ def test_a_removal_leaves_closed_requests_and_other_members_approvals_alone(
         assert _step(cur, withdrawn) == (buyer, "threshold_match", "pending")
         assert _step(cur, others) == (other, "threshold_match", "pending")
         assert _escalations(cur, withdrawn) == [] and _escalations(cur, others) == []
+        conn.rollback()
+
+
+def test_a_re_routed_approval_skips_the_requester_while_another_owner_remains(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """ADR-024: a request is not routed to the member who submitted it."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        cur.execute(
+            "update membership set created_at = now() - interval '1 year' where id = %s",
+            (alpha.membership_id,),
+        )
+        _user, newer_owner, _claims = _member(cur, alpha, role="owner")
+        _user, buyer, _claims = _member(cur, alpha, role="buyer")
+        step_id = _pending_step_for(cur, alpha, buyer)  # requested by alpha's (oldest) owner
+        act_as(cur, alpha)
+        cur.execute("update membership set status = 'removed' where id = %s", (buyer,))
+        assert _step(cur, step_id) == (newer_owner, "owner_fallback", "pending")
+        conn.rollback()
+
+
+def test_a_re_routed_approval_goes_to_the_requester_when_they_are_the_only_owner(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _user, buyer, _claims = _member(cur, alpha, role="buyer")
+        step_id = _pending_step_for(cur, alpha, buyer)  # alpha's owner is the only owner
+        act_as(cur, alpha)
+        cur.execute("update membership set status = 'removed' where id = %s", (buyer,))
+        assert _step(cur, step_id) == (alpha.membership_id, "owner_fallback", "pending")
         conn.rollback()
