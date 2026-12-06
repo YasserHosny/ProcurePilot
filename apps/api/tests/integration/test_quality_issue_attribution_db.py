@@ -123,9 +123,8 @@ def test_an_incident_on_a_request_with_no_order_counts_against_none(
     assert _alert_incidents(case, quoted) == 0
 
 
-def _brief_incidents(case: OrderCase, supplier_id: UUID) -> set[UUID]:  # noqa: F811
-    """The incidents a negotiation brief's service-risk line counts (incidents ÷ completed
-    orders)."""
+def _brief_evidence(case: OrderCase, supplier_id: UUID) -> tuple[set[UUID], set[UUID]]:  # noqa: F811
+    """What a negotiation brief's service-risk rate counts: (incidents, completed orders)."""
     today = datetime.now(UTC).date()
     with _authenticated_db(case.savings._settings, case.member) as conn:
         evidence = load_service_risk_evidence(
@@ -134,13 +133,13 @@ def _brief_incidents(case: OrderCase, supplier_id: UUID) -> set[UUID]:  # noqa: 
             window_start=today - timedelta(days=180),
             window_end=today + timedelta(days=1),
         )
-    return set(evidence.quality_issue_ids)
+    return set(evidence.quality_issue_ids), set(evidence.completed_order_ids)
 
 
 def _mark_received(order_id: UUID) -> None:
     """Move the order to received as the table owner (a fixture; receipts go through the API)."""
     with db.connect(TEST_DATABASE_URL or "") as conn:
-        conn.execute("set session_replication_role = replica")
+        conn.execute("set local session_replication_role = replica")
         conn.execute("update purchase_order set status = 'received' where id = %s", (order_id,))
         conn.commit()
 
@@ -157,8 +156,38 @@ def test_a_negotiation_brief_counts_an_incident_only_once_its_order_is_completed
     incident = _report_incident(case)
 
     assert incident in _scorecard_incidents(case, fulfilling)
-    assert incident not in _brief_incidents(case, fulfilling)
+    assert _brief_evidence(case, fulfilling) == (set(), set())
 
     _mark_received(order_id)
 
-    assert incident in _brief_incidents(case, fulfilling)
+    assert _brief_evidence(case, fulfilling) == ({incident}, {order_id})
+
+
+def test_a_negotiation_brief_windows_by_order_date(case: OrderCase) -> None:  # noqa: F811
+    """Review F3: an order placed before the window is out of the brief's rate with its incident,
+    even when the incident is reported inside it (the scorecard windows by report date)."""
+    _quoted, fulfilling = case.context.supplier_ids
+    case.payload = case.payload.model_copy(
+        update={"order_date": date.today() - timedelta(days=200)}
+    )
+    _mark_received(_order_from(case, fulfilling))
+    incident = _report_incident(case)
+
+    assert incident in _scorecard_incidents(case, fulfilling)
+    assert _brief_evidence(case, fulfilling) == (set(), set())
+
+
+def test_a_cancelled_order_from_another_supplier_does_not_split_the_brief(
+    case: OrderCase,  # noqa: F811
+) -> None:
+    """Review F2: a cancelled order doesn't make the request split, so the replacement's
+    supplier is still charged with the incident, as the scorecard and alert do (PPS-277)."""
+    cancelled, fulfilling = case.context.supplier_ids
+    _room_for_orders(case, 10)
+    case.payload = case.payload.model_copy(update={"order_date": date.today()})
+    case.cancel(_order_from(case, cancelled))
+    replacement = _order_from(case, fulfilling)
+    _mark_received(replacement)
+    incident = _report_incident(case)
+
+    assert _brief_evidence(case, fulfilling) == ({incident}, {replacement})
