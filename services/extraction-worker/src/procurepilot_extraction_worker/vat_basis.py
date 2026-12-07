@@ -14,7 +14,7 @@ class VatBasis:
 
 
 _NORMALISE = str.maketrans("٠١٢٣٤٥٦٧٨٩٪", "0123456789%")
-_TOTAL = r"(?P<total>(?:الإجمالي|الاجمالي|المجموع|(?:grand\s+)?total)\s+)?"
+_TOTAL = r"(?P<total>(?:الإجمالي|الاجمالي|المجموع|(?:grand\s+)?total)\s*[:：]?\s+)?"
 _RATE = r"\(?(?P<percent>\d+(?:[.,]\d+)?)\s*%\)?"
 _STATEMENT = re.compile(
     rf"(?<!\w){_TOTAL}"
@@ -27,8 +27,11 @@ _STATEMENT = re.compile(
 )
 # A statement right after a negation ("do not include", "not incl.", «غير شامل») is not evidence.
 _NEGATED = re.compile(
-    r"(?:\bnot|n't|\bnon|\bwithout|(?<!\w)غير|(?<!\w)لا)[\s-]*(?:\w+\s+)?$", re.IGNORECASE
+    r"(?:\bnot|n['’]t|\bnon|\bwithout|(?<!\w)غير|(?<!\w)لا)[\s-]*(?:\w+\s+)?$", re.IGNORECASE
 )
+_CLAUSE_BREAK = re.compile(r"[\n.;!?:：]")
+# A statement with no subject of its own ("including 15% VAT") counts only at a clause start.
+_SUBJECTLESS = re.compile(r"(?:including|include|incl)\b", re.IGNORECASE)
 # PPS-289: English quotes often print the rate before "VAT" ("All prices include 14% VAT").
 _STATEMENT_RATE_FIRST = re.compile(
     rf"(?<!\w){_TOTAL}(?:(?:all\s+)?prices?\s+)?(?:including|include|incl\.?)\s+{_RATE}\s*VAT(?!\w)",
@@ -46,7 +49,12 @@ def detect_vat_basis(
         key=lambda match: match.start(),
     )
     for match in matches:
-        if _NEGATED.search(normalised[max(0, match.start() - 20) : match.start()]):
+        # Only the statement's own clause counts: text since the last line or sentence break.
+        clause = _CLAUSE_BREAK.split(normalised[max(0, match.start() - 40) : match.start()])[-1]
+        if _NEGATED.search(clause):
+            continue
+        if _SUBJECTLESS.match(match.group(0)) and clause.strip():
+            # "Shipping including 15% VAT" is about shipping, not the quoted prices.
             continue
         rate = Decimal(match["percent"].replace(",", ".")) / 100
         if not 0 <= rate < 1:

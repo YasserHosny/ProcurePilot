@@ -111,3 +111,39 @@ def test_arabic_negation_words_count_only_as_whole_words() -> None:
     assert result is not None
     assert result.prices_include_vat is True
     assert result.rate == Decimal("0.15")
+
+
+def test_a_negation_on_another_line_does_not_cancel_a_statement() -> None:
+    from procurepilot_extraction_worker.vat_basis import detect_vat_basis
+
+    result = detect_vat_basis(
+        "Delivery without charge\nPrices include VAT 15%", line_sum=None, stated_total=None
+    )
+
+    assert result is not None
+    assert result.prices_include_vat is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Prices don’t include 15% VAT",
+        # A subject-less statement that follows another subject is about that subject.
+        "Product prices exclude VAT. Shipping including 15% VAT",
+    ],
+)
+def test_statements_about_something_else_are_not_price_evidence(text: str) -> None:
+    from procurepilot_extraction_worker.vat_basis import detect_vat_basis
+
+    assert detect_vat_basis(text, line_sum=None, stated_total=None) is None
+
+
+def test_a_total_label_with_a_colon_still_needs_arithmetic() -> None:
+    from procurepilot_extraction_worker.vat_basis import detect_vat_basis
+
+    result = detect_vat_basis(
+        "Total: including 15% VAT", line_sum=Decimal("100"), stated_total=Decimal("115")
+    )
+
+    assert result is not None
+    assert result.prices_include_vat is False
