@@ -16,6 +16,7 @@ from procurepilot_extraction_worker.currency import (
     _OTHER_MARKER,
     _SAR_MARKER,
     _adjacent_to_number,
+    adjacent_currency_codes,
     detect_currency,
     labelled_currencies,
     parse_localised_decimal,
@@ -157,7 +158,10 @@ class AzureDocumentIntelligenceProvider:
             ).result()
             table_result = _parse_invoice_result(layout, "prebuilt-layout:2024-11-30")
             if table_result.expected_line_count is not None:
-                return _merge_headers(parsed, table_result, invoice_total=parsed.stated_total)
+                merged = _merge_headers(parsed, table_result, invoice_total=parsed.stated_total)
+                if "currency_conflict" in parsed.warnings:
+                    return _with_currency_conflict(merged)
+                return merged
             return parsed
         except Exception as exc:
             raise ExtractionProviderError(f"Azure DI analysis failed: {exc}") from exc
@@ -197,11 +201,15 @@ def _parse_invoice_fields(result: object, model_version: str) -> ExtractionResul
     currency_text = _all_document_text(result)
     currency, currency_conflict = _infer_currency_state(fields)
     declared = labelled_currencies(currency_text)
-    # PPS-287: a "Currency:" label that disagrees with the invoice's own evidence is mixed, and
-    # stays so after the layout table (which sees only the label) is merged in below.
-    label_conflict = bool(declared) and currency is not None and declared != {currency}
-    if label_conflict:
-        currency_conflict = True
+    if currency is not None:
+        # PPS-287: the invoice fields' currency must agree with a "Currency:" label and with any
+        # currency printed beside an amount; otherwise the document is mixed.
+        printed = adjacent_currency_codes(currency_text)
+        if (declared and declared != {currency}) or (printed and printed != {currency}):
+            currency_conflict = True
+    # A layout table sees only the label and would settle on it: with a label in play, an invoice
+    # conflict must survive both merges (same response below, separate layout in extract()).
+    label_conflict = bool(declared) and currency_conflict
     if currency_conflict or _has_currency_conflict(currency_text):
         currency = None
     else:
@@ -256,7 +264,7 @@ def _parse_invoice_fields(result: object, model_version: str) -> ExtractionResul
             table_result,
             invoice_total=stated_total,
         )
-        return _without_currency(merged) if label_conflict else merged
+        return _with_currency_conflict(merged) if label_conflict else merged
     if items_field:
         item_list = _get(items_field, "value_array", []) or []
         for idx, item in enumerate(item_list, start=1):
@@ -264,7 +272,7 @@ def _parse_invoice_fields(result: object, model_version: str) -> ExtractionResul
             line = _parse_line_item(idx, item_fields, currency)
             lines.append(line)
 
-    return ExtractionResult(
+    parsed = ExtractionResult(
         method="azure_di",
         model_version=model_version,
         header=header,
@@ -272,6 +280,7 @@ def _parse_invoice_fields(result: object, model_version: str) -> ExtractionResul
         stated_total=stated_total,
         cost_usd=0.0,
     )
+    return _with_currency_conflict(parsed) if label_conflict else parsed
 
 
 def _parse_line_table(result: object, model_version: str) -> ExtractionResult | None:
@@ -741,8 +750,9 @@ def _has_currency_conflict(text: str) -> bool:
 _STORABLE_CURRENCIES = frozenset({"EGP", "SAR", "EUR", "USD", "GBP", "AED"})
 
 
-def _without_currency(result: ExtractionResult) -> ExtractionResult:
-    """The same result with every currency cleared: mixed evidence is never resolved (FR-011)."""
+def _with_currency_conflict(result: ExtractionResult) -> ExtractionResult:
+    """The same result with every currency cleared and marked `currency_conflict`, so a later
+    merge with a layout table cannot settle it again: mixed evidence is never resolved (FR-011)."""
     from dataclasses import replace
 
     def cleared(field: ExtractedField) -> ExtractedField:
@@ -756,7 +766,12 @@ def _without_currency(result: ExtractionResult) -> ExtractionResult:
         for line in result.lines
     ]
     stated_total = cleared(result.stated_total) if result.stated_total is not None else None
-    return replace(result, header=header, lines=lines, stated_total=stated_total)
+    warnings = (
+        result.warnings
+        if "currency_conflict" in result.warnings
+        else (*result.warnings, "currency_conflict")
+    )
+    return replace(result, header=header, lines=lines, stated_total=stated_total, warnings=warnings)
 
 
 def _merge_headers(

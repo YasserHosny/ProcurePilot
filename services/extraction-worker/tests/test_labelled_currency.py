@@ -7,7 +7,12 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from procurepilot_extraction_worker.azure_di import _parse_invoice_result
+from procurepilot_extraction_worker.azure_di import (
+    AzureDocumentIntelligenceProvider,
+    _parse_invoice_result,
+)
+from procurepilot_extraction_worker.settings import WorkerSettings
+from procurepilot_extraction_worker.structured_parse import parse_structured_content
 
 
 def _layout(declaration: str, price: str, amount: str) -> dict:
@@ -145,3 +150,112 @@ def test_unsupported_azure_currency_code_leaves_the_currency_unresolved() -> Non
 
     assert "currency" not in result.header
     assert result.stated_total.value["currency"] is None
+
+
+def _invoice_document(content: str, total: NS) -> dict:
+    return {
+        "content": content,
+        "paragraphs": [],
+        "pages": [],
+        "tables": [],
+        "documents": [NS(fields={"InvoiceTotal": total})],
+    }
+
+
+def test_unsupported_invoice_code_with_a_declaration_stays_unresolved_after_the_table_merge() -> (
+    None
+):
+    layout = _layout("Currency: EGP", "141.22", "35,305.00")
+    layout["documents"] = [
+        NS(
+            fields={
+                "InvoiceTotal": NS(
+                    content="35,305.00",
+                    confidence=0.9,
+                    value_currency=NS(amount=35305.0, currency_code="CHF"),
+                )
+            }
+        )
+    ]
+
+    result = _parse_invoice_result(layout, "invoice:test")
+
+    assert "currency" not in result.header
+    assert result.lines[0].fields["unit_price"].value["currency"] is None
+
+
+def test_invoice_conflict_survives_a_separate_layout_response() -> None:
+    invoice = _invoice_document(
+        "Ramses Components\nCurrency: EGP\n",
+        NS(
+            content="35,305.00",
+            confidence=0.9,
+            value_currency=NS(amount=35305.0, currency_code="SAR"),
+        ),
+    )
+    layout = _layout("Currency: EGP", "141.22", "35,305.00")
+
+    class Poller:
+        def __init__(self, payload: dict) -> None:
+            self.payload = payload
+
+        def result(self) -> dict:
+            return self.payload
+
+    class FakeClient:
+        def begin_analyze_document(self, model: str, request: object) -> Poller:
+            return Poller(invoice if model == "prebuilt-invoice" else layout)
+
+    result = AzureDocumentIntelligenceProvider(
+        WorkerSettings("", "", ""), client=FakeClient()
+    ).extract(
+        document_id="doc", mime_type="application/pdf", storage_path="unused", document_bytes=b"x"
+    )
+
+    assert "currency" not in result.header
+    assert result.lines[0].fields["unit_price"].value["currency"] is None
+
+
+def test_a_marker_printed_beside_an_amount_overrules_label_and_metadata_agreeing() -> None:
+    result = _parse_invoice_result(
+        _invoice_document(
+            "Currency: EGP\nTotal $100.00\n",
+            NS(
+                content="100.00",
+                confidence=0.9,
+                value_currency=NS(amount=100.0, currency_code="EGP"),
+            ),
+        ),
+        "invoice:test",
+    )
+
+    assert "currency" not in result.header
+
+
+def test_a_usd_declaration_agrees_with_a_dollar_invoice_total() -> None:
+    result = _parse_invoice_result(
+        _invoice_document("Currency: USD\n", NS(content="$100.00", confidence=0.9)), "invoice:test"
+    )
+
+    assert result.header["currency"].value == "USD"
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    ["Currency: EGP (CHF)", "العملة: جنيه إسترليني", "العملة: جنيه استرليني"],
+)
+def test_declarations_naming_another_currency_leave_bare_amounts_unresolved(
+    declaration: str,
+) -> None:
+    result = _parse_invoice_result(_layout(declaration, "141.22", "35,305.00"), "layout:test")
+
+    assert "currency" not in result.header
+    assert result.lines[0].fields["unit_price"].value["currency"] is None
+
+
+def test_a_product_description_in_a_structured_upload_is_not_a_currency_declaration() -> None:
+    csv = b'product,quantity,unit_price\n"Coin sorter (display currency: EGP)",1,100.00\n'
+
+    result = parse_structured_content(csv, mime_type="text/csv")
+
+    assert result.lines[0].fields["unit_price"].value["currency"] is None
