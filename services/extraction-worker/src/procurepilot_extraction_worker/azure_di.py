@@ -86,6 +86,30 @@ _PACK_UNITS = {
 }
 
 
+# PPS-290: count packs. A container word alone never gives a size; only a printed count does.
+_COUNT = r"(?P<count>\d{1,3}(?:[,٬]\d{3})+|\d+)"
+_PIECE = r"(?:pcs|pc|pieces?|units?|ea|each|قطع[ةه]?)"
+# After «of N» only a count noun may follow: «box of 1,000 kg» or «box of 2 dozen» is not N pieces.
+_COUNT_NOUN = rf"(?:{_PIECE}|rolls?|reams?|sheets?|sachets?|bottles?|cans?|packets?|tubes?|bags?)"
+_COUNT_OF_RE = re.compile(rf"(?:[^\W\d_]+\s+)+of\s+{_COUNT}(?:\s+{_COUNT_NOUN})?")
+_COUNT_PIECES_RE = re.compile(rf"(?:[^\W\d_]+\s+)*{_COUNT}\s*{_PIECE}")
+_PIECE_ALONE_RE = re.compile(_PIECE)
+# quotation_line.unit_size is numeric(18, 6): a larger count would fail the whole quotation write.
+_MAX_COUNT = Decimal("999999999")
+
+
+def _parse_count_pack(text: str) -> ParsedPack | None:
+    if _PIECE_ALONE_RE.fullmatch(text):
+        return ParsedPack(1, Decimal(1), "each")
+    match = _COUNT_OF_RE.fullmatch(text) or _COUNT_PIECES_RE.fullmatch(text)
+    if match is None:
+        return None
+    count = parse_localised_decimal(match["count"].replace(",", "").replace("٬", ""))
+    if count <= 0 or count > _MAX_COUNT or count != count.to_integral_value():
+        return None
+    return ParsedPack(1, count, "each")
+
+
 class ParsedPack(NamedTuple):
     pack_count: int
     unit_size: Decimal
@@ -93,13 +117,13 @@ class ParsedPack(NamedTuple):
 
 
 def parse_pack_text(text: str) -> ParsedPack | None:
-    """Parse a printed size or count × size, in base units (grams to kg, millilitres to L)."""
-    match = _PACK_TEXT_RE.fullmatch(_normalise_header(text).strip())
-    if match is None:
-        return None
-    unit = _PACK_UNITS.get(match["unit"])
-    if unit is None:
-        return None
+    """Parse a printed size or count × size, in base units (grams to kg, millilitres to L), or a
+    count pack ("reel of 5,000") as that many pieces ("each")."""
+    normalised = _normalise_header(text).strip()
+    match = _PACK_TEXT_RE.fullmatch(normalised)
+    unit = _PACK_UNITS.get(match["unit"]) if match is not None else None
+    if match is None or unit is None:
+        return _parse_count_pack(normalised)
     count = int(match["count"]) if match["count"] is not None else 1
     size = parse_localised_decimal(match["size"])
     if count <= 0 or size <= 0:
