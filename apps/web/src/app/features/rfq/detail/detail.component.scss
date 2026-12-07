@@ -31,6 +31,9 @@
 .breadcrumb-current {
   color: var(--pp-text-muted);
   font-weight: 500;
+  // The RFQ is named by its first product (PPS-248): a long unbroken name wraps, not overflows.
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
 }
 
 .page-header {

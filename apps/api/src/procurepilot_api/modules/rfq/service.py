@@ -65,21 +65,17 @@ _EFFECTIVE_STATUS_SQL = (
 )
 
 # PPS-249: a converted RFQ stays converted (ADR-023); this says every request it became, for a
-# split the whole group, has since been withdrawn.
+# split the whole group, has since been withdrawn. NULL when the caller can see none of them: a
+# buyer scoped to another branch reads the RFQ but not its request, so can't be told either way.
+# Visibility is all or nothing, since every request of a split shares one branch and requester.
 _REQUEST_WITHDRAWN_SQL = """(
-    r.status = 'converted'
-    AND EXISTS (
-        SELECT 1 FROM purchase_request pr
+    CASE WHEN r.status <> 'converted' THEN false ELSE (
+        SELECT CASE WHEN count(*) = 0 THEN NULL ELSE bool_and(pr.status = 'withdrawn') END
+        FROM purchase_request pr
         JOIN rfq_response resp ON resp.id = pr.source_rfq_response_id
         JOIN rfq_recipient rec ON rec.id = resp.rfq_recipient_id
         WHERE rec.tenant_id = r.tenant_id AND rec.rfq_id = r.id
-    )
-    AND NOT EXISTS (
-        SELECT 1 FROM purchase_request pr
-        JOIN rfq_response resp ON resp.id = pr.source_rfq_response_id
-        JOIN rfq_recipient rec ON rec.id = resp.rfq_recipient_id
-        WHERE rec.tenant_id = r.tenant_id AND rec.rfq_id = r.id AND pr.status <> 'withdrawn'
-    )
+    ) END
 )"""
 
 _LIST_SORT_SQL = {

@@ -265,8 +265,9 @@ class RfqSummary(BaseModel):
     item_summary: RfqItemSummary = Field(
         default_factory=lambda: RfqItemSummary(first_items=[], item_count=0)
     )
-    # PPS-249: converted, and every request it became has since been withdrawn.
-    request_withdrawn: bool = False
+    # PPS-249: converted, and every request it became has since been withdrawn. None when the
+    # caller can see none of those requests (a buyer scoped to another branch).
+    request_withdrawn: bool | None = False
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -286,7 +287,7 @@ class RfqList(BaseModel):
 class RfqDetail(BaseModel):
     converted_purchase_request_ids: list[UUID] = Field(default_factory=list)
     request_group_id: UUID | None = None
-    request_withdrawn: bool = False
+    request_withdrawn: bool | None = False
     rfq: Rfq
     lines: list[RfqLine]
     recipients: list[RfqRecipient]

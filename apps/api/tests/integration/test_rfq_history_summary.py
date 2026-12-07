@@ -14,6 +14,7 @@ import pytest
 from integration.catalogue_helpers import TEST_DATABASE_URL
 from integration.test_rfq_service_e2e import _member, _seed_rfq_and_responses, _seed_tenant
 from procurepilot_api.config import get_settings
+from procurepilot_api.modules.auth.jwt import MemberRole
 from procurepilot_api.modules.rfq.schemas import RfqDetail, RfqSummary
 from procurepilot_api.modules.rfq.service import RfqService
 
@@ -115,3 +116,53 @@ def test_an_rfq_with_no_request_is_never_reported_withdrawn() -> None:
 
     assert _summary(tenant_id, user_id, membership_id, rfq_id).request_withdrawn is False
     assert _detail(tenant_id, user_id, membership_id, rfq_id).request_withdrawn is False
+
+
+def test_a_buyer_who_cannot_see_the_request_is_told_nothing_either_way() -> None:
+    """A buyer scoped to another branch reads the RFQ but not its request (review F1)."""
+    with psycopg.connect(TEST_DATABASE_URL or "", prepare_threshold=None) as conn:
+        with conn.cursor() as cur:
+            tenant_id, user_id, membership_id = _seed_tenant(cur, email_suffix="scoped-withdrawn")
+            rfq_id, resp1_id, _r2, branch_id = _seed_rfq_and_responses(
+                cur, tenant_id, membership_id
+            )
+            (request_id,) = _convert(cur, tenant_id, membership_id, branch_id, [resp1_id])
+            cur.execute("update rfq set status = 'converted' where id = %s", (rfq_id,))
+            cur.execute(
+                "update purchase_request set status='withdrawn', withdrawn_at=now() where id=%s",
+                (request_id,),
+            )
+            buyer_user, buyer_membership, other_branch = uuid4(), uuid4(), uuid4()
+            cur.execute(
+                "insert into auth.users (id,email) values (%s,%s)",
+                (buyer_user, f"scoped-{buyer_user}@example.test"),
+            )
+            cur.execute(
+                "insert into membership (id,tenant_id,user_id,email,role) "
+                "values (%s,%s,%s,%s,'buyer')",
+                (buyer_membership, tenant_id, buyer_user, f"scoped-{buyer_user}@example.test"),
+            )
+            cur.execute(
+                "insert into branch (id, tenant_id, name) values (%s, %s, 'Other branch')",
+                (other_branch, tenant_id),
+            )
+            cur.execute(
+                "insert into branch_role_assignment (tenant_id, membership_id, branch_id) "
+                "values (%s, %s, %s)",
+                (tenant_id, buyer_membership, other_branch),
+            )
+        conn.commit()
+
+    assert _summary(tenant_id, user_id, membership_id, rfq_id).request_withdrawn is True
+    buyer = _member(tenant_id, buyer_user, buyer_membership).model_copy(
+        update={"role": MemberRole.buyer}
+    )
+    summary = next(
+        item
+        for item in RfqService(settings=get_settings()).list_rfqs(member=buyer).items
+        if item.id == rfq_id
+    )
+    assert summary.status == "converted"
+    assert summary.request_withdrawn is None
+    detail = RfqService(settings=get_settings()).get_detail(member=buyer, rfq_id=rfq_id)
+    assert detail.request_withdrawn is None

@@ -67,7 +67,7 @@ export interface RfqDetail {
   recipients: RfqRecipient[];
   converted_purchase_request_ids?: string[];
   request_group_id?: string | null;
-  request_withdrawn?: boolean;
+  request_withdrawn?: boolean | null;
 }
 
 export interface RfqCreatePayload {
@@ -187,7 +187,7 @@ export interface RfqSummary {
   /** PPS-248: the first line's product, in RFQ line order, and the number of lines. */
   item_summary?: RfqItemSummary;
   /** PPS-249: converted, and every request it became has since been withdrawn. */
-  request_withdrawn?: boolean;
+  request_withdrawn?: boolean | null;
 }
 
 export interface RfqItemSummary {
