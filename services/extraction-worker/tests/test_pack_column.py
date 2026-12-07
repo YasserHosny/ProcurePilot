@@ -58,6 +58,7 @@ PACK_FIELDS = {"pack_count", "unit_size", "pack_unit"}
         ("كرتونة 12 قطعة", 1, "12", "each"),
         ("12 قطعة", 1, "12", "each"),
         ("قطعة", 1, "1", "each"),
+        ("٥٬٠٠٠ قطعة", 1, "5000", "each"),
     ],
 )
 def test_parse_pack_text(text: str, count: int, size: str, unit: str) -> None:
@@ -93,6 +94,12 @@ def test_parse_pack_text(text: str, count: int, size: str, unit: str) -> None:
         "reel of 5,00",
         "1.5 pcs",
         "box",
+        # A measurement or a scaled quantity after «of N» is not a count of pieces.
+        "box of 1,000 kg",
+        "drum of 12 gal",
+        "box of 2 dozen",
+        # A count too large to store is left for review, not a failed quotation write.
+        "1,234,567,890,123 pcs",
     ],
 )
 def test_unrecognisable_pack_text(text: str) -> None:
