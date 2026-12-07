@@ -229,6 +229,22 @@ describe('OrderCreateComponent', () => {
     expect(productSelect.textContent).toContain('ISO1540DR — Digital Isolator');
   });
 
+  it('keeps the products already loaded when a later catalogue page fails (PPS-288)', () => {
+    fixture.destroy();
+    const first = { id: 'p1', tenant_name: 'Product 1', base_unit: 'each' } as import('../../../core/api/models').Product;
+    apiService.products.and.callFake((params?: { cursor?: string }) =>
+      params?.cursor === 'page-2'
+        ? throwError(() => new HttpErrorResponse({ status: 503 }))
+        : of({ items: [first], next_cursor: 'page-2' }),
+    );
+
+    fixture = TestBed.createComponent(OrderCreateComponent);
+    component = fixture.componentInstance;
+    fixture.detectChanges();
+
+    expect(component.products().map((p) => p.id)).toEqual(['p1']);
+  });
+
   it('pre-fills supplier (id + name) and next order number when source_request_id is present', () => {
     fixture.destroy();
     routeSnapshot.queryParamMap = convertToParamMap({ source_request_id: 'req-42' });
