@@ -35,7 +35,8 @@ describe('ShellComponent account menu', () => {
   const userRole = signal('buyer');
   const superseded = signal(false);
   const signedOutElsewhere = signal(false);
-  const switchedElsewhere = signal<string | null>(null);
+  // A plain value, not a signal: the real session reads it from localStorage, which isn't reactive.
+  let switchedElsewhere: string | null = null;
   let workspaceItems: { tenant_id: string; name: string; role: string; is_active: boolean }[] = [];
 
   beforeEach(async () => {
@@ -43,7 +44,7 @@ describe('ShellComponent account menu', () => {
     userRole.set('buyer');
     superseded.set(false);
     signedOutElsewhere.set(false);
-    switchedElsewhere.set(null);
+    switchedElsewhere = null;
     workspaceItems = [];
     localStorage.removeItem('pp.sidebar.collapsed');
 
@@ -55,7 +56,7 @@ describe('ShellComponent account menu', () => {
       signedOutElsewhere,
       signedOut: signal(false),
       workspaces: () => of({ items: workspaceItems }),
-      workspaceSwitchedElsewhere: () => switchedElsewhere(),
+      workspaceSwitchedElsewhere: () => switchedElsewhere,
       logout: jasmine.createSpy('logout'),
     };
     const i18n = {
@@ -119,12 +120,18 @@ describe('ShellComponent account menu', () => {
         { tenant_id: 't-qamar', name: 'Qamar Circuits', role: 'owner', is_active: true },
       ];
       fixture.componentInstance.loadWorkspaces();
-      switchedElsewhere.set('t-qamar');
+      switchedElsewhere = 't-qamar';
       superseded.set(true);
       fixture.detectChanges();
 
       expect(banner()?.textContent).toContain('You switched to Qamar Circuits in another tab.');
       expect(banner()?.querySelector('button')?.textContent?.trim()).toBe('Open Qamar Circuits');
+
+      // A second switch in the other tab: the banner follows what reload will open.
+      switchedElsewhere = 't-rawaq';
+      fixture.detectChanges();
+
+      expect(banner()?.querySelector('button')?.textContent?.trim()).toBe('Open مطاعم رواق');
     });
 
     it('says so when this browser was signed out in another tab', () => {

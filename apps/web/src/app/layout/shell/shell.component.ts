@@ -81,12 +81,16 @@ export class ShellComponent implements OnInit {
 
   readonly isMobile = signal(false);
   readonly workspaces = signal<WorkspaceSummary[]>([]);
-  /** The workspace this person switched to in another tab, when that is why this tab is locked. */
-  readonly switchedToWorkspace = computed(() => {
+  /**
+   * The workspace this person switched to in another tab, when that is why this tab is locked.
+   * A method, not a computed: the stored session it reads is in localStorage, which no signal
+   * tracks, so a second switch elsewhere must show on the next change detection.
+   */
+  switchedToWorkspace(): string | null {
     if (!this.superseded()) return null;
     const tenantId = this.session.workspaceSwitchedElsewhere();
     return tenantId ? (this.workspaces().find((ws) => ws.tenant_id === tenantId)?.name ?? null) : null;
-  });
+  }
   readonly isSwitchingWorkspace = signal<boolean>(false);
   private readonly elementRef = inject(ElementRef<HTMLElement>);
 
