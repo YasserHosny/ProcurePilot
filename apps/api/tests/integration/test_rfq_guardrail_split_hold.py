@@ -217,3 +217,55 @@ def test_a_new_guardrail_holds_at_one_percent_and_null_turns_it_off() -> None:
         payload=GuardrailUpdateInput.model_validate({"enabled": False}),
     )
     assert unchanged.split_hold_threshold_pct is None
+
+
+def test_no_hold_when_the_split_would_be_refused_for_one_supplier() -> None:
+    """Both replies from one supplier: «Split between suppliers» refuses, so nothing holds (F1)."""
+    ids = _rfq_with_a_cheaper_split()
+    with _connect() as conn:
+        # Supplier 2's own send failed, so the guardrail doesn't wait for them (PPS-244).
+        conn.execute(
+            "update rfq_recipient set status = 'failed', failure_reason = 'delivery_error'"
+            " where id = (select rfq_recipient_id from rfq_response where id = %s)",
+            (ids["resp2_id"],),
+        )
+        conn.execute(
+            "update rfq_response set rfq_recipient_id ="
+            " (select rfq_recipient_id from rfq_response where id = %s) where id = %s",
+            (ids["resp1_id"], ids["resp2_id"]),
+        )
+    snapshot = _snapshot(ids)
+    assert snapshot is not None
+    assert snapshot.split_holds == {}
+    assert snapshot.decisions[ids["guardrail_id"]].fired is True
+
+
+def test_no_hold_when_the_split_would_be_refused_for_mixed_currencies() -> None:
+    """A reply priced partly in another currency: the split refuses it, so nothing holds (F2)."""
+    ids = _rfq_with_a_cheaper_split()
+    with _connect() as conn:
+        conn.execute(
+            "update quotation_line set unit_price_currency = 'USD' where id = %s", (ids["ql2_b"],)
+        )
+    snapshot = _snapshot(ids)
+    assert snapshot is not None
+    assert snapshot.split_holds == {}
+
+
+def test_a_hold_on_one_of_two_matching_guardrails_keeps_them_ambiguous() -> None:
+    """Two guardrails pick the same reply; only one would hold. Holding it would leave the other
+    firing alone, and the worker would prepare a draft the tie left to the buyer (F4)."""
+    ids = _rfq_with_a_cheaper_split(threshold="0.9000")
+    with _connect() as conn:
+        conn.execute(
+            "insert into auto_preparation_guardrail (tenant_id,created_by_membership_id,"
+            "default_branch_id,max_order_value_amount,max_order_value_currency,"
+            "min_response_count,max_price_variance_pct,enabled,split_hold_threshold_pct,created_at)"
+            " select tenant_id,created_by_membership_id,default_branch_id,100000,'GBP',1,1,true,"
+            "0.0100,created_at from auto_preparation_guardrail where id = %s",
+            (ids["guardrail_id"],),
+        )
+    snapshot = _snapshot(ids)
+    assert snapshot is not None
+    assert snapshot.split_holds == {}
+    assert [d.fired for d in snapshot.decisions.values()] == [True, True]

@@ -345,14 +345,18 @@
   in review; the cutoff applies only to suppliers who never replied.
 - **Amended 2026-12-07 (PPS-148, built):** `auto_preparation_guardrail.split_hold_threshold_pct`
   (`numeric(5,4)`, default `0.0100`, null is off; existing guardrails take the default) is the threshold.
-  Only when a guardrail would fire does the evaluation price the split: each RFQ product at its lowest
-  landed cost across the active replies (`rfq_landed_costs`, the query the Responses grid reads, moved to
+  Only when exactly one guardrail would fire (two are ambiguous and neither prepares, so holding one
+  would let the other fire alone) does the evaluation price the split: each RFQ product at its lowest
+  landed cost across the replies «Split between suppliers» would use (`rfq_split_inputs`: the latest
+  reviewed, fully matched reply per supplier; no hold when it would refuse, e.g. one supplier or mixed
+  currencies), from `rfq_landed_costs` (the query the Responses grid reads, moved to
   `modules/rfq/landed_costs.py`), against the winning reply's own landed total. A saving strictly above
   the threshold's share of that total holds the guardrail with reason `split_cheaper`; Responses shows
-  the saving and its share on the reply («Held: splitting between suppliers saves SAR 123 (72.4%)…») and
+  the saving and its share on the reply («Held: splitting between suppliers saves SAR 123 (72.4%) over this reply.») and
   a note above «Split between suppliers». No hold when supplier terms apply to any reply, the winner
   lacks a landed cost on a product, or the landed costs are in more than one currency: the comparison
-  would be unreliable, so the guardrail fires as before. A held RFQ stays open until a person splits or
+  would be unreliable, so the guardrail fires as before. The split's own optimiser prices from each
+  supplier's latest offer, so its result can differ slightly from the hold's reply-level estimate. A held RFQ stays open until a person splits or
   prepares it; nothing re-fires it on its own.
 
 ## ADR-020 — Quantities and Estimates Are in the Purchasing Unit (Pack), Not the Base Unit
