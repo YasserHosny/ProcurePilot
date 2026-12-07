@@ -11,6 +11,7 @@
     "db:check-privileges": "uv run --project apps/api python apps/api/scripts/check_privileges.py",
     "db:seed": "uv run --project apps/api python apps/api/scripts/seed.py",
     "db:invite-member": "uv run --project apps/api python apps/api/scripts/invite_member.py",
+    "db:set-workspace-plan": "uv run --project apps/api python apps/api/scripts/set_workspace_plan.py",
     "test:api": "uv run --project apps/api pytest",
     "test:web": "pnpm --filter web test",
     "test:e2e": "pnpm --filter web test:e2e",
