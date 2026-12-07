@@ -67,6 +67,7 @@ export interface RfqDetail {
   recipients: RfqRecipient[];
   converted_purchase_request_ids?: string[];
   request_group_id?: string | null;
+  request_withdrawn?: boolean | null;
 }
 
 export interface RfqCreatePayload {
@@ -183,6 +184,15 @@ export interface RfqSummary {
   converted_purchase_request_id: string | null;
   converted_purchase_request_ids?: string[];
   request_group_id?: string | null;
+  /** PPS-248: the first line's product, in RFQ line order, and the number of lines. */
+  item_summary?: RfqItemSummary;
+  /** PPS-249: converted, and every request it became has since been withdrawn. */
+  request_withdrawn?: boolean | null;
+}
+
+export interface RfqItemSummary {
+  first_items: string[];
+  item_count: number;
 }
 
 export interface RfqList {
@@ -209,7 +219,7 @@ export interface LinkableRfq {
   sent_at: string | null;
   needed_by_date: string;
   effective_status: 'sent' | 'responded' | 'expired';
-  item_summary: { first_items: string[]; item_count: number };
+  item_summary: RfqItemSummary;
   supplier_is_recipient: boolean;
   supplier_has_reply: boolean;
   /** At most one per list: the only RFQ where the supplier is a recipient with no reply yet. */

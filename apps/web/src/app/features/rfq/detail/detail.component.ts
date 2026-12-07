@@ -19,6 +19,7 @@ import { FormatService } from '../../../core/format/format.service';
 import { ApiService } from '../../../core/api/api.service';
 import { SessionService } from '../../../core/auth/session.service';
 import { REPLY_CAPTURE_OFF_WARNING, RfqReplyCapture } from '../reply-capture';
+import { rfqItemsLabel } from '../rfq-items';
 import { CatalogueConfirmDialogComponent, ConfirmDialogData } from '../../catalogue/confirm-dialog/confirm-dialog.component';
 import { CompareComponent } from '../compare/compare.component';
 import { isDateInPast } from '../history/history.component';
@@ -258,19 +259,22 @@ export class DetailComponent implements OnInit {
     return sentDates[0] ?? null;
   }
 
+  /** Names the RFQ by its items, as RFQ History does (PPS-248), else «RFQ». */
   breadcrumbText(): string {
     const detail = this.rfqDetail();
     if (!detail) return '';
+    const rfq = rfqItemsLabel(detail.lines[0]?.product_name, detail.lines.length, this.translate, this.formatService)
+      || this.translate.instant('rfq.detail.breadcrumbRfq');
     const sentAt = this.latestSentAt();
     if (sentAt) {
       const datePart = this.formatDate(sentAt);
       const timePart = this.formatTime(sentAt);
-      return this.translate.instant('rfq.detail.breadcrumbRfqSent', { date: datePart, time: timePart });
+      return this.translate.instant('rfq.detail.breadcrumbRfqSent', { rfq, date: datePart, time: timePart });
     }
     if (detail.rfq.status === 'cancelled') {
-      return this.translate.instant('rfq.detail.breadcrumbRfqCancelled');
+      return this.translate.instant('rfq.detail.breadcrumbRfqCancelled', { rfq });
     }
-    return this.translate.instant('rfq.detail.breadcrumbRfqDraft');
+    return this.translate.instant('rfq.detail.breadcrumbRfqDraft', { rfq });
   }
 
   formatQuantity(value: string | number): string {
