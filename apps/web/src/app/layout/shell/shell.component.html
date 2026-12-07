@@ -51,6 +51,8 @@
     <mat-menu #workspaceMenu="matMenu" xPosition="before">
       <div class="menu-header">
         <span class="menu-user-email">{{ 'shell.workspaceListTitle' | translate }}</span>
+        <!-- PPS-292: the active workspace is per person, not per tab. -->
+        <p class="workspace-switch-note">{{ 'shell.workspaceSwitchNote' | translate }}</p>
       </div>
 
       @for (ws of workspaces(); track ws.tenant_id) {
@@ -234,9 +236,17 @@
       @if (superseded()) {
         <div class="session-superseded" role="alert" data-testid="session-superseded">
           <mat-icon aria-hidden="true">sync_problem</mat-icon>
-          <p>{{ (signedOutElsewhere() ? 'shell.signedOutElsewhere' : signedOut() ? 'shell.signedOut' : 'shell.sessionSuperseded') | translate }}</p>
+          @if (switchedToWorkspace(); as name) {
+            <p>{{ 'shell.workspaceSwitchedElsewhere' | translate: { name } }}</p>
+          } @else {
+            <p>{{ (signedOutElsewhere() ? 'shell.signedOutElsewhere' : signedOut() ? 'shell.signedOut' : 'shell.sessionSuperseded') | translate }}</p>
+          }
           <button mat-flat-button color="primary" type="button" (click)="reload()">
-            {{ 'shell.reload' | translate }}
+            @if (switchedToWorkspace(); as name) {
+              {{ 'shell.openWorkspace' | translate: { name } }}
+            } @else {
+              {{ 'shell.reload' | translate }}
+            }
           </button>
         </div>
       }

@@ -51,3 +51,7 @@ _Avoid_: admin, super-user, staff role
 **Demo workspace**:
 A hosted workspace we run for demos and recordings, marked by `tenant.is_demo`. Its feedback is tagged demo so triage keeps it apart from pilot feedback.
 _Avoid_: test tenant, sandbox
+
+**Active workspace**:
+The one workspace a person is working in, across all their tabs and devices: switching in one tab switches every other on its next token refresh (owner decision, PPS-292). A person in several workspaces sees one at a time.
+_Avoid_: current tenant, tab workspace
