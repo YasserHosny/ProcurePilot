@@ -17,6 +17,8 @@ from procurepilot_extraction_worker.currency import (
     _SAR_MARKER,
     _adjacent_to_number,
     detect_currency,
+    has_currency_evidence,
+    labelled_currencies,
     parse_localised_decimal,
 )
 from procurepilot_extraction_worker.models import (
@@ -171,9 +173,14 @@ def _parse_invoice_result(result: object, model_version: str) -> ExtractionResul
         for table in (_get(result, "tables", []) or [])
         for cell in (_get(table, "cells", []) or [])
     )
-    return replace(
-        _parse_invoice_fields(result, model_version), source_text=text + "\n" + cell_text
-    )
+    parsed = _parse_invoice_fields(result, model_version)
+    source_text = text + "\n" + cell_text
+    warnings = parsed.warnings
+    if "currency" not in parsed.header and has_currency_evidence(source_text):
+        # PPS-287: the document printed currencies that could not be settled on one. Its amounts
+        # must not inherit a currency a reviewer picks later, unlike a quote printed bare.
+        warnings = (*warnings, "currency_conflict")
+    return replace(parsed, source_text=source_text, warnings=warnings)
 
 
 def _parse_invoice_fields(result: object, model_version: str) -> ExtractionResult:
@@ -195,6 +202,10 @@ def _parse_invoice_fields(result: object, model_version: str) -> ExtractionResul
 
     currency_text = _all_document_text(result)
     currency, currency_conflict = _infer_currency_state(fields)
+    declared = labelled_currencies(currency_text)
+    if declared and currency is not None and declared != {currency}:
+        # PPS-287: a "Currency:" label that disagrees with the invoice's own evidence is mixed.
+        currency_conflict = True
     if currency_conflict or _has_currency_conflict(currency_text):
         currency = None
     else:
@@ -908,9 +919,13 @@ def _infer_currency_state(fields: dict[str, Any]) -> tuple[str | None, bool]:
         field = fields.get(name)
         if field is None:
             continue
-        cur = _get(field, "currency_code")
-        if cur:
-            codes.add(str(cur).upper())
+        # Azure reports a currency field's code either on the field or nested in value_currency.
+        for cur in (
+            _get(field, "currency_code"),
+            _get(_get(field, "value_currency"), "currency_code"),
+        ):
+            if cur:
+                codes.add(str(cur).upper())
         content = _get(field, "content", "") or ""
         for code, marker in (("GBP", "£"), ("USD", "$"), ("EUR", "€")):
             if marker in content or code in content.upper():

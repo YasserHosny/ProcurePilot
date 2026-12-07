@@ -321,60 +321,84 @@ def test_missing_currency_blocks_confirmation(
         assert exc_info.value.details["reason"] == "currency_unresolved"
 
 
+class _QuietAuditWriter:
+    def record(self, event: AuditEventCreate, bearer_token: str | None = None) -> None:
+        del event, bearer_token
+
+
+def _unresolved_currency_quote(
+    cur: object, conn: object, monkeypatch: pytest.MonkeyPatch, name: str, *, printed_bare: bool
+) -> tuple[object, CurrentMember, object]:
+    """A currency_unresolved quote whose line price and stated total were extracted without a
+    currency (stored empty, FR-011). A quote printed bare carries the home-currency suggestion;
+    one printed in conflicting currencies does not (PPS-287)."""
+    workspace = make_workspace(cur, name)
+    fixture = make_extracted_quotation(cur, workspace)
+    cur.execute(
+        "update quotation set currency=null, stated_total_amount=null, "
+        "stated_total_currency=null, status='in_review' where id=%s",
+        (fixture.quotation_id,),
+    )
+    cur.execute(
+        "update quotation_line set unit_price_amount=null, unit_price_currency=null where id=%s",
+        (fixture.line_id,),
+    )
+    make_field(
+        cur,
+        workspace,
+        fixture.quotation_id,
+        entity_id=fixture.line_id,
+        entity_type="quotation_line",
+        field_name="unit_price",
+        extracted_value={"amount": "141.22", "currency": None},
+    )
+    make_field(
+        cur,
+        workspace,
+        fixture.quotation_id,
+        field_name="stated_total",
+        extracted_value={"amount": "282.44", "currency": None},
+    )
+    if printed_bare:
+        make_field(
+            cur,
+            workspace,
+            fixture.quotation_id,
+            field_name="suggested_currency",
+            extracted_value="GBP",
+            confidence=Decimal("0.0000"),
+        )
+    make_review_task(cur, workspace, fixture.quotation_id, reason="currency_unresolved")
+    act_as(cur, workspace)
+    for module in (review_service_module, quotation_service_module):
+        monkeypatch.setattr(
+            module,
+            "authenticated_client",
+            lambda _settings, _token: PsycopgSupabaseClient(conn),
+        )
+    monkeypatch.setattr(review_service_module, "get_audit_writer", lambda: _QuietAuditWriter())
+    member = CurrentMember(
+        membership_id=workspace.membership_id,
+        tenant_id=workspace.tenant_id,
+        user_id=workspace.user_id,
+        email="buyer@example.test",
+        role=MemberRole.buyer,
+    )
+    return fixture, member, workspace
+
+
+def _money_of(value: object) -> tuple[str, str] | None:
+    return None if value is None else (value.amount, value.currency)
+
+
 def test_resolving_the_currency_restores_amounts_extracted_without_one(
     conn: object, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """PPS-287: a quote that printed bare amounts is stored priceless (FR-011 keeps the currency
+    """PPS-287: a quote printed with bare amounts is stored priceless (FR-011 keeps the currency
     unknown); once a reviewer sets the currency, the extracted amounts come back in it."""
-
-    class AuditWriter:
-        def record(self, event: AuditEventCreate, bearer_token: str | None = None) -> None:
-            del event, bearer_token
-
     with conn.cursor() as cur:
-        workspace = make_workspace(cur, "currency-resolve-amounts")
-        fixture = make_extracted_quotation(cur, workspace)
-        cur.execute(
-            "update quotation set currency=null, stated_total_amount=null, "
-            "stated_total_currency=null, status='in_review' where id=%s",
-            (fixture.quotation_id,),
-        )
-        cur.execute(
-            "update quotation_line set unit_price_amount=null, unit_price_currency=null "
-            "where id=%s",
-            (fixture.line_id,),
-        )
-        make_field(
-            cur,
-            workspace,
-            fixture.quotation_id,
-            entity_id=fixture.line_id,
-            entity_type="quotation_line",
-            field_name="unit_price",
-            extracted_value={"amount": "141.22", "currency": None},
-        )
-        make_field(
-            cur,
-            workspace,
-            fixture.quotation_id,
-            field_name="stated_total",
-            extracted_value={"amount": "282.44", "currency": None},
-        )
-        make_review_task(cur, workspace, fixture.quotation_id, reason="currency_unresolved")
-        act_as(cur, workspace)
-        for module in (review_service_module, quotation_service_module):
-            monkeypatch.setattr(
-                module,
-                "authenticated_client",
-                lambda _settings, _token: PsycopgSupabaseClient(conn),
-            )
-        monkeypatch.setattr(review_service_module, "get_audit_writer", lambda: AuditWriter())
-        member = CurrentMember(
-            membership_id=workspace.membership_id,
-            tenant_id=workspace.tenant_id,
-            user_id=workspace.user_id,
-            email="buyer@example.test",
-            role=MemberRole.buyer,
+        fixture, member, workspace = _unresolved_currency_quote(
+            cur, conn, monkeypatch, "currency-resolve-amounts", printed_bare=True
         )
 
         detail = QuotationReviewService().apply_review_patch(
@@ -385,16 +409,73 @@ def test_resolving_the_currency_restores_amounts_extracted_without_one(
         )
 
         assert detail.currency == "GBP"
-        assert detail.lines[0].unit_price is not None
-        assert (detail.lines[0].unit_price.amount, detail.lines[0].unit_price.currency) == (
-            "141.2200",
-            "GBP",
+        assert _money_of(detail.lines[0].unit_price) == ("141.2200", "GBP")
+        assert _money_of(detail.stated_total) == ("282.4400", "GBP")
+
+
+def test_amounts_from_a_conflicting_currency_document_are_not_relabelled(
+    conn: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Amounts whose currency was cleared because the document mixed currencies stay empty."""
+    with conn.cursor() as cur:
+        fixture, member, workspace = _unresolved_currency_quote(
+            cur, conn, monkeypatch, "currency-conflict-amounts", printed_bare=False
         )
-        assert detail.stated_total is not None
-        assert (detail.stated_total.amount, detail.stated_total.currency) == (
-            "282.4400",
-            "GBP",
+
+        detail = QuotationReviewService().apply_review_patch(
+            bearer_token="test-token",
+            member=member,
+            quotation_id=fixture.quotation_id,
+            patch=QuotationReviewPatch(currency="GBP"),
         )
+
+        assert detail.currency == "GBP"
+        assert detail.lines[0].unit_price is None
+        assert detail.stated_total is None
+
+
+def test_changing_the_currency_again_moves_the_restored_amounts_with_it(
+    conn: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with conn.cursor() as cur:
+        fixture, member, workspace = _unresolved_currency_quote(
+            cur, conn, monkeypatch, "currency-reselect-amounts", printed_bare=True
+        )
+        for currency in ("GBP", "EGP"):
+            act_as(cur, workspace)
+            detail = QuotationReviewService().apply_review_patch(
+                bearer_token="test-token",
+                member=member,
+                quotation_id=fixture.quotation_id,
+                patch=QuotationReviewPatch(currency=currency),
+            )
+
+        assert detail.currency == "EGP"
+        assert _money_of(detail.lines[0].unit_price) == ("141.2200", "EGP")
+        assert _money_of(detail.stated_total) == ("282.4400", "EGP")
+
+
+def test_one_patch_cannot_set_two_different_currencies(
+    conn: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with conn.cursor() as cur:
+        fixture, member, workspace = _unresolved_currency_quote(
+            cur, conn, monkeypatch, "currency-two-in-one-patch", printed_bare=True
+        )
+        with pytest.raises(ConflictError) as exc_info:
+            QuotationReviewService().apply_review_patch(
+                bearer_token="test-token",
+                member=member,
+                quotation_id=fixture.quotation_id,
+                patch=QuotationReviewPatch(
+                    currency="EGP",
+                    corrections=[
+                        FieldCorrection(field_extraction_id=fixture.field_id, corrected_value="GBP")
+                    ],
+                ),
+            )
+
+        assert exc_info.value.details["reason"] == "conflicting_currency"
 
 
 def test_supplier_patch_keeps_task_until_authorised(

@@ -30,19 +30,28 @@ _OTHER_MARKER = re.compile(
     re.IGNORECASE,
 )
 # PPS-287: a labelled declaration ("Currency: Egyptian Pound (EGP)", «العملة: جنيه مصري») states
-# the document's currency even when every amount is printed bare. Only the label's own value
-# counts, so "Currency" elsewhere in a sentence or an address never does.
-_LABELLED = re.compile(
-    r"(?<![^\W\d_])(?:currency|العمل[ةه])\s*[:：]\s*(?P<value>[^\n\r]{1,40})", re.IGNORECASE
-)
-_LABEL_NAMES = (
-    ("EGP", re.compile(r"(?<![^\W\d_])egyptian\s+pounds?(?![^\W\d_])", re.IGNORECASE)),
-    ("SAR", re.compile(r"(?<![^\W\d_])saudi\s+riyals?(?![^\W\d_])", re.IGNORECASE)),
-    ("EUR", re.compile(r"(?<![^\W\d_])euros?(?![^\W\d_])", re.IGNORECASE)),
+# the document's currency even when every amount is printed bare. Only the currency written right
+# after the label's colon counts (optionally followed by a code in brackets): Azure joins table
+# cells with spaces, so the next cell's text ("Euro pallets") must never be read as part of it.
+_CURRENCY_NAMES = (
+    ("EGP", r"egyptian\s+pounds?|جنيه\s+مصري|جنيه|ج\.م\.?|L\.E\.|LE|EGP"),
+    ("SAR", r"saudi\s+riyals?|ريال\s+سعودي|ر\.\s*س\.?|SAR"),
+    ("EUR", r"euros?|EUR|€"),
     (
         "OTHER",
-        re.compile(r"(?<![^\W\d_])(?:dollars?|pounds?\s+sterling)(?![^\W\d_])", re.IGNORECASE),
+        r"us\s+dollars?|dollars?|pounds?\s+sterling|ريال\s+قطري|ريال\s+عُ?ماني|"
+        r"USD|GBP|AED|QAR|KWD|BHD|OMR|JPY|CAD|AUD|\$|£",
     ),
+)
+_CURRENCY_EXPR = "|".join(f"(?:{pattern})" for _, pattern in _CURRENCY_NAMES)
+_LABELLED = re.compile(
+    r"(?<![^\W\d_])(?:currency|العمل[ةه])\s*[:：]\s*"
+    rf"(?P<first>{_CURRENCY_EXPR})(?![^\W\d_])"
+    rf"(?:\s*\(\s*(?P<second>{_CURRENCY_EXPR})\s*\))?",
+    re.IGNORECASE,
+)
+_CURRENCY_NAME_PATTERNS = tuple(
+    (code, re.compile(rf"^(?:{pattern})$", re.IGNORECASE)) for code, pattern in _CURRENCY_NAMES
 )
 _ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
 
@@ -64,19 +73,25 @@ def detect_currency(text: str) -> str | None:
     return currencies.pop()
 
 
+def has_currency_evidence(text: str) -> bool:
+    """True when the text shows any currency at all: a marker beside an amount or a label."""
+    markers = (_EGP_MARKER, _SAR_MARKER, _EUR_MARKER, _OTHER_MARKER)
+    return bool(labelled_currencies(text)) or any(
+        _adjacent_to_number(text, *match.span())
+        for pattern in markers
+        for match in pattern.finditer(text)
+    )
+
+
 def labelled_currencies(text: str) -> set[str]:
     """Currencies named by a "Currency:" / «العملة:» label; "OTHER" for any we do not support."""
     found: set[str] = set()
     for label in _LABELLED.finditer(text):
-        value = label["value"]
-        for code, pattern in (("EGP", _EGP_MARKER), ("SAR", _SAR_MARKER), ("EUR", _EUR_MARKER)):
-            if pattern.search(value):
-                found.add(code)
-        for code, pattern in _LABEL_NAMES:
-            if pattern.search(value):
-                found.add(code)
-        if _OTHER_MARKER.search(value):
-            found.add("OTHER")
+        for value in (label["first"], label["second"]):
+            if value:
+                found.update(
+                    code for code, pattern in _CURRENCY_NAME_PATTERNS if pattern.match(value)
+                )
     return found
 
 
