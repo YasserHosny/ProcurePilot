@@ -16,7 +16,9 @@ from procurepilot_extraction_worker.currency import (
     _OTHER_MARKER,
     _SAR_MARKER,
     _adjacent_to_number,
+    adjacent_currency_codes,
     detect_currency,
+    labelled_currencies,
     parse_localised_decimal,
 )
 from procurepilot_extraction_worker.models import (
@@ -156,7 +158,10 @@ class AzureDocumentIntelligenceProvider:
             ).result()
             table_result = _parse_invoice_result(layout, "prebuilt-layout:2024-11-30")
             if table_result.expected_line_count is not None:
-                return _merge_headers(parsed, table_result, invoice_total=parsed.stated_total)
+                merged = _merge_headers(parsed, table_result, invoice_total=parsed.stated_total)
+                if "currency_conflict" in parsed.warnings:
+                    return _with_currency_conflict(merged)
+                return merged
             return parsed
         except Exception as exc:
             raise ExtractionProviderError(f"Azure DI analysis failed: {exc}") from exc
@@ -195,6 +200,16 @@ def _parse_invoice_fields(result: object, model_version: str) -> ExtractionResul
 
     currency_text = _all_document_text(result)
     currency, currency_conflict = _infer_currency_state(fields)
+    declared = labelled_currencies(currency_text)
+    if currency is not None:
+        # PPS-287: the invoice fields' currency must agree with a "Currency:" label and with any
+        # currency printed beside an amount; otherwise the document is mixed.
+        printed = adjacent_currency_codes(currency_text)
+        if (declared and declared != {currency}) or (printed and printed != {currency}):
+            currency_conflict = True
+    # A layout table sees only the label and would settle on it: with a label in play, an invoice
+    # conflict must survive both merges (same response below, separate layout in extract()).
+    label_conflict = bool(declared) and currency_conflict
     if currency_conflict or _has_currency_conflict(currency_text):
         currency = None
     else:
@@ -244,11 +259,12 @@ def _parse_invoice_fields(result: object, model_version: str) -> ExtractionResul
 
     items_field = fields.get("Items")
     if table_result is not None:
-        return _merge_headers(
+        merged = _merge_headers(
             ExtractionResult("azure_di", model_version, header, [], stated_total, 0.0),
             table_result,
             invoice_total=stated_total,
         )
+        return _with_currency_conflict(merged) if label_conflict else merged
     if items_field:
         item_list = _get(items_field, "value_array", []) or []
         for idx, item in enumerate(item_list, start=1):
@@ -256,7 +272,7 @@ def _parse_invoice_fields(result: object, model_version: str) -> ExtractionResul
             line = _parse_line_item(idx, item_fields, currency)
             lines.append(line)
 
-    return ExtractionResult(
+    parsed = ExtractionResult(
         method="azure_di",
         model_version=model_version,
         header=header,
@@ -264,6 +280,7 @@ def _parse_invoice_fields(result: object, model_version: str) -> ExtractionResul
         stated_total=stated_total,
         cost_usd=0.0,
     )
+    return _with_currency_conflict(parsed) if label_conflict else parsed
 
 
 def _parse_line_table(result: object, model_version: str) -> ExtractionResult | None:
@@ -729,6 +746,34 @@ def _has_currency_conflict(text: str) -> bool:
     return len(codes) > 1 or (bool(codes) and other)
 
 
+# Currencies the platform's reference data can store (supported_currency).
+_STORABLE_CURRENCIES = frozenset({"EGP", "SAR", "EUR", "USD", "GBP", "AED"})
+
+
+def _with_currency_conflict(result: ExtractionResult) -> ExtractionResult:
+    """The same result with every currency cleared and marked `currency_conflict`, so a later
+    merge with a layout table cannot settle it again: mixed evidence is never resolved (FR-011)."""
+    from dataclasses import replace
+
+    def cleared(field: ExtractedField) -> ExtractedField:
+        if isinstance(field.value, dict) and "currency" in field.value:
+            return replace(field, value={**field.value, "currency": None})
+        return field
+
+    header = {name: field for name, field in result.header.items() if name != "currency"}
+    lines = [
+        replace(line, fields={name: cleared(field) for name, field in line.fields.items()})
+        for line in result.lines
+    ]
+    stated_total = cleared(result.stated_total) if result.stated_total is not None else None
+    warnings = (
+        result.warnings
+        if "currency_conflict" in result.warnings
+        else (*result.warnings, "currency_conflict")
+    )
+    return replace(result, header=header, lines=lines, stated_total=stated_total, warnings=warnings)
+
+
 def _merge_headers(
     base: ExtractionResult, table: ExtractionResult, invoice_total: ExtractedField | None = None
 ) -> ExtractionResult:
@@ -908,9 +953,18 @@ def _infer_currency_state(fields: dict[str, Any]) -> tuple[str | None, bool]:
         field = fields.get(name)
         if field is None:
             continue
-        cur = _get(field, "currency_code")
-        if cur:
-            codes.add(str(cur).upper())
+        # Azure reports a currency field's code either on the field or nested in value_currency.
+        for cur in (
+            _get(field, "currency_code"),
+            _get(_get(field, "value_currency"), "currency_code"),
+        ):
+            if cur:
+                code = str(cur).upper()
+                if code not in _STORABLE_CURRENCIES:
+                    # A code the platform cannot store (e.g. CHF) must not become the quote's
+                    # currency: leave it unresolved for the reviewer instead (PPS-287).
+                    return None, True
+                codes.add(code)
         content = _get(field, "content", "") or ""
         for code, marker in (("GBP", "£"), ("USD", "$"), ("EUR", "€")):
             if marker in content or code in content.upper():

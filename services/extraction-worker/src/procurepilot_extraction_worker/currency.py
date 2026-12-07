@@ -29,21 +29,83 @@ _OTHER_MARKER = re.compile(
     r"USD|GBP|AED|QAR|KWD|BHD|OMR|JPY|CAD|AUD|\$|£)(?![^\W\d_])",
     re.IGNORECASE,
 )
+# PPS-287: a labelled declaration ("Currency: Egyptian Pound (EGP)", «العملة: جنيه مصري») states
+# the document's currency even when every amount is printed bare. Only the currency written right
+# after the label's colon counts (optionally followed by a code in brackets): Azure joins table
+# cells with spaces, so the next cell's text ("Euro pallets") must never be read as part of it.
+_CURRENCY_NAMES = (
+    ("EGP", r"egyptian\s+pounds?|جنيه\s+مصري|جنيه(?!\s+[إا]سترليني)|ج\.م\.?|L\.E\.|LE|EGP"),
+    ("SAR", r"saudi\s+riyals?|ريال\s+سعودي|ر\.\s*س\.?|SAR"),
+    ("EUR", r"euros?|EUR|€"),
+    ("USD", r"us\s+dollars?|dollars?|USD|\$"),
+    ("GBP", r"pounds?\s+sterling|جنيه\s+[إا]سترليني|GBP|£"),
+    ("AED", r"AED"),
+    # Anything else written as a currency, including an unknown three-letter code (e.g. CHF).
+    ("OTHER", r"ريال\s+قطري|ريال\s+عُ?ماني|[A-Za-z]{3}"),
+)
+_CURRENCY_EXPR = "|".join(f"(?:{pattern})" for _, pattern in _CURRENCY_NAMES)
+_LABELLED = re.compile(
+    r"(?<![^\W\d_])(?:currency|العمل[ةه])\s*[:：]\s*"
+    rf"(?P<first>{_CURRENCY_EXPR})(?![^\W\d_])"
+    rf"(?:\s*\(\s*(?P<second>{_CURRENCY_EXPR})\s*\))?",
+    re.IGNORECASE,
+)
+_CURRENCY_NAME_PATTERNS = tuple(
+    (code, re.compile(rf"^(?:{pattern})$", re.IGNORECASE)) for code, pattern in _CURRENCY_NAMES
+)
+# The currencies amount-adjacent detection resolves; any other declared currency is unresolved.
+_DETECTABLE = frozenset({"EGP", "SAR", "EUR"})
 _ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
 
 
-def detect_currency(text: str) -> str | None:
-    """Return EGP, SAR or EUR only with amount-adjacent evidence; conflicts are unknown."""
+def detect_currency(text: str, *, labels: bool = True) -> str | None:
+    """Return EGP, SAR or EUR from amount-adjacent markers or, unless ``labels`` is off, a
+    labelled declaration; any conflict between them, or with another currency, is unknown."""
     currencies = {
         code
         for code, pattern in (("EGP", _EGP_MARKER), ("SAR", _SAR_MARKER), ("EUR", _EUR_MARKER))
         if any(_adjacent_to_number(text, *match.span()) for match in pattern.finditer(text))
     }
-    if len(currencies) != 1:
-        return None
     if any(_adjacent_to_number(text, *match.span()) for match in _OTHER_MARKER.finditer(text)):
         return None
-    return currencies.pop()
+    if labels:
+        declared = labelled_currencies(text)
+        if declared - _DETECTABLE:
+            return None
+        currencies |= declared
+    return currencies.pop() if len(currencies) == 1 else None
+
+
+def adjacent_currency_codes(text: str) -> set[str]:
+    """Currencies printed beside an amount, by code ("OTHER" for one we do not name)."""
+    codes = {
+        code
+        for code, pattern in (("EGP", _EGP_MARKER), ("SAR", _SAR_MARKER), ("EUR", _EUR_MARKER))
+        if any(_adjacent_to_number(text, *match.span()) for match in pattern.finditer(text))
+    }
+    for match in _OTHER_MARKER.finditer(text):
+        if _adjacent_to_number(text, *match.span()):
+            token = match.group(0).upper()
+            codes.add(
+                {"$": "USD", "£": "GBP"}.get(
+                    token, token if token in {"USD", "GBP", "AED"} else "OTHER"
+                )
+            )
+    return codes
+
+
+def labelled_currencies(text: str) -> set[str]:
+    """Currencies named by a "Currency:" / «العملة:» label, by code ("OTHER" for any other).
+
+    Each value takes the first pattern it matches, in `_CURRENCY_NAMES` order."""
+    found: set[str] = set()
+    for label in _LABELLED.finditer(text):
+        for value in (label["first"], label["second"]):
+            if value:
+                found.add(
+                    next(code for code, pattern in _CURRENCY_NAME_PATTERNS if pattern.match(value))
+                )
+    return found
 
 
 def parse_localised_decimal(value: str | int | Decimal) -> Decimal:
