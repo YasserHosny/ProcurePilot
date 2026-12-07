@@ -986,6 +986,30 @@ describe('CompareComponent (RFQ)', () => {
     expect(resp2Actions?.textContent).not.toContain('Choose a delivery branch first');
   });
 
+  it('says how many suppliers the guardrail is waiting for, and until when (PPS-244)', () => {
+    const translate = TestBed.inject(TranslateService);
+    const format = TestBed.inject(FormatService);
+    const waiting = {
+      ...dummyResponses.items[0],
+      guardrail_evaluations: [{
+        guardrail_id: 'g-1', fired: false, reason: 'awaiting_replies', awaiting_reply_count: 1, recipient_count: 2,
+      }],
+    };
+    for (const [lang, catalog] of [['en', enCatalog], ['ar', arCatalog]] as const) {
+      translate.setTranslation(lang, catalog, true);
+      translate.use(lang);
+      component.responses.set([waiting]);
+      fixture.detectChanges();
+      const text = (fixture.nativeElement as HTMLElement).querySelector('.outcome-reason')?.textContent?.trim();
+      expect(text).toBe(translate.instant('rfq.guardrails.reasons.awaiting_replies', {
+        awaiting: format.formatNumber(1),
+        total: format.formatNumber(2),
+        date: format.formatDate('2026-10-20'),
+      }));
+      expect(text).toContain(format.formatDate('2026-10-20'));
+    }
+  });
+
   it('renders non-fired guardrail reason in muted style and fired reason in red', () => {
     const respWithEvaluations = {
       ...dummyResponses.items[0],

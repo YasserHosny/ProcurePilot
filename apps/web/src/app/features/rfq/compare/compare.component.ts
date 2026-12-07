@@ -18,7 +18,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 
 import { ApiService } from '../../../core/api/api.service';
-import { RfqActionKeys, RfqApi, RfqDetail, RfqGuardrail, RfqResponseComparison, RfqResponseLineComparison } from '../rfq-api';
+import { RfqActionKeys, RfqApi, RfqDetail, RfqGuardrail, RfqGuardrailEvaluation, RfqResponseComparison, RfqResponseLineComparison } from '../rfq-api';
 import { FormatService } from '../../../core/format/format.service';
 import { FormatMoneyPipe } from '../../../core/format/money.pipe';
 import { FormatDatePipe } from '../../../core/format/date.pipe';
@@ -255,6 +255,17 @@ export class CompareComponent implements OnInit, OnChanges {
   }
 
   formatQuantity(value: string | number): string { return this.formatService.formatExactQuantity(value); }
+
+  /** «Waiting for 1 of 2 suppliers to reply (needed by …)» (PPS-244); other reasons take no values. */
+  guardrailReasonParams(evaluation: RfqGuardrailEvaluation): Record<string, string> {
+    if (evaluation.reason !== 'awaiting_replies') return {};
+    const neededBy = this.rfqDetail()?.rfq.needed_by_date;
+    return {
+      awaiting: this.formatService.formatNumber(evaluation.awaiting_reply_count ?? 0),
+      total: this.formatService.formatNumber(evaluation.recipient_count ?? 0),
+      date: neededBy ? this.formatService.formatDate(neededBy) : '',
+    };
+  }
 
   hasMixedCurrencies(response: RfqResponseComparison): boolean {
     const currencies = new Set(

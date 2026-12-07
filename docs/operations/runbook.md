@@ -346,6 +346,12 @@ The authoritative list of required settings is the set of `Settings` fields in
 `apps/api/src/procurepilot_api/config.py` with no default. Then **Save Changes** at the app level
 (see 7.6).
 
+**Guardrail sweep (PPS-244):** the same worker queues a `guardrail_eval` job, about once an hour
+(`GUARDRAIL_DUE_SWEEP_INTERVAL_SECONDS`, default 3600), for each «responded» RFQ whose needed-by
+date has passed while a supplier it was sent to never replied: a guardrail waits for every such supplier
+until then (ADR-019). One job per RFQ after its date; the log line is `Queued N guardrail evaluations
+for RFQs past their needed-by date`.
+
 **Diagnose lost inbound quotes:** is the container Running? Do its logs show jobs being claimed?
 Are there `ingestion_jobs` rows with `job_type='email_ingest'` stuck in `pending` (statuses: `pending`, `processing`, `completed`, `failed`)? The operator CLI
 `python -m procurepilot_api.workers.requeue_email_ingest` re-queues jobs by `--job-id` or `--all-failed` (try `--dry-run` first).

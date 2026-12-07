@@ -30,6 +30,11 @@ class GuardrailEvaluationSnapshot:
     recent_average_price_by_product: dict[UUID, Decimal]
     decisions: dict[UUID, GuardrailDecision]
     responses_pending: bool
+    # PPS-244: suppliers the RFQ was emailed to who haven't replied, out of those who can reply.
+    # Until they all reply or the needed-by date passes, the guardrail waits.
+    awaiting_reply_count: int = 0
+    recipient_count: int = 0
+    awaiting_replies: bool = False
 
 
 def compute_guardrail_evaluation(
@@ -126,6 +131,33 @@ def compute_guardrail_evaluation(
         and not (state["status"] == "reviewed" and state["line_count"] == state["decision_count"])
         for state in response_state.values()
     )
+
+    # PPS-244: who can still reply. A failed send or a bounced email (PPS-242) can't be answered,
+    # so neither is awaited; a manually added supplier has replied by definition.
+    cur.execute(
+        """
+        select count(*) filter (where not bounced) as recipient_count,
+               count(*) filter (where not bounced and not replied and status = 'sent')
+                 as awaiting_reply_count
+        from (
+          select rec.status,
+                 exists (select 1 from rfq_response resp
+                         where resp.tenant_id = rec.tenant_id
+                           and resp.rfq_recipient_id = rec.id) as replied,
+                 exists (select 1 from rfq_recipient_delivery_event e
+                         where e.tenant_id = rec.tenant_id and e.rfq_recipient_id = rec.id
+                           and e.event = 'bounced'
+                           and e.message_id = btrim(rec.outbound_message_id, '<> ')) as bounced
+          from rfq_recipient rec
+          where rec.tenant_id = %s and rec.rfq_id = %s and rec.status in ('sent', 'manual')
+        ) recipients
+        """,
+        (tenant_id, rfq_id),
+    )
+    recipient_row = cur.fetchone()
+    awaiting_reply_count = int(recipient_row["awaiting_reply_count"])
+    recipient_count = int(recipient_row["recipient_count"])
+    awaiting_replies = awaiting_reply_count > 0 and date.today() <= rfq_row["needed_by_date"]
 
     cur.execute(
         "select workspace_product_id, quantity from rfq_line where tenant_id = %s and rfq_id = %s",
@@ -270,7 +302,7 @@ def compute_guardrail_evaluation(
             baseline[row["matched_workspace_product_id"]] = row["avg_price"]
 
     decisions: dict[UUID, GuardrailDecision] = {}
-    if not responses_pending:
+    if not responses_pending and not awaiting_replies:
         for guardrail in guardrails:
             decisions[guardrail.id] = evaluate_guardrail(
                 GuardrailEvaluationInput(
@@ -291,4 +323,7 @@ def compute_guardrail_evaluation(
         recent_average_price_by_product=baseline,
         decisions=decisions,
         responses_pending=responses_pending,
+        awaiting_reply_count=awaiting_reply_count,
+        recipient_count=recipient_count,
+        awaiting_replies=awaiting_replies,
     )
