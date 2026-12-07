@@ -182,7 +182,7 @@ since the 2026-10-24 move; the old `PP` key is in brackets.
 | P-256 | PPS-283 | P-257 | PPS-284 | P-258 | PPS-285 |
 | P-259 | PPS-286 | P-260 | PPS-287 | P-261 | PPS-288 |
 | P-262 | PPS-289 | P-263 | PPS-290 | P-264 | PPS-291 |
-| P-265 | PPS-292 | | | | |
+| P-265 | PPS-292 | P-266 | PPS-300 | P-267 | PPS-301 |
 | P-160 | PPS-184 | P-161 | PPS-185 | P-162 | PPS-186 |
 | P-163 | PPS-187 | P-164 | PPS-188 | P-165 | PPS-189 |
 | P-166 | PPS-190 | P-167 | PPS-191 | P-168 | PPS-192 |
@@ -481,6 +481,8 @@ PR → CI → merge → link PR on the PPS task. Refs are in the GTM plan's curr
 | [ ] P-263 | — | Count packs («piece», «reel of 5,000», «box of 50») are not parsed (weight/volume only), so every line of a count-based quote is flagged (E3). Medium | Orch | — | To Do (PPS-290) |
 | [ ] P-264 | — | The starter plan caps the catalogue at 100 products (409 `plan_limit_reached`); no in-app or operator path changes a plan. Owner decision: pilot limit, operator CLI, UI message (E1). Medium | User + Orch | — | To Do (PPS-291) |
 | [ ] P-265 | — | The active workspace is per user, so switching in one tab flips every other tab and device of that user. Owner decision: keep per user and say so, or make it per session. In-house (tenancy-adjacent) (E5). Low | User + Orch | — | To Do (PPS-292) |
+| [ ] P-266 | — | The RFQ guardrail auto-prepares a request from expired quotes (found in the PPS-148 live check, 2026-12-07: RFQ-000032 drafted `ff923a7a` from quotes expired a month earlier; RFQ-000031 too). Compare flags expiry and the landed-cost and split pricing drop expired offers, but `evaluate_guardrail` doesn't. Owner decision first: ineligible with a Responses reason, eligible but flagged, or accept (ADR-019). Medium | — | — | To Do (PPS-300) |
+| [ ] P-267 | — | After a deploy an open tab can go blank on a lazily loaded chunk (PPS-244 live check, 2026-12-07), although PPS-118's `chunk-load-recovery.ts` reloads on router navigation errors: some lazy load bypasses it. Reproduce with an old index over new assets, find the path, extend recovery to it. Medium | — | — | To Do (PPS-301) |
 
 ### E — Pilot environment
 
