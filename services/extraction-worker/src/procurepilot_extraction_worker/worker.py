@@ -83,12 +83,13 @@ def process_extraction_job(payload: dict[str, str]) -> None:
                 supplier_match,
                 parsed_dates,
             )
-            _mark_succeeded(conn, job_id, result.method)
+            _mark_succeeded(conn, job_id, result.method, result.fallback_reason)
             logger.info(
                 "extraction job succeeded",
                 extra={
                     "job_id": str(job_id),
                     "method": result.method,
+                    "fallback_reason": result.fallback_reason,
                     "lines": len(result.lines),
                     "arithmetic": arithmetic.status,
                     "quotation_status": quotation_status,
@@ -191,11 +192,26 @@ def _extract_document(
         from procurepilot_extraction_worker.bedrock import BedrockExtractionProvider
 
         return BedrockExtractionProvider(settings).extract(**common)
-    except Exception:
-        logger.warning("bedrock failed, falling back to azure_di", exc_info=True)
+    except Exception as exc:
+        # No traceback or message: a parse error can quote the model's output, and so the document.
+        reason = _fallback_reason(exc)
+        logger.warning(
+            "bedrock failed, falling back to azure_di", extra={"fallback_reason": reason}
+        )
         from procurepilot_extraction_worker.azure_di import AzureDocumentIntelligenceProvider
 
-        return AzureDocumentIntelligenceProvider(settings).extract(**common)
+        result = AzureDocumentIntelligenceProvider(settings).extract(**common)
+        return replace(result, fallback_reason=reason)
+
+
+def _fallback_reason(exc: Exception) -> str:
+    """A fixed reason code for the fallback: the AWS error code if AWS answered, else the class."""
+    response = getattr(exc, "response", None)
+    if isinstance(response, dict):
+        code = response.get("Error", {}).get("Code")
+        if isinstance(code, str) and code.isidentifier():
+            return code
+    return type(exc).__name__
 
 
 def _persist_result(
@@ -575,15 +591,18 @@ def _mark_running(conn: psycopg.Connection, job_id: UUID) -> None:
         )
 
 
-def _mark_succeeded(conn: psycopg.Connection, job_id: UUID, method: str) -> None:
+def _mark_succeeded(
+    conn: psycopg.Connection, job_id: UUID, method: str, fallback_reason: str | None = None
+) -> None:
     with conn.cursor() as cur:
         cur.execute(
             """
             update extraction_job
-            set status = 'succeeded', attempted_provider = %s, completed_at = %s
+            set status = 'succeeded', attempted_provider = %s, fallback_reason = %s,
+                completed_at = %s
             where id = %s
             """,
-            (method, datetime.now(UTC), job_id),
+            (method, fallback_reason, datetime.now(UTC), job_id),
         )
 
 

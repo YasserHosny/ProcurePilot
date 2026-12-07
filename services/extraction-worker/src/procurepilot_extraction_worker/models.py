@@ -38,3 +38,6 @@ class ExtractionResult:
     expected_line_count: int | None = None
     # Original document/cell text carried to provider-agnostic evidence detection.
     source_text: str = ""
+    # PPS-284: why the configured Bedrock provider was skipped for Azure DI (an AWS error code or an
+    # exception class, never document text); None when the provider ran as configured.
+    fallback_reason: str | None = None

@@ -258,17 +258,32 @@ check the `model_version` field — a real Bedrock extraction shows the actual m
 
 When `EXTRACTION_PROVIDER_MODE=bedrock`, the worker uses this fallback chain:
 
-1. Try Bedrock (Claude 3 Haiku via `boto3`).
-2. If Bedrock throws any exception, silently fall back to Azure Document Intelligence.
-3. The provenance will show `method: azure_di` even though `bedrock` was configured.
+1. Try Bedrock (Claude Haiku via `boto3`).
+2. If Bedrock throws any exception, fall back to Azure Document Intelligence.
+3. The provenance shows `method: azure_di` even though `bedrock` was configured, and the job records why
+   in `extraction_job.fallback_reason` (since PPS-284): the AWS error code, e.g.
+   `UnrecognizedClientException` for a dead key, or the exception class. The worker logs the same code
+   («bedrock failed, falling back to azure_di», `fallback_reason`), with no traceback or message, which
+   could quote the document.
+
+Check for fallbacks, read-only:
+
+```sql
+select fallback_reason, count(*), max(completed_at)
+from extraction_job where fallback_reason is not null group by 1;
+```
+
+**Hosted (2026-12-07):** the worker runs `EXTRACTION_PROVIDER_MODE=azure_di`, with no AWS key, until a
+working key exists (PPS-275). Switch back to `bedrock` only after `aws sts get-caller-identity` succeeds
+with the new key, then check the query above stays empty.
 
 Common reasons Bedrock fails silently:
 - AWS IAM credentials lack `bedrock:InvokeModel` permission.
 - The model ARN is unreachable from the container's region.
 - AWS credential environment variables not set on the worker container.
 
-To diagnose: check the worker container logs in the bunny.net dashboard for the Bedrock
-exception. Logs are kept only a few days, so also compare `field_extraction.extraction_method` with the
+To diagnose: read `fallback_reason` (query above). The bunny.net logs keep only a few days. Before
+PPS-284 there was no stored reason, so compare `field_extraction.extraction_method` with the
 configured mode: from 2026-09-08 every real extraction was `azure_di` while the worker was set to
 `bedrock`, because its AWS key had stopped working (PPS-284). Azure DI fallback often produces excellent results (95%+ confidence) so the
 failure may go unnoticed in production.
