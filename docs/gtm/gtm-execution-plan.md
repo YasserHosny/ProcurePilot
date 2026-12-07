@@ -182,7 +182,8 @@ since the 2026-10-24 move; the old `PP` key is in brackets.
 | P-256 | PPS-283 | P-257 | PPS-284 | P-258 | PPS-285 |
 | P-259 | PPS-286 | P-260 | PPS-287 | P-261 | PPS-288 |
 | P-262 | PPS-289 | P-263 | PPS-290 | P-264 | PPS-291 |
-| P-265 | PPS-292 | | | | |
+| P-265 | PPS-292 | P-266 | PPS-293 | P-267 | PPS-294 |
+| P-268 | PPS-295 | P-269 | PPS-296 | P-270 | PPS-297 |
 | P-160 | PPS-184 | P-161 | PPS-185 | P-162 | PPS-186 |
 | P-163 | PPS-187 | P-164 | PPS-188 | P-165 | PPS-189 |
 | P-166 | PPS-190 | P-167 | PPS-191 | P-168 | PPS-192 |
@@ -481,6 +482,11 @@ PR → CI → merge → link PR on the PPS task. Refs are in the GTM plan's curr
 | [ ] P-263 | — | Count packs («piece», «reel of 5,000», «box of 50») are not parsed (weight/volume only), so every line of a count-based quote is flagged (E3). Medium | Orch | — | To Do (PPS-290) |
 | [ ] P-264 | — | The starter plan caps the catalogue at 100 products (409 `plan_limit_reached`); no in-app or operator path changes a plan. Owner decision: pilot limit, operator CLI, UI message (E1). Medium | User + Orch | — | To Do (PPS-291) |
 | [ ] P-265 | — | The active workspace is per user, so switching in one tab flips every other tab and device of that user. Owner decision: keep per user and say so, or make it per session. In-house (tenancy-adjacent) (E5). Low | User + Orch | — | To Do (PPS-292) |
+| [ ] P-266 | — | Monthly budgets don't roll over: a request needed next month shows «No budget configured» although the cost centre has a budget; split requests can't be re-dated (G9, Nuvara Group). Owner decision: recurring budgets, count by submission period, or name the month. Medium | User + Orch | — | To Do (PPS-293) |
+| [ ] P-267 | — | Split approval shows a different «Remaining» on each request of one split; show one group figure before and after approval (G10). Medium | Orch | — | To Do (PPS-294) |
+| [ ] P-268 | — | Public landing still says «For restaurant groups» / «Built for restaurant groups» against MD-22; copy change in en + ar, owner approves the wording (G3). Medium | Orch + User | — | To Do (PPS-295) |
+| [ ] P-269 | — | Sign-up «Your name» is ignored (owner shows the auth account's name) and the avatar uses initials from the email (G2, G6). Low | Orch | — | To Do (PPS-296) |
+| [ ] P-270 | — | Nuvara round UI fixes: raw `pack_text` key, RFQ named by UUID on split/approval screens, clipped «Branch» label, tooltip-style split submit label, «excl. tax» on a VAT-inclusive outcome form, 1-unit pack PO line (G1, G4, G7, G8, G12, G13). Low | Orch | — | To Do (PPS-297) |
 
 ### E — Pilot environment
 
@@ -620,3 +626,4 @@ Append one row per session. Newest at the bottom. Include Jira keys and PR numbe
 | 2026-12-07 | Claude | P-220, P-221 done (PPS-248, PPS-249, #709, #712): RFQ History names each RFQ's items, says «Request withdrawn» next to «Converted», and opens the RFQ from every row; live check passed in ar and en. P-216 done (PPS-242, #711): RFQ recipients show Delivered or Bounced from Mailgun's events; no open tracking (owner decision); migration `20261207100000` on hosted; the Mailgun domain-level webhook was registered in the dashboard. Live check: RFQ-000030 showed «Delivered» and «Bounced» in both languages. RFQ-000029, sent a minute after the webhook was created, lost its events (Mailgun had not started posting yet). New: P-258 (PPS-285). | |
 | 2026-12-07 | Claude | P-259 done (PPS-286): electronics demo workspace «Qamar Circuits» built on hosted from a 161-part BOM; record and scripts in `demo-tenant/electronics/`. Six product gaps found (E1–E6: starter plan caps the catalogue at 100 products; extraction drops prices without a currency next to the amounts; count packs flag every line; «include 14% VAT» unrecognised; the active workspace is per user; the PO form's product picker loads 100 products) | Owner: accept the pending `+pp-qc-owner` invite; decide which of E1–E6 get tasks |
 | 2026-12-07 | Claude | Qamar Circuits findings ticketed (owner): E2 → P-260 (PPS-287, High), E6 → P-261 (PPS-288), E4 → P-262 (PPS-289), E3 → P-263 (PPS-290), E1 → P-264 (PPS-291, owner decision), E5 → P-265 (PPS-292, owner decision) | Owner: decisions on PPS-291 and PPS-292 |
+| 2026-12-07 | Claude | Nuvara Group general demo findings ticketed (owner): G9 → P-266 (PPS-293, owner decision), G10 → P-267 (PPS-294), G3 → P-268 (PPS-295), G2+G6 → P-269 (PPS-296), G1/G4/G7/G8/G12/G13 → P-270 (PPS-297); G5 commented on PPS-86, G11 on PPS-172 | Owner: budget rule for PPS-293; landing wording for PPS-295 |

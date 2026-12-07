@@ -64,3 +64,5 @@ verified ledger and the phone approval dialog).
 | G12 | The submit button on a split request reads like a tooltip: "Submits all 3 requests of this split" | purchase request (split) |
 | G13 | The record-outcome form says "Total paid excl. tax" while the workspace's prices include VAT and the amounts are VAT-inclusive | record outcome from PO |
 | G14 | The approval detail shows the requester's email under the name (fine in use, but it has to be masked in screenshots) | approval detail |
+
+Tickets (2026-12-07): G9 → PPS-293, G10 → PPS-294, G3 → PPS-295, G2 and G6 → PPS-296, G1, G4, G7, G8, G12 and G13 → PPS-297; G5 on PPS-86, G11 on PPS-172. G14 needs no fix (mask it in screenshots).
