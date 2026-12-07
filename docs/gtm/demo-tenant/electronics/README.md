@@ -68,3 +68,14 @@ All five quotes extract exactly on hosted (Azure DI): every quantity and price, 
 | E4 (PPS-289) | The VAT statement is recognised as "Prices include VAT 14%" but not "include 14% VAT" or "Total including VAT 14%" | VAT-inclusive quotes read as VAT-exclusive (Nuvara's quotes too) |
 | E5 (PPS-292) | The active workspace is per user, not per session: switching in one tab flips every other tab/device of the same user, which then shows "signed in again" | an owner of two workspaces cannot work in both at once |
 | E6 (PPS-288) | The PO form's product picker loads only the first 100 products; a PO prepared from a request drops the product on lines whose product is past that (ISO1540DR #107, MIC5319 #153) | savings baseline loses those lines; PO-000001 was created through the API with all six products linked |
+
+**Status, 2026-12-07:** all six are fixed and merged.
+
+- E1: #725, operator CLI; pilots go on Growth.
+- E2: #718.
+- E3: #724.
+- E4: #722.
+- E5: #726. The workspace stays per user, and the switcher now says so.
+- E6: #721.
+
+E2 and E3 were checked live on a fresh Ramses Components quote. Qamar Circuits is back on `growth`, moved with `pnpm db:set-workspace-plan` (audited). Follow-ups are P-271 to P-277 in the GTM plan.
