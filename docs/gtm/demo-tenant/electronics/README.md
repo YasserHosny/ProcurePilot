@@ -62,9 +62,9 @@ All five quotes extract exactly on hosted (Azure DI): every quantity and price, 
 
 | # | What | Impact |
 |---|---|---|
-| E1 | The free starter plan caps the catalogue at 100 active products; product 101 gets a 409 `plan_limit_reached` | a real BOM (161 parts) cannot be loaded; moved this workspace to `growth` in the database |
-| E2 | Extraction stores a quote's prices only when a currency marker sits next to an amount; a quote that says "Currency: Egyptian Pound (EGP)" once and prints bare numbers gets every line with quantity but **no price**, total with no currency, still `in_review` | silent loss of every price on a common quote layout |
-| E3 | Count packs ("piece", "reel of 5,000", "bag of 1,000") are not parsed (only kg/g/L/ml), so every line of an electronics quote is flagged | 15 flags on a 15-line quote |
-| E4 | The VAT statement is recognised as "Prices include VAT 14%" but not "include 14% VAT" or "Total including VAT 14%" | VAT-inclusive quotes read as VAT-exclusive (Nuvara's quotes too) |
-| E5 | The active workspace is per user, not per session: switching in one tab flips every other tab/device of the same user, which then shows "signed in again" | an owner of two workspaces cannot work in both at once |
-| E6 | The PO form's product picker loads only the first 100 products; a PO prepared from a request drops the product on lines whose product is past that (ISO1540DR #107, MIC5319 #153) | savings baseline loses those lines; PO-000001 was created through the API with all six products linked |
+| E1 (PPS-291) | The free starter plan caps the catalogue at 100 active products; product 101 gets a 409 `plan_limit_reached` | a real BOM (161 parts) cannot be loaded; moved this workspace to `growth` in the database |
+| E2 (PPS-287) | Extraction stores a quote's prices only when a currency marker sits next to an amount; a quote that says "Currency: Egyptian Pound (EGP)" once and prints bare numbers gets every line with quantity but **no price**, total with no currency, still `in_review` | silent loss of every price on a common quote layout |
+| E3 (PPS-290) | Count packs ("piece", "reel of 5,000", "bag of 1,000") are not parsed (only kg/g/L/ml), so every line of an electronics quote is flagged | 15 flags on a 15-line quote |
+| E4 (PPS-289) | The VAT statement is recognised as "Prices include VAT 14%" but not "include 14% VAT" or "Total including VAT 14%" | VAT-inclusive quotes read as VAT-exclusive (Nuvara's quotes too) |
+| E5 (PPS-292) | The active workspace is per user, not per session: switching in one tab flips every other tab/device of the same user, which then shows "signed in again" | an owner of two workspaces cannot work in both at once |
+| E6 (PPS-288) | The PO form's product picker loads only the first 100 products; a PO prepared from a request drops the product on lines whose product is past that (ISO1540DR #107, MIC5319 #153) | savings baseline loses those lines; PO-000001 was created through the API with all six products linked |
