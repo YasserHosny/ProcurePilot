@@ -70,3 +70,19 @@ def test_mailgun_mailer_sends_from_the_address_the_caller_passes(
         from_address=f"sanad@{SENDING_DOMAIN}",
     )
     assert parseaddr(str(posted["from"])) == ("Sanad Restaurants", f"sanad@{SENDING_DOMAIN}")
+
+
+def test_mailgun_mailer_sends_variables_that_mailgun_echoes_in_events(
+    posted: dict[str, object],
+) -> None:
+    MailgunMailer().send(
+        to="supplier@example.com", subject="s", body="b", variables={"rfq_recipient_id": "r-1"}
+    )
+    assert posted["v:rfq_recipient_id"] == "r-1"
+
+
+def test_fake_mailer_records_the_variables() -> None:
+    FakeMailer.clear()
+    FakeMailer().send(to="a@example.com", subject="s", body="b", variables={"k": "v"})
+    assert FakeMailer.sent_messages[0].variables == {"k": "v"}
+    FakeMailer.clear()

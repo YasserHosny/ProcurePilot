@@ -14,7 +14,7 @@ import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 
-import { formatRfqReference, RfqActionKeys, RfqApi, RfqDetail, RfqRecipient, RfqReminderPreview } from '../rfq-api';
+import { formatRfqReference, recipientDisplayStatus, RfqActionKeys, RfqApi, RfqDetail, RfqRecipient, RfqReminderPreview } from '../rfq-api';
 import { FormatService } from '../../../core/format/format.service';
 import { ApiService } from '../../../core/api/api.service';
 import { SessionService } from '../../../core/auth/session.service';
@@ -71,6 +71,7 @@ const TAB_NAMES = ['details', 'items', 'recipients', 'responses'] as const;
 })
 export class DetailComponent implements OnInit {
   readonly formatRfqReference = formatRfqReference;
+  readonly recipientDisplayStatus = recipientDisplayStatus;
   private readonly actionKeys = new RfqActionKeys();
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);

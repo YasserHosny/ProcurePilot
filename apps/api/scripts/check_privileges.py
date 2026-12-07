@@ -35,7 +35,9 @@ while CI stays green. The checks mirror the schema-wide privilege tests in
     `current_membership_role()` (PPS-260);
 13. every policy calls `current_tenant_id()` as `(select current_tenant_id())`, once per statement
     (it looks the caller's membership up), and none reads `claimed_tenant_id()`, the raw claim that
-    ignores removal (PPS-278).
+    ignores removal (PPS-278);
+14. no client role can EXECUTE record_rfq_delivery_event or write rfq_recipient_delivery_event:
+    RFQ delivery events come only from the mail provider's signed webhook (PPS-242).
 
 Checks 2, 3, 6 and 7 use effective privileges (``has_table_privilege``), so a right reaching a
 client role through PUBLIC or through an inherited role counts the same as a direct grant.
@@ -308,6 +310,43 @@ def run(conn: psycopg.Connection[Any], migrations_dir: Path | None) -> tuple[lis
             """,
         ):
             failures.append(f"{role} is a member of ledger_app, the API's own role")
+
+        # RFQ delivery events come only from the mail provider's signed webhook, which records them
+        # through record_rfq_delivery_event as service_role (PPS-242).
+        for (role,) in _rows(
+            cur,
+            """
+            select r
+            from unnest(array['anon', 'authenticated']) r
+            where exists (
+              select 1 from pg_proc f
+              where f.proname = 'record_rfq_delivery_event'
+                and f.pronamespace = 'public'::regnamespace
+                and has_function_privilege(r, f.oid, 'EXECUTE')
+            )
+            order by 1
+            """,
+        ):
+            failures.append(
+                f"{role} can EXECUTE record_rfq_delivery_event; only the API's webhook calls it"
+            )
+        for role, privilege in _rows(
+            cur,
+            """
+            select r, p
+            from unnest(array['anon', 'authenticated']) r,
+                 unnest(array['INSERT', 'UPDATE', 'DELETE']) p
+            where to_regclass('public.rfq_recipient_delivery_event') is not null
+              and (has_table_privilege(r, 'rfq_recipient_delivery_event', p)
+                   or (p <> 'DELETE'
+                       and has_any_column_privilege(r, 'rfq_recipient_delivery_event', p)))
+            order by 1, 2
+            """,
+        ):
+            failures.append(
+                f"{role} can {privilege} rfq_recipient_delivery_event; "
+                "only record_rfq_delivery_event writes it"
+            )
 
         # Policies authorize with the live membership, never the token's claim (PPS-260). Only the
         # worker policies may read it, and only to test for its absence: a worker session carries

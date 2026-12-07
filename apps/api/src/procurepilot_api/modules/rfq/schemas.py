@@ -59,6 +59,10 @@ class RfqRecipient(BaseModel):
     status: RfqRecipientStatus
     outbound_message_id: str | None = None
     sent_at: datetime | None = None
+    # PPS-242: what the mail provider reported for the email last sent; a bounce outranks a
+    # delivery. None until an event arrives, and for a recipient never emailed.
+    delivery_status: Literal["delivered", "bounced"] | None = None
+    delivery_status_at: datetime | None = None
     failure_reason: Literal["delivery_error", "missing_contact_email"] | None = None
     send_attempts: int = 0
     last_attempt_at: datetime | None = None

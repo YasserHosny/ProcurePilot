@@ -269,6 +269,8 @@ td.mat-mdc-cell:last-of-type {
     &.dot-failed { background-color: var(--pp-error); }
     &.dot-draft { background-color: var(--pp-text-muted); }
     &.dot-manual { background-color: var(--pp-info); }
+    &.dot-delivered { background-color: var(--pp-success); }
+    &.dot-bounced { background-color: var(--pp-error); }
   }
 
   .recipient-name {

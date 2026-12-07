@@ -913,13 +913,48 @@ describe('HistoryComponent', () => {
     expect(component.onRowClick).not.toHaveBeenCalled();
     expect(rfqApiSpy.getRfq).toHaveBeenCalledWith('rfq-draft-1');
 
-    // Close and reopen: the second opening should use the cached response.
+    // Close and reopen: the second opening refreshes (a delivery status may have arrived, PPS-242)
+    // and shows the cached recipients meanwhile, not a spinner.
     fixture.detectChanges();
     recipientButtons[0].click();
     fixture.detectChanges();
+    const pending = new Subject<RfqDetail>();
+    const cached = component.recipientsCache()['rfq-draft-1']?.recipients;
+    rfqApiSpy.getRfq.and.returnValue(pending);
     recipientButtons[0].click();
     fixture.detectChanges();
-    expect(rfqApiSpy.getRfq).toHaveBeenCalledTimes(1);
+    expect(rfqApiSpy.getRfq).toHaveBeenCalledTimes(2);
+    expect(component.recipientsCache()['rfq-draft-1']?.loading).toBeFalse();
+    expect(component.recipientsCache()['rfq-draft-1']?.recipients).toBe(cached);
+    // A third opening while the refresh is in flight sends nothing more.
+    recipientButtons[0].click();
+    recipientButtons[0].click();
+    expect(rfqApiSpy.getRfq).toHaveBeenCalledTimes(2);
+    pending.next({ rfq: {}, lines: [], recipients: [] } as unknown as RfqDetail);
+    expect(component.recipientsCache()['rfq-draft-1']?.recipients).toEqual([]);
+  });
+
+  it('keeps a newer recipients result when an older refresh fails afterwards (PPS-242)', () => {
+    const recipient = (delivery: 'delivered' | null) => ({
+      id: 'rec-1', tenant_id: 't1', rfq_id: 'rfq-1', supplier_id: 's1', supplier_name: 'Alpha',
+      status: 'sent' as const, outbound_message_id: '<m@mg.example>', sent_at: '2026-09-26T14:30:00Z',
+      created_at: '2026-09-25T10:00:00Z', delivery_status: delivery,
+    });
+    const detail = (delivery: 'delivered' | null) =>
+      ({ rfq: {}, lines: [], recipients: [recipient(delivery)] }) as unknown as RfqDetail;
+    rfqApiSpy.getRfq.and.returnValue(of(detail(null)));
+    component.loadRecipients('rfq-1');
+
+    const older = new Subject<RfqDetail>();
+    rfqApiSpy.getRfq.and.returnValue(older);
+    component.loadRecipients('rfq-1');            // a refresh, still in flight
+    component.loadRfqs();                         // the list reloads and clears the cache
+    rfqApiSpy.getRfq.and.returnValue(of(detail('delivered')));
+    component.loadRecipients('rfq-1');            // reopened: the newer result arrives
+    older.error(new HttpErrorResponse({ status: 500 }));
+
+    expect(component.recipientsCache()['rfq-1']?.recipients?.[0].delivery_status).toBe('delivered');
+    expect(component.recipientsCache()['rfq-1']?.error).toBeFalse();
   });
 
   it('shows error state in popover when rfqApi.getRfq fails', async () => {
@@ -1266,6 +1301,29 @@ describe('HistoryComponent', () => {
     expect(dialog.contains(document.activeElement)).toBeTrue();
     expect(dialog.querySelector('[role="menuitem"]')).toBeNull();
     expect(dialog.querySelector('.status-dot')?.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('shows what the mail provider reported for a sent email (PPS-242)', async () => {
+    rfqApiSpy.getRfq.and.returnValue(of({
+      rfq: { ...mockRfqs[1], tenant_id: 't1', idempotency_key: 'k1', tenant_terms: null },
+      lines: [],
+      recipients: (['delivered', 'bounced', null] as const).map((delivery, index) => ({
+        id: `rec-d${index}`, tenant_id: 't1', rfq_id: 'rfq-1', supplier_id: `s${index}`,
+        supplier_name: `Supplier ${index}`, supplier_contact_email: null, status: 'sent' as const,
+        outbound_message_id: `<m${index}@mg.example>`, sent_at: '2026-09-26T14:30:00Z',
+        created_at: '2026-09-25T10:00:00Z', delivery_status: delivery,
+      })),
+    } as RfqDetail));
+    await openRecipientsPopover();
+    const rows = Array.from(document.querySelectorAll('.recipients-popover .recipient-row'));
+    expect(rows.map((row) => row.querySelector('.recipient-status')?.textContent?.trim())).toEqual([
+      enCatalog.rfq.history.recipientStatus_delivered,
+      enCatalog.rfq.history.recipientStatus_bounced,
+      enCatalog.rfq.history.recipientStatus_sent,
+    ]);
+    expect(rows.map((row) => row.querySelector('.status-dot')?.classList.contains('dot-bounced'))).toEqual([false, true, false]);
+    expect(arCatalog.rfq.history.recipientStatus_delivered).toBeTruthy();
+    expect(arCatalog.rfq.history.recipientStatus_bounced).toBeTruthy();
   });
 
   it('names and positions the recipients dialog in Arabic', async () => {

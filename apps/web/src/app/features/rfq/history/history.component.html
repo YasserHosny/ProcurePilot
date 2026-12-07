@@ -214,9 +214,9 @@
                       <div class="recipients-list">
                         @for (recipient of recipientsCache()[rfq.id]?.recipients; track recipient.id) {
                           <div class="recipient-row">
-                            <span aria-hidden="true" class="status-dot" [ngClass]="'dot-' + recipient.status"></span>
+                            <span aria-hidden="true" class="status-dot" [ngClass]="'dot-' + recipientDisplayStatus(recipient)"></span>
                             <span class="recipient-name">{{ recipient.supplier_name || ('rfq.history.unknownSupplier' | translate) }}</span>
-                            <span class="recipient-status">{{ 'rfq.history.recipientStatus_' + recipient.status | translate }}</span>
+                            <span class="recipient-status">{{ 'rfq.history.recipientStatus_' + recipientDisplayStatus(recipient) | translate }}</span>
                             @if (recipient.sent_at) {
                               <span class="recipient-time">{{ recipient.sent_at | formatDate: timeFormatOptions }}</span>
                             }

@@ -4946,7 +4946,9 @@
         "reference_asc": "الرقم المرجعي: من الأدنى إلى الأعلى"
       },
       "pagerLabel": "صفحات سجل طلبات عروض الأسعار",
-      "recipientStatus_manual": "أضيف يدويًا"
+      "recipientStatus_manual": "أضيف يدويًا",
+      "recipientStatus_delivered": "مُسلَّم",
+      "recipientStatus_bounced": "مرتد"
     },
     "detail": {
       "cancelledAtLabel": "تاريخ الإلغاء",
@@ -5089,7 +5091,9 @@
         "many": "مطلوب خلال {{count}} يوماً ولم يرد بعض الموردين",
         "other": "مطلوب خلال {{count}} يوم ولم يرد بعض الموردين"
       },
-      "recipientStatus_manual": "أضيف يدويًا"
+      "recipientStatus_manual": "أضيف يدويًا",
+      "recipientStatus_delivered": "مُسلَّم",
+      "recipientStatus_bounced": "مرتد"
     },
     "guardrails": {
       "costCentresError": "تعذر تحميل مراكز التكلفة.",

@@ -298,6 +298,8 @@ table {
   &.dot-failed { background: var(--pp-error); }
   &.dot-draft { background: var(--pp-text-muted); }
   &.dot-manual { background: var(--pp-info); }
+  &.dot-delivered { background: var(--pp-success); }
+  &.dot-bounced { background: var(--pp-error); }
 }
 
 .recipient-reply-wrap {
