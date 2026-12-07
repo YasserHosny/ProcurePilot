@@ -1289,8 +1289,8 @@ Sends a structured request for quotation to one or more suppliers by email. Repl
 | 1 | **Page title — "RFQ History"** | Tracks every request for quotation you've created. |
 | 2 | **Create RFQ button** | Top-right of the header. Navigates to `/rfq/create` (above) — this is the app's navigation entry point into Create RFQ. |
 | 3 | **Guardrails button** | Owner only. Navigates to the guardrail settings screen (below). |
-| 4 | **RFQ table** | One row per RFQ: status (Draft/Sent/Responded/Expired/Converted), needed-by date, sent date, recipient count, and response count. |
-| 5 | **Row click** | A `Draft` row you created reopens the draft for editing (`/rfq/:id/edit`); anyone else's draft, and any `Sent`/`Responded`/`Expired` row, opens the Compare RFQ Responses screen (below). A `Converted` row opens the purchase request it produced (§19). |
+| 4 | **RFQ table** | One row per RFQ: reference, items (the first product and how many more, for example «Basmati rice 10 kg +3 more»; hidden on phones), status (Draft/Sent/Responded/Expired/Converted/Cancelled), needed-by date, sent date, recipient count, and response count. A `Converted` RFQ whose request was withdrawn (for a split, every request in it) also says **Request withdrawn**; it stays `Converted`. |
+| 5 | **Row click** | A `Draft` row you created reopens the draft for editing (`/rfq/:id/edit`); anyone else's draft, and any `Sent`/`Responded`/`Expired` row, opens the Compare RFQ Responses screen (below). A `Converted` row opens the RFQ too; its page links to the request(s) it produced (§19). |
 | 6 | **Edit / Send (draft rows)** | Shown only on drafts you created. **Edit** reopens the draft; **Send** asks for confirmation, then emails the RFQ to every recipient — the same as **Send RFQ** on the form. |
 
 ### Guardrail settings

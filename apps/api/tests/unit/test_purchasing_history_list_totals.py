@@ -44,6 +44,9 @@ def test_rfq_total_is_counted_before_limit_and_offset(
         "created_by_membership_id": member.membership_id,
         "recipient_count": 1,
         "response_count": 0,
+        "first_items": ["Basmati rice 10 kg"],
+        "item_count": 1,
+        "request_withdrawn": False,
         "total": 34,
     }
     cur = Mock()

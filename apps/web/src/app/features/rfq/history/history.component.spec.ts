@@ -559,9 +559,56 @@ describe('HistoryComponent', () => {
     expect(router.navigate).toHaveBeenCalledWith(['/rfq', 'rfq-1']);
   });
 
-  it('should navigate to request view for converted RFQ', () => {
+  it('opens RFQ Details, not the request, for a converted RFQ with one request (PPS-249)', () => {
     component.onRowClick(mockRfqs[2]);
-    expect(router.navigate).toHaveBeenCalledWith(['/requests', 'pr-1']);
+    expect(router.navigate).toHaveBeenCalledWith(['/rfq', 'rfq-2']);
+  });
+
+  describe('Items column and withdrawn requests (PPS-248, PPS-249)', () => {
+    const withItems: RfqSummary[] = [
+      { ...mockRfqs[1], item_summary: { first_items: ['Basmati rice 10 kg'], item_count: 4 } },
+      { ...mockRfqs[2], item_summary: { first_items: ['أرز بسمتي'], item_count: 1 }, request_withdrawn: true },
+    ];
+    const isolate = (text: string | null | undefined) => (text ?? '').replace(/[\u2068\u2069]/g, '').trim();
+
+    it('shows the first product and how many more lines there are', () => {
+      component.rfqs.set(withItems);
+      fixture.detectChanges();
+      const cells = fixture.nativeElement.querySelectorAll('td.mat-column-items');
+      expect(cells.length).toBe(2);
+      expect(isolate(cells[0].textContent)).toBe('Basmati rice 10 kg +3 more');
+      expect(isolate(cells[1].textContent)).toBe('أرز بسمتي');
+    });
+
+    it('isolates the product name and counts in Arabic', () => {
+      TestBed.inject(TranslateService).use('ar');
+      component.rfqs.set(withItems);
+      fixture.detectChanges();
+      const cell = fixture.nativeElement.querySelector('td.mat-column-items');
+      expect(cell.textContent).toContain('\u2068Basmati rice 10 kg\u2069');
+      expect(isolate(cell.textContent)).toBe('Basmati rice 10 kg و٣ أخرى');
+    });
+
+    it('names the items in the row\'s accessible name', () => {
+      expect(isolate(component.getRowAccessibleName(withItems[0]))).toContain('Open RFQ Basmati rice 10 kg +3 more, Sent');
+    });
+
+    it('marks a converted RFQ whose requests were all withdrawn, and keeps «Converted»', () => {
+      component.rfqs.set(withItems);
+      fixture.detectChanges();
+      const markers = fixture.nativeElement.querySelectorAll('[data-testid="rfq-request-withdrawn"]');
+      expect(markers.length).toBe(1);
+      expect(markers[0].textContent.trim()).toBe(enCatalog.rfq.history.requestWithdrawn);
+      const rows = fixture.nativeElement.querySelectorAll('tr.mat-mdc-row');
+      expect(rows[1].textContent).toContain(enCatalog.rfq.history.status_converted);
+      expect(component.getRowAccessibleName(withItems[1])).toContain(enCatalog.rfq.history.requestWithdrawn);
+    });
+
+    it('has Arabic strings for the new labels', () => {
+      expect(arCatalog.rfq.history.items).toBeTruthy();
+      expect(arCatalog.rfq.history.itemsMore).toContain('{{count}}');
+      expect(arCatalog.rfq.history.requestWithdrawn).toBeTruthy();
+    });
   });
 
   it('navigates to details view for a converted RFQ with several requests', () => {
@@ -1289,6 +1336,7 @@ describe('HistoryComponent', () => {
       component.isBelow768.set(false);
       expect(component.displayedColumns()).toEqual([
         'reference',
+        'items',
         'status',
         'neededBy',
         'sentAt',
@@ -1302,7 +1350,7 @@ describe('HistoryComponent', () => {
     it('hides recipients and responses below 1200px', () => {
       component.isBelow1200.set(true);
       component.isBelow768.set(false);
-      expect(component.displayedColumns()).toEqual(['reference', 'status', 'neededBy', 'sentAt', 'actions']);
+      expect(component.displayedColumns()).toEqual(['reference', 'items', 'status', 'neededBy', 'sentAt', 'actions']);
       expect(component.showCountsInMenu()).toBeTrue();
     });
 
@@ -1331,7 +1379,7 @@ describe('HistoryComponent', () => {
       // Tablet size (below 1200px, not below 768px)
       tabletSubject.next({ matches: true, breakpoints: { '(max-width: 1199.98px)': true } });
       mobileSubject.next({ matches: false, breakpoints: { '(max-width: 767.98px)': false } });
-      expect(respComp.displayedColumns()).toEqual(['reference', 'status', 'neededBy', 'sentAt', 'actions']);
+      expect(respComp.displayedColumns()).toEqual(['reference', 'items', 'status', 'neededBy', 'sentAt', 'actions']);
 
       // Mobile size (below 768px)
       mobileSubject.next({ matches: true, breakpoints: { '(max-width: 767.98px)': true } });
@@ -1342,6 +1390,7 @@ describe('HistoryComponent', () => {
       mobileSubject.next({ matches: false, breakpoints: { '(max-width: 767.98px)': false } });
       expect(respComp.displayedColumns()).toEqual([
         'reference',
+        'items',
         'status',
         'neededBy',
         'sentAt',

@@ -39,6 +39,8 @@ interface ReminderApiSpy {
   sendReminder: jasmine.Spy<(rfqId: string, recipientId: string, key?: string) => Observable<ReminderRecipient>>;
 }
 
+const isolate = (text: string | null | undefined) => (text ?? '').replace(/[\u2068\u2069]/g, '');
+
 function catalogString(catalog: unknown, path: string): string {
   return path.split('.').reduce<unknown>(
     (acc, part) => (acc as Record<string, unknown> | undefined)?.[part], catalog,
@@ -357,11 +359,21 @@ describe('DetailComponent (RFQ Details)', () => {
         rfq: { ...mockSentDetail.rfq, status: 'cancelled' },
         recipients: mockSentDetail.recipients.map((recipient) => ({ ...recipient, status: 'draft', sent_at: null })),
       });
-      expect(component.breadcrumbText()).toBe('RFQ · Cancelled');
+      expect(isolate(component.breadcrumbText())).toBe('Organic Olive Oil +1 more · Cancelled');
     });
 
     it('keeps the sent date for an RFQ that was sent and then cancelled', () => {
       component.rfqDetail.set({ ...mockSentDetail, rfq: { ...mockSentDetail.rfq, status: 'cancelled' } });
+      expect(isolate(component.breadcrumbText())).toContain('Organic Olive Oil +1 more · Sent');
+    });
+
+    it('names the RFQ by its items, like RFQ History (PPS-248)', () => {
+      component.rfqDetail.set({ ...mockSentDetail, lines: mockSentDetail.lines.slice(0, 1) });
+      expect(component.breadcrumbText()).toContain('\u2068Organic Olive Oil\u2069 · Sent');
+    });
+
+    it('falls back to «RFQ» when there are no lines', () => {
+      component.rfqDetail.set({ ...mockSentDetail, lines: [] });
       expect(component.breadcrumbText()).toContain('RFQ · Sent');
     });
 
@@ -542,7 +554,7 @@ describe('DetailComponent (RFQ Details)', () => {
     expect(breadcrumb?.getAttribute('aria-label')).toBe(TestBed.inject(TranslateService).instant('common.breadcrumbLabel'));
     const link = breadcrumb?.querySelector('a.breadcrumb-link');
     expect(link?.getAttribute('routerLink') ?? link?.getAttribute('href')).toBe('/rfq/history');
-    expect(breadcrumb?.querySelector('.breadcrumb-current')?.textContent).toContain('RFQ · Sent');
+    expect(isolate(breadcrumb?.querySelector('.breadcrumb-current')?.textContent)).toContain('Organic Olive Oil +1 more · Sent');
   });
 
   it('renders breadcrumb with Draft for draft RFQ', async () => {
@@ -741,6 +753,31 @@ describe('DetailComponent (RFQ Details)', () => {
     expect(links?.length).toBe(1);
     expect(links?.[0].getAttribute('href')).toBe('/requests/pr-101');
     expect(banner?.querySelector('[data-testid="rfq-detail-group-line"]')).toBeNull();
+  });
+
+  it('shows «Request withdrawn» next to «Converted» once every request is withdrawn (PPS-249)', async () => {
+    const converted: RfqDetail = {
+      ...mockSentDetail,
+      rfq: { ...mockSentDetail.rfq, id: 'rfq-conv-w', status: 'converted' },
+      converted_purchase_request_ids: ['pr-101'],
+      request_group_id: null,
+    };
+    for (const withdrawn of [false, true]) {
+      rfqApiSpy.getRfq.and.returnValue(of({ ...converted, request_withdrawn: withdrawn }));
+      paramMapSubject.next(convertToParamMap({ id: withdrawn ? 'rfq-conv-w' : 'rfq-conv-open' }));
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      const compiled = fixture.nativeElement as HTMLElement;
+      const marker = compiled.querySelector('[data-testid="rfq-detail-request-withdrawn"]');
+      expect(!!marker).toBe(withdrawn);
+      if (marker) {
+        expect(marker.textContent?.trim()).toBe(enCatalog.rfq.history.requestWithdrawn);
+        expect(compiled.querySelector('.details-grid .status-badge')?.textContent?.trim())
+          .toBe(enCatalog.rfq.history.status_converted);
+      }
+    }
   });
 
   it('renders "Converted into 2 requests" with two links and group line when converted into two requests with group', async () => {

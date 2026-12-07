@@ -413,3 +413,11 @@ table {
   background: var(--pp-error-container);
   color: var(--pp-error);
 }
+
+// PPS-249: shown next to «Converted» once every request the RFQ became is withdrawn.
+.request-withdrawn {
+  display: inline-block;
+  margin-inline-start: 8px;
+  font-size: 12px;
+  color: var(--mat-sys-on-surface-variant);
+}

@@ -28,6 +28,7 @@ import { FormatService } from '../../../core/format/format.service';
 import { parseIsoDateLocal } from '../../../core/format/iso-date';
 import { RoleDirective } from '../../../core/auth/role.directive';
 import { REPLY_CAPTURE_OFF_WARNING, RfqReplyCapture } from '../reply-capture';
+import { rfqItemsLabel } from '../rfq-items';
 import { CatalogueConfirmDialogComponent } from '../../catalogue/confirm-dialog/confirm-dialog.component';
 import { ApiService } from '../../../core/api/api.service';
 import { SessionService } from '../../../core/auth/session.service';
@@ -131,9 +132,9 @@ export class HistoryComponent implements OnInit {
       return ['reference', 'status', 'neededBy', 'actions'];
     }
     if (this.isBelow1200()) {
-      return ['reference', 'status', 'neededBy', 'sentAt', 'actions'];
+      return ['reference', 'items', 'status', 'neededBy', 'sentAt', 'actions'];
     }
-    return ['reference', 'status', 'neededBy', 'sentAt', 'recipients', 'responses', 'actions'];
+    return ['reference', 'items', 'status', 'neededBy', 'sentAt', 'recipients', 'responses', 'actions'];
   });
 
   readonly showCountsInMenu = computed(() => this.isBelow1200());
@@ -337,14 +338,26 @@ export class HistoryComponent implements OnInit {
     return this.translate.instant('rfq.history.showingRfqs', { count: formatted });
   }
 
+  /** «Basmati rice 10 kg +3 more», or empty when the list returned no summary. */
+  itemsLabel(rfq: RfqSummary): string {
+    const summary = rfq.item_summary;
+    return summary
+      ? rfqItemsLabel(summary.first_items[0], summary.item_count, this.translate, this.formatService)
+      : '';
+  }
+
   getRowAccessibleName(rfq: RfqSummary): string {
     const statusKey = `rfq.history.status_${rfq.status}`;
-    const statusText = this.translate.instant(statusKey);
+    let statusText = this.translate.instant(statusKey);
+    if (rfq.request_withdrawn) {
+      statusText = `${statusText}, ${this.translate.instant('rfq.history.requestWithdrawn')}`;
+    }
     const dateText = this.formatService.formatDate(rfq.needed_by_date);
-    return this.translate.instant('rfq.history.openRfqAriaLabel', {
-      status: statusText,
-      date: dateText,
-    });
+    const items = this.itemsLabel(rfq);
+    return this.translate.instant(
+      items ? 'rfq.history.openRfqWithItemsAriaLabel' : 'rfq.history.openRfqAriaLabel',
+      { items, status: statusText, date: dateText },
+    );
   }
 
   getRecipientsAriaLabel(count: number): string {
@@ -467,24 +480,9 @@ export class HistoryComponent implements OnInit {
 
   onRowClick(rfq: RfqSummary, event?: Event): void {
     event?.stopPropagation();
-    if (rfq.status === 'draft') {
-      this.router.navigate(this.isCreator(rfq)
-        ? ['/rfq', rfq.id, 'edit'] : ['/rfq', rfq.id]);
-    } else if (rfq.status === 'converted') {
-      const ids = rfq.converted_purchase_request_ids;
-      if (ids && ids.length > 1) {
-        this.router.navigate(['/rfq', rfq.id]);
-      } else {
-        const singleId = ids && ids.length === 1 ? ids[0] : rfq.converted_purchase_request_id;
-        if (singleId) {
-          this.router.navigate(['/requests', singleId]);
-        } else {
-          this.router.navigate(['/rfq', rfq.id]);
-        }
-      }
-    } else {
-      this.router.navigate(['/rfq', rfq.id]);
-    }
+    // A converted row opens the RFQ too (PPS-249); RFQ Details links to its request(s).
+    this.router.navigate(rfq.status === 'draft' && this.isCreator(rfq)
+      ? ['/rfq', rfq.id, 'edit'] : ['/rfq', rfq.id]);
   }
 
   onEditDraft(rfq: RfqSummary, event?: Event): void {

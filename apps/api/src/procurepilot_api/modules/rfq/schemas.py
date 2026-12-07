@@ -239,6 +239,13 @@ class GuardrailUpdateInput(BaseModel):
         return value
 
 
+class RfqItemSummary(BaseModel):
+    """The RFQ's first lines' product names, in RFQ line order, and how many lines it has."""
+
+    first_items: list[str]
+    item_count: int
+
+
 class RfqSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -254,6 +261,12 @@ class RfqSummary(BaseModel):
     response_count: int
     converted_purchase_request_ids: list[UUID] = Field(default_factory=list)
     request_group_id: UUID | None = None
+    # PPS-248: the first line's product and the line count, so rows can be told apart.
+    item_summary: RfqItemSummary = Field(
+        default_factory=lambda: RfqItemSummary(first_items=[], item_count=0)
+    )
+    # PPS-249: converted, and every request it became has since been withdrawn.
+    request_withdrawn: bool = False
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -273,14 +286,10 @@ class RfqList(BaseModel):
 class RfqDetail(BaseModel):
     converted_purchase_request_ids: list[UUID] = Field(default_factory=list)
     request_group_id: UUID | None = None
+    request_withdrawn: bool = False
     rfq: Rfq
     lines: list[RfqLine]
     recipients: list[RfqRecipient]
-
-
-class LinkableRfqItems(BaseModel):
-    first_items: list[str]
-    item_count: int
 
 
 class LinkableRfq(BaseModel):
@@ -291,7 +300,7 @@ class LinkableRfq(BaseModel):
     sent_at: datetime | None = None
     needed_by_date: date
     effective_status: Literal["sent", "responded", "expired"]
-    item_summary: LinkableRfqItems
+    item_summary: RfqItemSummary
     supplier_is_recipient: bool
     supplier_has_reply: bool
     # The only RFQ where the supplier is a recipient with no reply yet; at most one per list.

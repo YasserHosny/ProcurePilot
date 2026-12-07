@@ -206,6 +206,11 @@
                   <span class="status-badge" [ngClass]="getStatusClass(detail.rfq.status)">
                     {{ 'rfq.history.status_' + detail.rfq.status | translate }}
                   </span>
+                  @if (detail.request_withdrawn) {
+                    <span class="request-withdrawn" data-testid="rfq-detail-request-withdrawn">
+                      {{ 'rfq.history.requestWithdrawn' | translate }}
+                    </span>
+                  }
                   @if (detail.rfq.status === 'sent' || detail.rfq.status === 'responded') {
                     <div class="status-summary-line" data-testid="rfq-detail-status-summary">
                       {{ recipientSummaryText() }}

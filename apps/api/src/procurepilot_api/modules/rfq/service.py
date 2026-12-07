@@ -64,6 +64,24 @@ _EFFECTIVE_STATUS_SQL = (
     "then 'expired' else r.status end"
 )
 
+# PPS-249: a converted RFQ stays converted (ADR-023); this says every request it became, for a
+# split the whole group, has since been withdrawn.
+_REQUEST_WITHDRAWN_SQL = """(
+    r.status = 'converted'
+    AND EXISTS (
+        SELECT 1 FROM purchase_request pr
+        JOIN rfq_response resp ON resp.id = pr.source_rfq_response_id
+        JOIN rfq_recipient rec ON rec.id = resp.rfq_recipient_id
+        WHERE rec.tenant_id = r.tenant_id AND rec.rfq_id = r.id
+    )
+    AND NOT EXISTS (
+        SELECT 1 FROM purchase_request pr
+        JOIN rfq_response resp ON resp.id = pr.source_rfq_response_id
+        JOIN rfq_recipient rec ON rec.id = resp.rfq_recipient_id
+        WHERE rec.tenant_id = r.tenant_id AND rec.rfq_id = r.id AND pr.status <> 'withdrawn'
+    )
+)"""
+
 _LIST_SORT_SQL = {
     "created_desc": "r.created_at DESC, r.id DESC",
     "created_asc": "r.created_at ASC, r.id ASC",
@@ -285,7 +303,7 @@ class RfqService:
                     f"select r.id, r.tenant_id, r.created_by_membership_id, "
                     f"{_EFFECTIVE_STATUS_SQL} as status, r.needed_by_date, "
                     "r.tenant_terms, r.idempotency_key, r.created_at, r.cancelled_at, "
-                    "r.reference_number "
+                    f"r.reference_number, {_REQUEST_WITHDRAWN_SQL} as request_withdrawn "
                     "from rfq r where r.id = %s",
                     (rfq_id,),
                 )
@@ -344,7 +362,14 @@ class RfqService:
                 conversion = cur.fetchone()
                 if row["status"] != "converted":
                     conversion = {"converted_purchase_request_ids": [], "request_group_id": None}
-                return RfqDetail(rfq=Rfq(**row), lines=lines, recipients=recipients, **conversion)
+                request_withdrawn = row.pop("request_withdrawn")
+                return RfqDetail(
+                    rfq=Rfq(**row),
+                    lines=lines,
+                    recipients=recipients,
+                    request_withdrawn=request_withdrawn,
+                    **conversion,
+                )
 
     def cancel(self, *, member: CurrentMember, rfq_id: uuid.UUID) -> Rfq:
         with _authenticated_db(self.settings, member) as conn:
@@ -1536,7 +1561,22 @@ class RfqService:
                 (
                     SELECT g.id FROM purchase_request_group g
                     WHERE g.tenant_id = r.tenant_id AND g.rfq_id = r.id
-                ) as request_group_id
+                ) as request_group_id,
+                array(
+                    SELECT coalesce(wp.tenant_name, cp.name)
+                    FROM rfq_line l
+                    JOIN workspace_product wp
+                        ON wp.tenant_id = l.tenant_id AND wp.id = l.workspace_product_id
+                    LEFT JOIN canonical_product cp ON cp.id = wp.canonical_product_id
+                    WHERE l.tenant_id = r.tenant_id AND l.rfq_id = r.id
+                    ORDER BY l.position, l.created_at, l.id
+                    LIMIT 1
+                ) as first_items,
+                (
+                    SELECT count(*) FROM rfq_line l
+                    WHERE l.tenant_id = r.tenant_id AND l.rfq_id = r.id
+                ) as item_count,
+                {_REQUEST_WITHDRAWN_SQL} as request_withdrawn
             FROM rfq r
             WHERE {" AND ".join(query_filters)}
             ORDER BY {_LIST_SORT_SQL[sort]}
@@ -1555,7 +1595,18 @@ class RfqService:
         else:
             next_cursor = None
 
-        items = [RfqSummary.model_validate(row) for row in rows]
+        items = [
+            RfqSummary.model_validate(
+                {
+                    **row,
+                    "item_summary": {
+                        "first_items": row["first_items"],
+                        "item_count": row["item_count"],
+                    },
+                }
+            )
+            for row in rows
+        ]
         total = rows[0]["total"] if rows else (0 if offset == 0 else None)
         return RfqList(items=items, next_cursor=next_cursor, total=total)
 
