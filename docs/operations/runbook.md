@@ -268,7 +268,9 @@ Common reasons Bedrock fails silently:
 - AWS credential environment variables not set on the worker container.
 
 To diagnose: check the worker container logs in the bunny.net dashboard for the Bedrock
-exception. Azure DI fallback often produces excellent results (95%+ confidence) so the
+exception. Logs are kept only a few days, so also compare `field_extraction.extraction_method` with the
+configured mode: from 2026-09-08 every real extraction was `azure_di` while the worker was set to
+`bedrock`, because its AWS key had stopped working (PPS-284). Azure DI fallback often produces excellent results (95%+ confidence) so the
 failure may go unnoticed in production.
 
 ### 7.6 Container Env Var Changes Require Redeployment
@@ -449,9 +451,13 @@ is a no-op. Run outside the API's venv, put `packages/py-logging/src` on `PYTHON
 The procurement analyst understands a question with a model: which kind of question it is, which
 supplier or product it names, which dates. With `ANALYST_INTENT_PROVIDER_MODE=stub` (the default) it
 falls back to an English keyword list that never reads names or dates, so «with Almarai» answers for
-every supplier and most Arabic questions are refused. Hosted runs `bedrock` (PPS-275, owner decision
-2026-12-06: Claude Haiku 4.5, processed in the US for the pilot; revisit before a GCC tenant contract
-requires in-region processing).
+every supplier and most Arabic questions are refused. **Hosted runs the stub** until a working AWS key
+exists: the only key (account `524256002093`, shared with the extraction worker) has been rejected since
+2026-09-08 (`UnrecognizedClientException`), so the 2026-12-07 switch was reverted (PPS-275). Once there
+is one, the owner decision (2026-12-06) is `bedrock` with Claude Haiku 4.5, processed in the US for the
+pilot; revisit before a GCC tenant contract requires in-region processing. Test a key first with
+`aws sts get-caller-identity`, and run the checks below each in a fresh conversation: on the stub a
+follow-up inherits the previous turn's category, so it proves nothing.
 
 Set on the `procurepilot-backend` container in `procurepilot-production` (then §7.6):
 
