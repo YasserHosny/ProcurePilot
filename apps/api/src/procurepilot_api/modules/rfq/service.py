@@ -78,6 +78,23 @@ _REQUEST_WITHDRAWN_SQL = """(
     ) END
 )"""
 
+# PPS-242: a recipient's delivery status, the latest event for its current email with a bounce
+# before a delivery. Shared by RFQ Details and the reminder response, so a reminder keeps it.
+_RECIPIENT_DELIVERY_COLUMNS = (
+    "delivery.event as delivery_status, delivery.occurred_at as delivery_status_at"
+)
+_RECIPIENT_DELIVERY_JOIN = """
+    left join lateral (
+      select e.event, e.occurred_at
+      from rfq_recipient_delivery_event e
+      where e.tenant_id = r.tenant_id
+        and e.rfq_recipient_id = r.id
+        and e.message_id = btrim(r.outbound_message_id, '<> ')
+      order by e.event = 'bounced' desc, e.occurred_at desc
+      limit 1
+    ) delivery on true
+"""
+
 _LIST_SORT_SQL = {
     "created_desc": "r.created_at DESC, r.id DESC",
     "created_asc": "r.created_at ASC, r.id ASC",
@@ -322,9 +339,15 @@ class RfqService:
                               s.contact_email as supplier_contact_email,
                               (select count(*) from rfq_response resp
                                where resp.tenant_id = r.tenant_id
-                                 and resp.rfq_recipient_id = r.id) as response_count
+                                 and resp.rfq_recipient_id = r.id) as response_count,
+                              """
+                    + _RECIPIENT_DELIVERY_COLUMNS
+                    + """
                        from rfq_recipient r
                        left join supplier s on s.id = r.supplier_id and s.tenant_id = r.tenant_id
+                       """
+                    + _RECIPIENT_DELIVERY_JOIN
+                    + """
                        where r.rfq_id = %s
                        order by r.created_at, r.id""",
                     (rfq_id,),
@@ -634,6 +657,9 @@ class RfqService:
                         "body": rendered.text,
                         "html": rendered.html,
                         "from_name": rendered.from_name,
+                        # PPS-242: echoed in Mailgun's events, which the delivery webhook
+                        # matches to this recipient (modules/rfq/delivery.py).
+                        "variables": {"rfq_recipient_id": str(recipient.id)},
                     }
                     if reply_to:
                         send_kwargs["headers"] = {"Reply-To": reply_to}
@@ -1823,9 +1849,15 @@ def _fetch_reminder_recipient(
                   s.contact_email as supplier_contact_email,
                   (select count(*) from rfq_response resp
                    where resp.tenant_id = r.tenant_id
-                     and resp.rfq_recipient_id = r.id) as response_count
+                     and resp.rfq_recipient_id = r.id) as response_count,
+                  """
+        + _RECIPIENT_DELIVERY_COLUMNS
+        + """
            from rfq_recipient r
            left join supplier s on s.id = r.supplier_id and s.tenant_id = r.tenant_id
+           """
+        + _RECIPIENT_DELIVERY_JOIN
+        + """
            where r.rfq_id = %s and r.id = %s""",
         (rfq_id, recipient_id),
     )

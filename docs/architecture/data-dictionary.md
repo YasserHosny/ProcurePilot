@@ -2631,6 +2631,22 @@ and every preparation is appended to `audit_event`.
 
 `RfqRecipient` (table `rfq_recipient`) is one supplier asked within one RFQ, tracking that specific supplier's send status independently of any reply. Unique index `rfq_recipient_rfq_supplier_key` on `(tenant_id, rfq_id, supplier_id)` (`20261104000000`). Trigger `rfq_recipient_guard_client_write` (`20261203100000`) keeps a recipient's tenant, RFQ and supplier fixed for client sessions and refuses deleting a recipient that has a reply.
 
+### `RfqRecipientDeliveryEvent`
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | uuid | Primary key |
+| `tenant_id` | uuid | Required FK -> Tenant |
+| `rfq_recipient_id` | uuid | Required FK -> RfqRecipient, `on delete cascade` |
+| `message_id` | text | Required; the sent email's message id without angle brackets |
+| `event` | text | Required; `delivered` or `bounced` (a permanent failure) |
+| `occurred_at` | timestamptz | Required; when the mail provider says it happened |
+| `provider_event_id` | text | Required; the provider's event id. Unique with the recipient, so a webhook delivered twice records once |
+| `reason` | text | Nullable; the bounce reason, at most 500 characters |
+| `created_at` | timestamptz | Required |
+
+`RfqRecipientDeliveryEvent` (table `rfq_recipient_delivery_event`, `20261207100000`, PPS-242) is what Mailgun reported for an RFQ email. A recipient's delivery status reads the events for its *current* `outbound_message_id`, a bounce outranking a delivery, so a resent email starts without one. Members read their workspace's events where they can read the recipient and write none: rows come only from `record_rfq_delivery_event` (security definer), which only `service_role`, the API's webhook connection, may execute (privilege check 14). The event names its recipient through the Mailgun variable `rfq_recipient_id` set at send, and is kept with its message id; it counts only while that recipient's current email has that id, so an event that arrives before the send commits counts once it does. Members can write their own `outbound_message_id`, so the message id alone never picks the recipient. Opens are not recorded.
+
 ### `RfqResponse`
 
 | Field | Type | Notes |

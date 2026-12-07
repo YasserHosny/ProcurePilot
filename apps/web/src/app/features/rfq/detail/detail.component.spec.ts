@@ -1727,6 +1727,22 @@ describe('DetailComponent (RFQ Details)', () => {
       expect(arCatalog.rfq.detail.recipientStatus_manual).toBeTruthy();
     });
 
+    it('shows Delivered or Bounced for a sent email once the mail provider reports it (PPS-242)', () => {
+      setRecipients([
+        recipient({ id: 'd1', status: 'sent', delivery_status: 'delivered' }),
+        recipient({ id: 'b1', status: 'sent', delivery_status: 'bounced' }),
+        recipient({ id: 's1', status: 'sent', delivery_status: null }),
+      ]);
+      const texts = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.recipient-status-wrap .status-text'))
+        .map((el) => el.textContent?.trim());
+      expect(texts).toEqual([
+        enCatalog.rfq.detail.recipientStatus_delivered,
+        enCatalog.rfq.detail.recipientStatus_bounced,
+        enCatalog.rfq.detail.recipientStatus_sent,
+      ]);
+      expect(arCatalog.rfq.detail.recipientStatus_bounced).toBeTruthy();
+    });
+
     it('shows reminders sent and the last reminder time', () => {
       const lastReminderAt = '2026-11-01T09:30:00Z';
       setRecipients([recipient({

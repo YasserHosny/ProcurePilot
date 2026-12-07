@@ -327,3 +327,34 @@ def test_a_policy_that_reads_the_raw_tenant_claim_is_reported() -> None:
         finally:
             conn.rollback()
     assert "policy raw_claim_probe on webhook_subscription reads claimed_tenant_id()" in failures
+
+
+@pytest.mark.parametrize(
+    ("grant", "failure"),
+    [
+        (
+            "grant execute on function record_rfq_delivery_event(uuid, text, text, timestamptz,"
+            " text, text) to authenticated",
+            "authenticated can EXECUTE record_rfq_delivery_event; only the API's webhook calls it",
+        ),
+        (
+            "grant insert on rfq_recipient_delivery_event to anon",
+            "anon can INSERT rfq_recipient_delivery_event; "
+            "only record_rfq_delivery_event writes it",
+        ),
+        (
+            "grant update (reason) on rfq_recipient_delivery_event to authenticated",
+            "authenticated can UPDATE rfq_recipient_delivery_event; "
+            "only record_rfq_delivery_event writes it",
+        ),
+    ],
+)
+def test_a_client_right_to_write_delivery_events_is_reported(grant: str, failure: str) -> None:
+    """RFQ delivery events come only from the mail provider's signed webhook (PPS-242)."""
+    with connect(TEST_DATABASE_URL) as conn:
+        try:
+            conn.execute(grant)
+            failures, _warnings = run(conn, None)
+        finally:
+            conn.rollback()
+    assert failure in failures

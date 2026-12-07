@@ -19,6 +19,9 @@ class Mailer(Protocol):
     `from_address` is the sender; left out, the mail goes from `noreply@` the sending domain,
     which is right for mail nobody should answer. A caller that passes one must pass an address
     on the sending domain: Mailgun does not send from a domain it does not own.
+
+    `variables` are Mailgun custom variables: not shown to the recipient, echoed back in the
+    events Mailgun posts for the message (the RFQ delivery webhook reads `rfq_recipient_id`).
     """
 
     def send(
@@ -31,6 +34,7 @@ class Mailer(Protocol):
         html: str | None = None,
         from_name: str | None = None,
         from_address: str | None = None,
+        variables: dict[str, str] | None = None,
     ) -> SendResult: ...
 
 
@@ -43,6 +47,7 @@ class FakeMessage(BaseModel):
     html: str | None = None
     from_name: str | None = None
     from_address: str | None = None
+    variables: dict[str, str] | None = None
 
 
 class FakeMailer:
@@ -58,6 +63,7 @@ class FakeMailer:
         html: str | None = None,
         from_name: str | None = None,
         from_address: str | None = None,
+        variables: dict[str, str] | None = None,
     ) -> SendResult:
         # Deterministic-enough fake Message-ID
         msg_id = f"fake-{uuid.uuid4().hex}@stub.mail"
@@ -71,6 +77,7 @@ class FakeMailer:
                 html=html,
                 from_name=from_name,
                 from_address=from_address,
+                variables=variables,
             )
         )
         return SendResult(message_id=msg_id)
@@ -100,6 +107,7 @@ class MailgunMailer:
         html: str | None = None,
         from_name: str | None = None,
         from_address: str | None = None,
+        variables: dict[str, str] | None = None,
     ) -> SendResult:
         if not self.api_key or not self.domain:
             raise RuntimeError("Mailgun credentials not configured")
@@ -119,6 +127,8 @@ class MailgunMailer:
         if headers:
             for k, v in headers.items():
                 data[f"h:{k}"] = v
+        for k, v in (variables or {}).items():
+            data[f"v:{k}"] = v
 
         response = httpx.post(
             self.api_url,

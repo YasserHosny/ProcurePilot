@@ -51,6 +51,14 @@ export interface RfqRecipient {
   last_reminder_at?: string | null;
   can_remind?: boolean;
   remind_blocked_reason?: string | null;
+  /** PPS-242: what the mail provider reported for the email last sent; a bounce outranks a delivery. */
+  delivery_status?: 'delivered' | 'bounced' | null;
+  delivery_status_at?: string | null;
+}
+
+/** A recipient's status as shown: a sent email shows Delivered or Bounced once Mailgun reports it. */
+export function recipientDisplayStatus(recipient: RfqRecipient): RfqRecipient['status'] | 'delivered' | 'bounced' {
+  return recipient.status === 'sent' && recipient.delivery_status ? recipient.delivery_status : recipient.status;
 }
 
 export interface RfqReminderPreview {

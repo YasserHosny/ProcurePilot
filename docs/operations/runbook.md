@@ -350,6 +350,29 @@ The authoritative list of required settings is the set of `Settings` fields in
 Are there `ingestion_jobs` rows with `job_type='email_ingest'` stuck in `pending` (statuses: `pending`, `processing`, `completed`, `failed`)? The operator CLI
 `python -m procurepilot_api.workers.requeue_email_ingest` re-queues jobs by `--job-id` or `--all-failed` (try `--dry-run` first).
 
+**RFQ delivery events (PPS-242):** RFQ recipients show **Delivered** or **Bounced** from Mailgun's
+event webhook, `POST /api/v1/webhooks/mailgun/events`, signed with the same `MAILGUN_SIGNING_KEY` as
+inbound email (Account Settings → API Security → HTTP webhook signing key). Each RFQ email carries
+its recipient's id as the Mailgun variable `rfq_recipient_id`, which the event echoes; mail without
+it is acknowledged and ignored. Only `delivered` and `permanent_fail` are used; opens are not
+tracked. Mailgun never retries a delivery notification, so the webhook stores every event for a
+known recipient at once; one that arrives before the send has committed counts when it does. The webhook is registered once per sending domain,
+after the API that serves it is deployed and migration `20261207100000` is applied:
+
+```bash
+for id in delivered permanent_fail; do
+  curl -s --user "api:$MAILGUN_API_KEY" \
+    "https://api.mailgun.net/v3/domains/$MAILGUN_SENDING_DOMAIN/webhooks" \
+    -F id="$id" -F url="https://procurepilot-api.iron-sys.com/api/v1/webhooks/mailgun/events"
+done
+```
+
+`GET .../domains/$MAILGUN_SENDING_DOMAIN/webhooks` lists what is registered. **Diagnose a recipient
+stuck on «Sent»:** Mailgun's logs for the message show whether the event was posted and what the API
+answered: `401` is a signing-key mismatch; `{"status":"ignored"}` means the message is not an RFQ
+email (sent before PPS-242, or not an RFQ) or an unused event type. A recorded event that still
+shows «Sent» belongs to an earlier email of that recipient, or to a send that never committed.
+
 ### 7.9 Feedback Worker (spec 025)
 
 *(added 2026-11-18, T077, PPS-223)* `apps/api/src/procurepilot_api/workers/feedback_worker.py`

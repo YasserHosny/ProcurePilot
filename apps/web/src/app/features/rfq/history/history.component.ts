@@ -22,7 +22,7 @@ import { MatMenuModule } from '@angular/material/menu';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 
-import { formatRfqReference, RfqActionKeys, RfqApi, RfqRecipient, RfqSummary } from '../rfq-api';
+import { formatRfqReference, recipientDisplayStatus, RfqActionKeys, RfqApi, RfqRecipient, RfqSummary } from '../rfq-api';
 import { FormatDatePipe } from '../../../core/format/date.pipe';
 import { FormatService } from '../../../core/format/format.service';
 import { parseIsoDateLocal } from '../../../core/format/iso-date';
@@ -49,6 +49,8 @@ export interface RecipientsCacheEntry {
   loading: boolean;
   error: boolean;
   recipients?: RfqRecipient[];
+  /** Reloading recipients already shown, so a delivery status that arrived since appears. */
+  refreshing?: boolean;
 }
 
 export const RFQ_STATUS_FILTERS = [
@@ -105,6 +107,7 @@ export function parseSearch(value: string | null | undefined): string {
 })
 export class HistoryComponent implements OnInit {
   readonly formatRfqReference = formatRfqReference;
+  readonly recipientDisplayStatus = recipientDisplayStatus;
   private readonly actionKeys = new RfqActionKeys();
   private readonly rfqApi = inject(RfqApi);
   private readonly router = inject(Router);
@@ -155,6 +158,9 @@ export class HistoryComponent implements OnInit {
   readonly hasActiveFilters = computed(() => !!this.searchText().trim() || this.statusFilter() !== null);
   private listGeneration = 0;
   readonly recipientsCache = signal<Record<string, RecipientsCacheEntry>>({});
+  // The latest recipients request per RFQ: an older reply (success or failure) is dropped.
+  private recipientsRequest = 0;
+  private readonly latestRecipientsRequest = new Map<string, number>();
 
   readonly openRecipientsId = signal<string | null>(null);
   private recipientsTrigger: HTMLButtonElement | null = null;
@@ -384,28 +390,37 @@ export class HistoryComponent implements OnInit {
     return this.translate.instant('rfq.history.responsesAriaLabelFallback', { count: rawCount });
   }
 
+  /** Loads an RFQ's recipients; reopening refreshes them while still showing the last list. */
   loadRecipients(rfqId: string): void {
     const existing = this.recipientsCache()[rfqId];
-    if (existing?.loading || existing?.recipients) {
+    if (existing?.loading || existing?.refreshing) {
       return;
     }
+    const shown = existing?.recipients;
+    const request = ++this.recipientsRequest;
+    this.latestRecipientsRequest.set(rfqId, request);
+    const isLatest = () => this.latestRecipientsRequest.get(rfqId) === request;
 
     this.recipientsCache.update((cache) => ({
       ...cache,
-      [rfqId]: { loading: true, error: false },
+      [rfqId]: shown
+        ? { loading: false, error: false, recipients: shown, refreshing: true }
+        : { loading: true, error: false },
     }));
 
     this.rfqApi.getRfq(rfqId).subscribe({
       next: (detail) => {
+        if (!isLatest()) return;
         this.recipientsCache.update((cache) => ({
           ...cache,
           [rfqId]: { loading: false, error: false, recipients: detail.recipients },
         }));
       },
       error: () => {
+        if (!isLatest()) return;
         this.recipientsCache.update((cache) => ({
           ...cache,
-          [rfqId]: { loading: false, error: true },
+          [rfqId]: shown ? { loading: false, error: false, recipients: shown } : { loading: false, error: true },
         }));
       },
     });
