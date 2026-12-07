@@ -321,6 +321,223 @@ def test_missing_currency_blocks_confirmation(
         assert exc_info.value.details["reason"] == "currency_unresolved"
 
 
+class _QuietAuditWriter:
+    def record(self, event: AuditEventCreate, bearer_token: str | None = None) -> None:
+        del event, bearer_token
+
+
+def _bare_quote(
+    cur: object,
+    conn: object,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    *,
+    printed_bare: bool = True,
+    unit_price: str = "141.22",
+) -> tuple[object, CurrentMember, object]:
+    """PPS-298: a currency_unresolved quote whose line price and stated total were printed with
+    no currency, so FR-011 stored them empty and kept them only as extraction evidence. The
+    worker marks a document that showed no currency anywhere `printed_without_currency`."""
+    workspace = make_workspace(cur, name)
+    fixture = make_extracted_quotation(cur, workspace)
+    cur.execute("reset role")
+    cur.execute(
+        "update quotation set currency=null, stated_total_amount=null, stated_total_currency=null, "
+        "status='in_review', printed_without_currency=%s where id=%s",
+        (printed_bare, fixture.quotation_id),
+    )
+    cur.execute(
+        "update quotation_line set unit_price_amount=null, unit_price_currency=null where id=%s",
+        (fixture.line_id,),
+    )
+    make_field(
+        cur,
+        workspace,
+        fixture.quotation_id,
+        entity_id=fixture.line_id,
+        entity_type="quotation_line",
+        field_name="unit_price",
+        extracted_value={"amount": unit_price, "currency": None},
+    )
+    make_field(
+        cur,
+        workspace,
+        fixture.quotation_id,
+        field_name="stated_total",
+        extracted_value={"amount": "282.44", "currency": None},
+    )
+    make_review_task(cur, workspace, fixture.quotation_id, reason="currency_unresolved")
+    act_as(cur, workspace)
+    for module in (review_service_module, quotation_service_module):
+        monkeypatch.setattr(
+            module, "authenticated_client", lambda _settings, _token: PsycopgSupabaseClient(conn)
+        )
+    monkeypatch.setattr(review_service_module, "get_audit_writer", lambda: _QuietAuditWriter())
+    member = CurrentMember(
+        membership_id=workspace.membership_id,
+        tenant_id=workspace.tenant_id,
+        user_id=workspace.user_id,
+        email="buyer@example.test",
+        role=MemberRole.buyer,
+    )
+    return fixture, member, workspace
+
+
+def _money_of(value: object) -> tuple[str, str] | None:
+    return None if value is None else (value.amount, value.currency)
+
+
+def _review(member: CurrentMember, quotation_id: object, patch: QuotationReviewPatch) -> object:
+    return QuotationReviewService().apply_review_patch(
+        bearer_token="test-token", member=member, quotation_id=quotation_id, patch=patch
+    )
+
+
+def test_setting_the_currency_restores_a_bare_quotes_prices(
+    conn: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with conn.cursor() as cur:
+        fixture, member, _ = _bare_quote(cur, conn, monkeypatch, "pps298-restore")
+
+        detail = _review(member, fixture.quotation_id, QuotationReviewPatch(currency="GBP"))
+
+        assert detail.currency == "GBP"
+        assert _money_of(detail.lines[0].unit_price) == ("141.2200", "GBP")
+        assert _money_of(detail.stated_total) == ("282.4400", "GBP")
+
+
+def test_a_quote_not_marked_printed_bare_is_not_restored(
+    conn: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Older quotes, Bedrock output and mixed-currency documents carry no marker."""
+    with conn.cursor() as cur:
+        fixture, member, _ = _bare_quote(
+            cur, conn, monkeypatch, "pps298-unmarked", printed_bare=False
+        )
+
+        detail = _review(member, fixture.quotation_id, QuotationReviewPatch(currency="GBP"))
+
+        assert detail.currency == "GBP"
+        assert detail.lines[0].unit_price is None
+        assert detail.stated_total is None
+
+
+def test_choosing_another_currency_moves_the_restored_prices(
+    conn: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with conn.cursor() as cur:
+        fixture, member, workspace = _bare_quote(cur, conn, monkeypatch, "pps298-reselect")
+        for currency in ("GBP", "EGP"):
+            act_as(cur, workspace)
+            detail = _review(member, fixture.quotation_id, QuotationReviewPatch(currency=currency))
+
+        assert _money_of(detail.lines[0].unit_price) == ("141.2200", "EGP")
+        assert _money_of(detail.stated_total) == ("282.4400", "EGP")
+
+
+def test_clearing_then_choosing_a_currency_moves_the_restored_prices(
+    conn: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with conn.cursor() as cur:
+        fixture, member, workspace = _bare_quote(cur, conn, monkeypatch, "pps298-clear")
+        for currency in ("GBP", None, "EGP"):
+            act_as(cur, workspace)
+            detail = _review(member, fixture.quotation_id, QuotationReviewPatch(currency=currency))
+
+        assert _money_of(detail.lines[0].unit_price) == ("141.2200", "EGP")
+
+
+def test_restored_prices_follow_a_change_at_stored_precision(
+    conn: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with conn.cursor() as cur:
+        fixture, member, workspace = _bare_quote(
+            cur, conn, monkeypatch, "pps298-precision", unit_price="1.23456"
+        )
+        for currency in ("GBP", "EGP"):
+            act_as(cur, workspace)
+            detail = _review(member, fixture.quotation_id, QuotationReviewPatch(currency=currency))
+
+        assert _money_of(detail.lines[0].unit_price) == ("1.2346", "EGP")
+
+
+def test_a_price_correction_in_the_same_save_wins(
+    conn: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with conn.cursor() as cur:
+        fixture, member, _ = _bare_quote(cur, conn, monkeypatch, "pps298-correction")
+        cur.execute(
+            "select id from field_extraction where quotation_id=%s and field_name='unit_price'",
+            (fixture.quotation_id,),
+        )
+        price_field = cur.fetchone()[0]
+
+        detail = _review(
+            member,
+            fixture.quotation_id,
+            QuotationReviewPatch(
+                currency="GBP",
+                corrections=[
+                    FieldCorrection(
+                        field_extraction_id=price_field,
+                        corrected_value={"amount": "99.00", "currency": "GBP"},
+                    )
+                ],
+            ),
+        )
+
+        assert _money_of(detail.lines[0].unit_price) == ("99.0000", "GBP")
+
+
+def test_one_save_cannot_name_two_currencies(conn: object, monkeypatch: pytest.MonkeyPatch) -> None:
+    with conn.cursor() as cur:
+        fixture, member, _ = _bare_quote(cur, conn, monkeypatch, "pps298-two")
+
+        with pytest.raises(ConflictError) as exc_info:
+            _review(
+                member,
+                fixture.quotation_id,
+                QuotationReviewPatch(
+                    currency="EGP",
+                    corrections=[
+                        FieldCorrection(field_extraction_id=fixture.field_id, corrected_value="GBP")
+                    ],
+                ),
+            )
+
+        assert exc_info.value.details["reason"] == "conflicting_currency"
+
+
+def test_a_price_correction_in_another_currency_than_the_quotes_is_refused(
+    conn: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Totals never add amounts in different currencies (PPS-298)."""
+    with conn.cursor() as cur:
+        fixture, member, _ = _bare_quote(cur, conn, monkeypatch, "pps298-mixed")
+        cur.execute(
+            "select id from field_extraction where quotation_id=%s and field_name='unit_price'",
+            (fixture.quotation_id,),
+        )
+        price_field = cur.fetchone()[0]
+
+        with pytest.raises(ConflictError) as exc_info:
+            _review(
+                member,
+                fixture.quotation_id,
+                QuotationReviewPatch(
+                    currency="EGP",
+                    corrections=[
+                        FieldCorrection(
+                            field_extraction_id=price_field,
+                            corrected_value={"amount": "20.00", "currency": "USD"},
+                        )
+                    ],
+                ),
+            )
+
+        assert exc_info.value.details["reason"] == "currency_mismatch"
+
+
 def test_supplier_patch_keeps_task_until_authorised(
     conn: object, monkeypatch: pytest.MonkeyPatch
 ) -> None:

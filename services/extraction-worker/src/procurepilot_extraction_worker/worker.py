@@ -348,7 +348,8 @@ def _update_quotation_status(
             set status = %s, currency = coalesce(%s, currency), issue_date = %s,
                 expiry_date = %s, stated_total_amount = %s, stated_total_currency = %s,
                 arithmetic_status = %s, suggested_supplier_id = %s,
-                supplier_match_confidence = %s, prices_include_vat = %s
+                supplier_match_confidence = %s, prices_include_vat = %s,
+                printed_without_currency = %s
             where id = %s
             """,
             (
@@ -362,6 +363,8 @@ def _update_quotation_status(
                 supplier_match.supplier_id,
                 supplier_match.confidence,
                 bool(_header_value(header, "prices_include_vat")),
+                # PPS-298: only Azure reports positive evidence of a document with no currency.
+                result.method == "azure_di" and "printed_without_currency" in result.warnings,
                 quotation_id,
             ),
         )

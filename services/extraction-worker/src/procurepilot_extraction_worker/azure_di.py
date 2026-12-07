@@ -18,6 +18,7 @@ from procurepilot_extraction_worker.currency import (
     _adjacent_to_number,
     adjacent_currency_codes,
     detect_currency,
+    has_currency_evidence,
     labelled_currencies,
     parse_localised_decimal,
 )
@@ -185,6 +186,14 @@ class AzureDocumentIntelligenceProvider:
                 merged = _merge_headers(parsed, table_result, invoice_total=parsed.stated_total)
                 if "currency_conflict" in parsed.warnings:
                     return _with_currency_conflict(merged)
+                if (
+                    PRINTED_WITHOUT_CURRENCY in parsed.warnings
+                    and PRINTED_WITHOUT_CURRENCY in table_result.warnings
+                ):
+                    # Both Azure responses saw no currency at all (PPS-298).
+                    from dataclasses import replace
+
+                    merged = replace(merged, warnings=(PRINTED_WITHOUT_CURRENCY,))
                 return merged
             return parsed
         except Exception as exc:
@@ -200,9 +209,32 @@ def _parse_invoice_result(result: object, model_version: str) -> ExtractionResul
         for table in (_get(result, "tables", []) or [])
         for cell in (_get(table, "cells", []) or [])
     )
-    return replace(
-        _parse_invoice_fields(result, model_version), source_text=text + "\n" + cell_text
-    )
+    parsed = _parse_invoice_fields(result, model_version)
+    source_text = text + "\n" + cell_text
+    if (
+        "currency" not in parsed.header
+        and not has_currency_evidence(source_text)
+        and not _has_currency_metadata(_get(result, "documents", []) or [])
+    ):
+        # PPS-298: positive evidence that the document printed no currency at all, so a
+        # reviewer's currency may restore its amounts. Never set on mixed or conflicting evidence.
+        parsed = replace(parsed, warnings=(*parsed.warnings, PRINTED_WITHOUT_CURRENCY))
+    return replace(parsed, source_text=source_text)
+
+
+PRINTED_WITHOUT_CURRENCY = "printed_without_currency"
+
+
+def _has_currency_metadata(value: object) -> bool:
+    """True when Azure attached a currency code anywhere in its fields (nested included)."""
+    if isinstance(value, (list, tuple)):
+        return any(_has_currency_metadata(item) for item in value)
+    if isinstance(value, dict) or hasattr(value, "__dict__"):
+        if _get(value, "currency_code") or _get(_get(value, "value_currency"), "currency_code"):
+            return True
+        children = value.values() if isinstance(value, dict) else vars(value).values()
+        return any(_has_currency_metadata(child) for child in children)
+    return False
 
 
 def _parse_invoice_fields(result: object, model_version: str) -> ExtractionResult:

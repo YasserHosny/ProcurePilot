@@ -46,7 +46,10 @@ class QuotationReviewService:
         client = authenticated_client(self._settings, bearer_token)
         quotation = _one_row(
             client.table("quotation")
-            .select("id,status,supplier_id,currency,reviewer_notes,tenant_id,prices_include_vat")
+            .select(
+                "id,status,supplier_id,currency,reviewer_notes,tenant_id,prices_include_vat,"
+                "printed_without_currency"
+            )
             .eq("id", str(quotation_id))
             .limit(2)
             .execute()
@@ -69,8 +72,6 @@ class QuotationReviewService:
                     resource="supplier",
                 )
             updates["supplier_id"] = str(patch.supplier_id) if patch.supplier_id else None
-        if "currency" in patch.model_fields_set:
-            updates["currency"] = patch.currency
 
         if "prices_include_vat" in patch.model_fields_set:
             updates["prices_include_vat"] = patch.prices_include_vat
@@ -149,6 +150,14 @@ class QuotationReviewService:
         for line in lines_by_id.values():
             if (line.get("pack_count") is None) != (line.get("unit_size") is None):
                 raise ConflictError(details={"reason": "invalid_pack_correction"})
+
+        currency_change = _currency_change(patch, correction_fields)
+        if quotation.get("printed_without_currency"):
+            # A bare quote's restored amounts take its currency, so its totals never mix them.
+            _refuse_prices_in_another_currency(
+                correction_fields,
+                currency_change[1] if currency_change is not None else quotation.get("currency"),
+            )
 
         try:
             try:
@@ -241,6 +250,13 @@ class QuotationReviewService:
                     client.table("quotation_line").insert(row_data).execute()
                     next_number += 1
 
+            if currency_change is not None:
+                # PPS-298: header currency and a bare quote's restored amounts, in one transaction,
+                # after this patch's corrections so a correction is never overwritten.
+                client.rpc(
+                    "set_quotation_currency",
+                    {"p_quotation_id": str(quotation_id), "p_currency": currency_change[1]},
+                ).execute()
             if "vat_rate" in patch.model_fields_set:
                 _apply_document_vat_rate(client, quotation_id, patch.vat_rate)
             _recompute_arithmetic_status(client, quotation_id)
@@ -394,10 +410,7 @@ def _apply_correction_to_canonical_row(
             ).execute()
         elif field_name == "vat_rate":
             _apply_document_vat_rate(client, UUID(entity_id), Decimal(str(corrected_value)))
-        elif field_name == "currency" and isinstance(corrected_value, str):
-            client.table("quotation").update({field_name: corrected_value}).eq(
-                "id", entity_id
-            ).execute()
+        # A currency correction is applied by set_quotation_currency (PPS-298).
         elif field_name in {"issue_date", "expiry_date"} and isinstance(corrected_value, str):
             try:
                 canonical_date = calendar_date.fromisoformat(corrected_value).isoformat()
@@ -601,6 +614,53 @@ def _apply_document_vat_rate(client: object, quotation_id: UUID, rate: Decimal) 
             client.table("quotation_line").update({"vat_rate": format(rate, "f")}).eq(
                 "id", str(line["id"])
             ).eq("quotation_id", str(quotation_id)).execute()
+
+
+_MONEY_LINE_FIELDS = frozenset({"unit_price", "delivery_fee", "discount"})
+
+
+def _currency_change(
+    patch: QuotationReviewPatch,
+    correction_fields: list[tuple[FieldCorrection, dict[str, object]]],
+) -> tuple[bool, str | None] | None:
+    """The one currency this patch sets (None clears it), or None when it sets none.
+
+    The currency control and a currency-field correction must agree (PPS-298)."""
+    chosen: list[str | None] = []
+    if "currency" in patch.model_fields_set:
+        chosen.append(patch.currency)
+    for correction, field in correction_fields:
+        if (
+            field.get("corrected_by") is None
+            and field.get("entity_type") == "quotation"
+            and field.get("field_name") == "currency"
+            and isinstance(correction.corrected_value, str)
+        ):
+            chosen.append(correction.corrected_value)
+    if not chosen:
+        return None
+    if len(set(chosen)) > 1:
+        raise ConflictError(details={"reason": "conflicting_currency"})
+    return True, chosen[0]
+
+
+def _refuse_prices_in_another_currency(
+    correction_fields: list[tuple[FieldCorrection, dict[str, object]]], currency: object
+) -> None:
+    """On a quote printed bare, a corrected amount must be in the quote's currency (PPS-298)."""
+    if not currency:
+        return
+    for correction, field in correction_fields:
+        value = correction.corrected_value
+        if (
+            field.get("corrected_by") is None
+            and field.get("entity_type") == "quotation_line"
+            and field.get("field_name") in _MONEY_LINE_FIELDS
+            and isinstance(value, dict)
+            and value.get("currency")
+            and value.get("currency") != currency
+        ):
+            raise ConflictError(details={"reason": "currency_mismatch"})
 
 
 def _line_correction_payload(name: str, value: object) -> dict[str, object]:
