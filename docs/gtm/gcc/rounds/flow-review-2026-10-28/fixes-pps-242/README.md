@@ -39,12 +39,28 @@ signature verified, and the samples name no RFQ recipient.
 
 - Mail sent in the first minute or so after a webhook is created can lose its events. The runbook says to wait before
   checking a new webhook.
-- A bounced recipient is still offered a reminder, which Mailgun would refuse to deliver: P-258 (PPS-285).
+- A bounced recipient is still offered a reminder, which Mailgun would refuse to deliver: P-258 (PPS-285), fixed in
+  [#716](https://github.com/YasserHosny/ProcurePilot/pull/716) (below).
+
+## No reminder after a bounce (PPS-285)
+
+Checked on hosted later on 2026-12-07, after the deploy of 778d2c6c, on RFQ-000030's Recipients tab. Read-only. The
+crops show the status and reminder columns only.
+
+- **English:** «Bounced» has no reminder button and says «The RFQ email to this supplier bounced, so a reminder would
+  not arrive. Check the address and send a new RFQ.» «Delivered» keeps the usual 24-hour rule.
+
+  ![Recipients in English: Bounced, with the reason and no reminder](03-bounced-no-reminder-en.png)
+
+- **Arabic:** «مرتد» says «ارتدّ بريد طلب عرض الأسعار إلى هذا المورد، لذا لن يصل التذكير…», and «مُسلَّم» keeps the
+  24-hour rule.
+
+  ![Recipients in Arabic: مرتد, with the reason and no reminder](04-bounced-no-reminder-ar.png)
 
 ## Result
 
-Passed. A delivered RFQ email shows «Delivered», and one that bounced shows «Bounced», in English and Arabic. PPS-242
-Done.
+Passed. A delivered RFQ email shows «Delivered», and one that bounced shows «Bounced», in English and Arabic, and a
+bounced supplier is offered no reminder. PPS-242 and PPS-285 Done.
 
 Test data left on hosted in «مطاعم رواق»: the two «PPS-242 live check» suppliers, and RFQ-000029 and RFQ-000030
 (sent, needed by 14 December 2026).
