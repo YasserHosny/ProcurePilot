@@ -356,8 +356,13 @@ inbound email (Account Settings → API Security → HTTP webhook signing key). 
 its recipient's id as the Mailgun variable `rfq_recipient_id`, which the event echoes; mail without
 it is acknowledged and ignored. Only `delivered` and `permanent_fail` are used; opens are not
 tracked. Mailgun never retries a delivery notification, so the webhook stores every event for a
-known recipient at once; one that arrives before the send has committed counts when it does. The webhook is registered once per sending domain,
-after the API that serves it is deployed and migration `20261207100000` is applied:
+known recipient at once; one that arrives before the send has committed counts when it does.
+
+Registered on 2026-12-07 in the Mailgun dashboard (Send → Webhooks → **Domain-level**, domain
+`mail.procurepilot.iron-sys.com`, events **Delivered messages** and **Permanent failure**, URL
+`https://procurepilot-api.iron-sys.com/api/v1/webhooks/mailgun/events`); «Test» answers
+`200 {"status":"ignored"}`. Mail sent in the first minute or so after a webhook is created lost its events in the
+live check: wait a few minutes before testing a new webhook. With an API key, the same registration is:
 
 ```bash
 for id in delivered permanent_fail; do
@@ -368,8 +373,9 @@ done
 ```
 
 `GET .../domains/$MAILGUN_SENDING_DOMAIN/webhooks` lists what is registered. **Diagnose a recipient
-stuck on «Sent»:** Mailgun's logs for the message show whether the event was posted and what the API
-answered: `401` is a signing-key mismatch; `{"status":"ignored"}` means the message is not an RFQ
+stuck on «Sent»:** Mailgun's Logs show the outcome (Delivered, Failed) and the message's
+`user-variables`, but not the webhook post. Filter the `procurepilot-production` application logs on bunny.net
+(Logging → Logs) by `mailgun/events`: no request at all means Mailgun never posted; `401` is a signing-key mismatch; `{"status":"ignored"}` means the message is not an RFQ
 email (sent before PPS-242, or not an RFQ) or an unused event type. A recorded event that still
 shows «Sent» belongs to an earlier email of that recipient, or to a send that never committed.
 
