@@ -26,7 +26,7 @@ describe('AppComponent', () => {
     expect(app).toBeTruthy();
   });
 
-  it('says the new version could not load, with a Reload button, once recovery gives up (PPS-301)', () => {
+  it('says the new version could not load, with a Reload button for the page that failed (PPS-301)', () => {
     const reload = jasmine.createSpy('reload');
     TestBed.overrideProvider(CHUNK_LOAD_PAGE_RELOAD, { useValue: reload });
     const fixture = TestBed.createComponent(AppComponent);
@@ -34,12 +34,13 @@ describe('AppComponent', () => {
     const element = fixture.nativeElement as HTMLElement;
     expect(element.querySelector('[data-testid="chunk-load-failed"]')).toBeNull();
 
-    TestBed.inject(ChunkLoadRecoveryState).failed.set(true);
+    TestBed.inject(ChunkLoadRecoveryState).failedUrl.set('/rfq/history?status=sent#top');
     fixture.detectChanges();
     const notice = element.querySelector('[data-testid="chunk-load-failed"]');
     expect(notice?.getAttribute('role')).toBe('alert');
     expect(notice?.textContent).toContain('common.chunkLoadFailed.message');
     (notice?.querySelector('button') as HTMLButtonElement).click();
-    expect(reload).toHaveBeenCalledWith(location.pathname + location.search);
+    // The page that failed, not whatever the address bar shows (review F3).
+    expect(reload).toHaveBeenCalledWith('/rfq/history?status=sent#top');
   });
 });

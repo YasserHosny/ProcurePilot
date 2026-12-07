@@ -28,6 +28,7 @@ describe('chunkLoadRecovery', () => {
                   ),
                 ),
             },
+            { path: 'ok', children: [] },
             {
               path: 'other-error',
               loadComponent: () => Promise.reject(new Error('Network disconnected')),
@@ -121,12 +122,39 @@ describe('chunkLoadRecovery', () => {
       tick(wait);
     }
     expect(reloadSpy).toHaveBeenCalledTimes(5);
-    expect(state.failed()).toBeFalse();
+    expect(state.failedUrl()).toBeNull();
 
     failNavigation();
     tick(120_000);
     expect(reloadSpy).toHaveBeenCalledTimes(5);
-    expect(state.failed()).toBeTrue();
+    expect(state.failedUrl()).toBe('/orders/po-1');
+  }));
+
+  it('a new navigation cancels a pending retry, so it never pulls the user off a page they moved to (review F1)', fakeAsync(() => {
+    failNavigation();
+    failNavigation();
+    router.navigateByUrl('/ok');
+    flushMicrotasks();
+    tick(60_000);
+    expect(reloadSpy).toHaveBeenCalledTimes(1);
+  }));
+
+  it('repeated failures while a retry waits keep one retry and spend one attempt (review F2)', fakeAsync(() => {
+    failNavigation();
+    failNavigation();
+    failNavigation();
+    failNavigation();
+    tick(5_000);
+    expect(reloadSpy).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(sessionStorage.getItem('pp.chunk_reload:/orders/po-1') ?? '{}').count).toBe(2);
+  }));
+
+  it('a later successful navigation clears the failure (review F4)', fakeAsync(() => {
+    const state = TestBed.inject(ChunkLoadRecoveryState);
+    state.failedUrl.set('/orders/po-1');
+    router.navigateByUrl('/ok');
+    flushMicrotasks();
+    expect(state.failedUrl()).toBeNull();
   }));
 
   it('starts over when the last attempt was long ago', fakeAsync(() => {

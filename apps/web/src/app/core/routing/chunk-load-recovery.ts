@@ -1,6 +1,7 @@
 import { DOCUMENT } from '@angular/common';
 import { Injectable, InjectionToken, inject, signal } from '@angular/core';
-import type { NavigationError } from '@angular/router';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { NavigationEnd, NavigationStart, Router, type NavigationError } from '@angular/router';
 
 const CHUNK_LOAD_ERROR_PATTERNS: readonly string[] = [
   'Failed to fetch dynamically imported module',
@@ -45,10 +46,43 @@ export const CHUNK_LOAD_PAGE_RELOAD = new InjectionToken<(url: string) => void>(
   },
 );
 
-/** Set once reloading has given up, so the app shell can say so instead of staying blank. */
+/**
+ * The one pending retry, and the page that could not load once retries gave up (so the app shell
+ * can say so, and reload that page, instead of staying blank).
+ */
 @Injectable({ providedIn: 'root' })
 export class ChunkLoadRecoveryState {
-  readonly failed = signal(false);
+  readonly failedUrl = signal<string | null>(null);
+  private pending: ReturnType<typeof setTimeout> | null = null;
+
+  constructor() {
+    inject(Router)
+      .events.pipe(takeUntilDestroyed())
+      .subscribe((event) => {
+        // A retry must not pull the user off a page they moved to, past its unsaved-changes guard.
+        if (event instanceof NavigationStart) this.cancelRetry();
+        if (event instanceof NavigationEnd) this.failedUrl.set(null);
+      });
+  }
+
+  get retryPending(): boolean {
+    return this.pending !== null;
+  }
+
+  scheduleRetry(retry: () => void, delayMs: number): void {
+    this.cancelRetry();
+    this.pending = setTimeout(() => {
+      this.pending = null;
+      retry();
+    }, delayMs);
+  }
+
+  private cancelRetry(): void {
+    if (this.pending !== null) {
+      clearTimeout(this.pending);
+      this.pending = null;
+    }
+  }
 }
 
 /**
@@ -91,31 +125,41 @@ export function chunkLoadErrorHandler(error: NavigationError): void {
 
   const reload = inject(CHUNK_LOAD_PAGE_RELOAD);
   const state = inject(ChunkLoadRecoveryState);
+  if (state.retryPending) {
+    return;
+  }
   const url = error.url;
   const storageKey = `pp.chunk_reload:${url}`;
-  const now = Date.now();
   let attempts: ReloadAttempts;
-
   try {
-    attempts = readAttempts(sessionStorage.getItem(storageKey), now);
-    if (attempts.count >= CHUNK_RELOAD_DELAYS_MS.length) {
-      state.failed.set(true);
-      return;
-    }
-    sessionStorage.setItem(
-      storageKey,
-      JSON.stringify({ count: attempts.count + 1, first: attempts.first }),
-    );
+    attempts = readAttempts(sessionStorage.getItem(storageKey), Date.now());
   } catch {
     // Without storage a reload could loop forever; say so instead.
-    state.failed.set(true);
+    state.failedUrl.set(url);
+    return;
+  }
+  if (attempts.count >= CHUNK_RELOAD_DELAYS_MS.length) {
+    state.failedUrl.set(url);
     return;
   }
 
+  // An attempt counts when its reload fires, so failures while a retry waits don't spend the budget.
+  const retry = () => {
+    try {
+      sessionStorage.setItem(
+        storageKey,
+        JSON.stringify({ count: attempts.count + 1, first: attempts.first }),
+      );
+    } catch {
+      state.failedUrl.set(url);
+      return;
+    }
+    reload(url);
+  };
   const delay = CHUNK_RELOAD_DELAYS_MS[attempts.count];
   if (delay === 0) {
-    reload(url);
+    retry();
   } else {
-    setTimeout(() => reload(url), delay);
+    state.scheduleRetry(retry, delay);
   }
 }

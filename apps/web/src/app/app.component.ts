@@ -16,7 +16,8 @@ export class AppComponent {
   protected readonly chunkLoad = inject(ChunkLoadRecoveryState);
   private readonly reloadPage = inject(CHUNK_LOAD_PAGE_RELOAD);
 
+  /** Reloads the page that could not load, not whatever the address bar shows. */
   protected reload(): void {
-    this.reloadPage(location.pathname + location.search);
+    this.reloadPage(this.chunkLoad.failedUrl() ?? location.pathname + location.search);
   }
 }
