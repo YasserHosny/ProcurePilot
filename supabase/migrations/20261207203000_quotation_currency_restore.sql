@@ -13,7 +13,9 @@
 --    transaction, with the quotation row locked; each write is conditional on the amount still
 --    being empty, or still the value restored in the previous currency (compared at the
 --    column's numeric(18,4)), so a correction is never overwritten. Clearing the currency clears
---    the restored amounts. Security invoker: RLS decides which quotations the caller can touch.
+--    the restored amounts. A change that would leave a corrected amount in another currency is
+--    refused (currency_mismatch), as is a quote no longer in review (quotation_not_editable).
+--    Security invoker: RLS decides which quotations the caller can touch.
 
 alter table quotation
   add column printed_without_currency boolean not null default false;
@@ -31,15 +33,20 @@ as $$
 declare
   v_previous text;
   v_bare boolean;
+  v_status text;
   v_money text;
 begin
-  select q.currency, q.printed_without_currency
-    into v_previous, v_bare
+  select q.currency, q.printed_without_currency, q.status::text
+    into v_previous, v_bare, v_status
     from quotation q
    where q.id = p_quotation_id
      for update;
   if not found then
     raise exception 'quotation not found' using errcode = 'P0002';
+  end if;
+  -- Checked under the lock: a reviewer may have confirmed the quote since this save began.
+  if v_status not in ('extracted', 'in_review') then
+    raise exception 'quotation_not_editable' using errcode = 'P0001';
   end if;
 
   update quotation set currency = p_currency where id = p_quotation_id;
@@ -63,6 +70,7 @@ begin
            and e.corrected_by is null
            and e.extracted_value ->> 'currency' is null
            and e.extracted_value ->> 'amount' ~ '^-?\d+(\.\d+)?$'
+           and abs(round((e.extracted_value ->> 'amount')::numeric, 4)) < 1e14
          order by e.entity_id, e.created_at desc
       )
       update quotation_line l
@@ -92,6 +100,7 @@ begin
        and e.corrected_by is null
        and e.extracted_value ->> 'currency' is null
        and e.extracted_value ->> 'amount' ~ '^-?\d+(\.\d+)?$'
+       and abs(round((e.extracted_value ->> 'amount')::numeric, 4)) < 1e14
      order by e.created_at desc
      limit 1
   )
@@ -105,6 +114,24 @@ begin
        or (v_previous is not null and q.stated_total_amount = ev.amount
            and q.stated_total_currency = v_previous)
      );
+
+  -- A bare quote's amounts share its currency: a corrected amount keeps its own currency, so a
+  -- change that would leave it behind is refused (and everything above rolls back).
+  if p_currency is not null and (
+    exists (
+      select 1 from quotation_line l
+       where l.quotation_id = p_quotation_id
+         and (l.unit_price_currency <> p_currency
+              or l.delivery_fee_currency <> p_currency
+              or l.discount_currency <> p_currency)
+    )
+    or exists (
+      select 1 from quotation q
+       where q.id = p_quotation_id and q.stated_total_currency <> p_currency
+    )
+  ) then
+    raise exception 'currency_mismatch' using errcode = 'P0001';
+  end if;
 end;
 $$;
 

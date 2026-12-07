@@ -18,8 +18,8 @@ from procurepilot_extraction_worker.currency import (
     _adjacent_to_number,
     adjacent_currency_codes,
     detect_currency,
-    has_currency_evidence,
     labelled_currencies,
+    mentions_any_currency,
     parse_localised_decimal,
 )
 from procurepilot_extraction_worker.models import (
@@ -182,6 +182,17 @@ class AzureDocumentIntelligenceProvider:
                 "prebuilt-layout", AnalyzeDocumentRequest(bytes_source=document_bytes)
             ).result()
             table_result = _parse_invoice_result(layout, "prebuilt-layout:2024-11-30")
+            if (
+                PRINTED_WITHOUT_CURRENCY in parsed.warnings
+                and PRINTED_WITHOUT_CURRENCY not in table_result.warnings
+            ):
+                # The layout response saw a currency the invoice response did not (PPS-298).
+                from dataclasses import replace
+
+                parsed = replace(
+                    parsed,
+                    warnings=tuple(w for w in parsed.warnings if w != PRINTED_WITHOUT_CURRENCY),
+                )
             if table_result.expected_line_count is not None:
                 merged = _merge_headers(parsed, table_result, invoice_total=parsed.stated_total)
                 if "currency_conflict" in parsed.warnings:
@@ -213,7 +224,7 @@ def _parse_invoice_result(result: object, model_version: str) -> ExtractionResul
     source_text = text + "\n" + cell_text
     if (
         "currency" not in parsed.header
-        and not has_currency_evidence(source_text)
+        and not mentions_any_currency(source_text)
         and not _has_currency_metadata(_get(result, "documents", []) or [])
     ):
         # PPS-298: positive evidence that the document printed no currency at all, so a

@@ -152,6 +152,11 @@ class QuotationReviewService:
                 raise ConflictError(details={"reason": "invalid_pack_correction"})
 
         currency_change = _currency_change(patch, correction_fields)
+        if currency_change is not None and currency_change[1] is not None:
+            # Before any write, so a bad currency never leaves half a save behind.
+            _check_reference(
+                client, "supported_currency", currency_change[1], reason="invalid_currency"
+            )
         if quotation.get("printed_without_currency"):
             # A bare quote's restored amounts take its currency, so its totals never mix them.
             _refuse_prices_in_another_currency(
@@ -162,6 +167,14 @@ class QuotationReviewService:
         try:
             try:
                 client.table("quotation").update(updates).eq("id", str(quotation_id)).execute()
+                if currency_change is not None:
+                    # PPS-298: header currency and a bare quote's restored amounts, in one
+                    # transaction, before the rest of this save: a later failure leaves the
+                    # currency applied, and corrections written below still win.
+                    client.rpc(
+                        "set_quotation_currency",
+                        {"p_quotation_id": str(quotation_id), "p_currency": currency_change[1]},
+                    ).execute()
             except Exception as exc:
                 # Spec 026: a supplier change can't move an RFQ reply (see the
                 # quotation_supplier_change_unlinks trigger, which unlinks a member link itself).
@@ -250,13 +263,6 @@ class QuotationReviewService:
                     client.table("quotation_line").insert(row_data).execute()
                     next_number += 1
 
-            if currency_change is not None:
-                # PPS-298: header currency and a bare quote's restored amounts, in one transaction,
-                # after this patch's corrections so a correction is never overwritten.
-                client.rpc(
-                    "set_quotation_currency",
-                    {"p_quotation_id": str(quotation_id), "p_currency": currency_change[1]},
-                ).execute()
             if "vat_rate" in patch.model_fields_set:
                 _apply_document_vat_rate(client, quotation_id, patch.vat_rate)
             _recompute_arithmetic_status(client, quotation_id)
@@ -748,7 +754,14 @@ def _validate_line_correction(client: object, name: str, value: object) -> None:
 
 
 _RFQ_LINK_REFUSALS = frozenset(
-    {"supplier_fixed_by_rfq_reply", "link_in_use", "link_not_yours", "quotation_not_editable"}
+    {
+        "supplier_fixed_by_rfq_reply",
+        "link_in_use",
+        "link_not_yours",
+        "quotation_not_editable",
+        # set_quotation_currency (PPS-298)
+        "currency_mismatch",
+    }
 )
 
 

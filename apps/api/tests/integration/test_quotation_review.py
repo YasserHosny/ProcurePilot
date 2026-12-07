@@ -29,7 +29,11 @@ from procurepilot_api.modules.quotations.review_service import (
     QuotationReviewService,
     _current_review_blocker,
 )
-from procurepilot_api.modules.quotations.schemas import FieldCorrection, QuotationReviewPatch
+from procurepilot_api.modules.quotations.schemas import (
+    FieldCorrection,
+    NewQuotationLine,
+    QuotationReviewPatch,
+)
 from procurepilot_api.modules.quotations.service import QuotationService
 from procurepilot_api.shared.audit import AuditEventCreate
 
@@ -536,6 +540,76 @@ def test_a_price_correction_in_another_currency_than_the_quotes_is_refused(
             )
 
         assert exc_info.value.details["reason"] == "currency_mismatch"
+
+
+def test_a_second_currency_that_would_mix_currencies_is_refused(
+    conn: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A corrected price keeps its currency, so moving the rest would mix them (review F3)."""
+    with conn.cursor() as cur:
+        fixture, member, workspace = _bare_quote(cur, conn, monkeypatch, "pps298-mix-reselect")
+        cur.execute(
+            "select id from field_extraction where quotation_id=%s and field_name='unit_price'",
+            (fixture.quotation_id,),
+        )
+        price_field = cur.fetchone()[0]
+        _review(
+            member,
+            fixture.quotation_id,
+            QuotationReviewPatch(
+                currency="GBP",
+                corrections=[
+                    FieldCorrection(
+                        field_extraction_id=price_field,
+                        corrected_value={"amount": "99.00", "currency": "GBP"},
+                    )
+                ],
+            ),
+        )
+        act_as(cur, workspace)
+
+        with pytest.raises(ConflictError) as exc_info:
+            _review(member, fixture.quotation_id, QuotationReviewPatch(currency="EGP"))
+
+        assert exc_info.value.details["reason"] == "currency_mismatch"
+
+
+def test_an_unsupported_currency_is_refused_before_anything_is_written(
+    conn: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with conn.cursor() as cur:
+        fixture, member, workspace = _bare_quote(cur, conn, monkeypatch, "pps298-zzz")
+
+        with pytest.raises(ConflictError):
+            _review(
+                member,
+                fixture.quotation_id,
+                QuotationReviewPatch(
+                    currency="ZZZ",
+                    add_lines=[NewQuotationLine(original_text="Extra part", quantity="1")],
+                ),
+            )
+
+        act_as(cur, workspace)
+        cur.execute(
+            "select count(*) from quotation_line where quotation_id=%s", (fixture.quotation_id,)
+        )
+        assert cur.fetchone()[0] == 1
+
+
+def test_an_out_of_range_extracted_amount_does_not_block_the_currency(
+    conn: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with conn.cursor() as cur:
+        fixture, member, _ = _bare_quote(
+            cur, conn, monkeypatch, "pps298-range", unit_price="100000000000000.00"
+        )
+
+        detail = _review(member, fixture.quotation_id, QuotationReviewPatch(currency="GBP"))
+
+        assert detail.currency == "GBP"
+        assert detail.lines[0].unit_price is None
+        assert _money_of(detail.stated_total) == ("282.4400", "GBP")
 
 
 def test_supplier_patch_keeps_task_until_authorised(

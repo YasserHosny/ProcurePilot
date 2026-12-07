@@ -94,13 +94,26 @@ def adjacent_currency_codes(text: str) -> set[str]:
     return codes
 
 
-def has_currency_evidence(text: str) -> bool:
-    """True when the text shows any currency: a marker beside an amount or a "Currency:" label."""
+# ISO 4217 codes a supplier might print; any of them anywhere means "not printed bare".
+_ISO_CODES = re.compile(
+    r"(?<![A-Za-z])(?:AED|AUD|BHD|BRL|CAD|CHF|CNY|DKK|DZD|EGP|EUR|GBP|HKD|INR|IQD|JOD|JPY|KRW|"
+    r"KWD|LBP|LYD|MAD|NOK|NZD|OMR|PKR|QAR|RUB|SAR|SDG|SEK|SGD|SYP|TND|TRY|USD|YER|ZAR)(?![A-Za-z])"
+)
+_CURRENCY_WORD = re.compile(
+    r"(?<![^\W\d_])(?:currency|currencies|العمل[ةه])(?![^\W\d_])", re.IGNORECASE
+)
+
+
+def mentions_any_currency(text: str) -> bool:
+    """True when the text names a currency anywhere, beside an amount or not (PPS-298).
+
+    Deliberately broad: a quote counts as printed without currency only when this is False, and
+    a false positive merely leaves its amounts for the reviewer to enter."""
     markers = (_EGP_MARKER, _SAR_MARKER, _EUR_MARKER, _OTHER_MARKER)
-    return bool(labelled_currencies(text)) or any(
-        _adjacent_to_number(text, *match.span())
-        for pattern in markers
-        for match in pattern.finditer(text)
+    return (
+        bool(_ISO_CODES.search(text))
+        or bool(_CURRENCY_WORD.search(text))
+        or any(pattern.search(text) for pattern in markers)
     )
 
 
