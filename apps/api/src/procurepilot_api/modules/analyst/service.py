@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
@@ -55,6 +56,7 @@ from procurepilot_api.errors import (
 from procurepilot_api.modules.analyst.intent import (
     IntentEntities,
     IntentProvider,
+    IntentProviderError,
     IntentResult,
     PriorTurnContext,
     get_intent_provider,
@@ -91,6 +93,8 @@ from procurepilot_api.modules.analyst.schemas import (
     CalculationDetail,
     CitationSourceKind,
 )
+
+logger = logging.getLogger(__name__)
 
 # Explicit refusal answer text (FR-002, FR-006)
 _UNSUPPORTED_ANSWER = (
@@ -158,11 +162,18 @@ class AnalystService:
 
             # 1. Classify, in the workspace's calendar
             today, timezone = _workspace_calendar(conn, member.tenant_id)
-            intent: IntentResult = self._intent_provider.classify(
-                question=question_text,
-                prior_turn_context=prior_turn_context,
-                today=today,
-            )
+            try:
+                intent: IntentResult = self._intent_provider.classify(
+                    question=question_text,
+                    prior_turn_context=prior_turn_context,
+                    today=today,
+                )
+            except IntentProviderError as exc:
+                # The model is unreachable, refused the call (credentials, model access) or replied
+                # outside the schema: a clean 503, nothing saved, rather than a 500 (PPS-275). The
+                # reason is a fixed phrase, never the question or the reply.
+                logger.warning("analyst model unavailable", extra={"reason": str(exc)})
+                raise ServiceUnavailableError(details={"dependency": "analyst_model"}) from exc
             if intent.category == AnalystCategory.spend_savings:
                 # A period the question names wins over dates the model extracted; stored on the
                 # turn's entities so a follow-up keeps it (PPS-272).

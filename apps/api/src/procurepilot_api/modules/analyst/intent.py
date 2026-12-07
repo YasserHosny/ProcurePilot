@@ -27,7 +27,7 @@ import os
 from datetime import date
 from typing import Any, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from procurepilot_api.modules.analyst.schemas import AnalystCategory
 
@@ -161,10 +161,11 @@ class BedrockIntentProvider:
     method = "bedrock"
 
     def __init__(self) -> None:
+        # AWS's own US cross-region inference profile for Claude Haiku 4.5, which works in any
+        # account with model access; an account's own inference-profile ARN goes in
+        # BEDROCK_MODEL_ID (PPS-275).
         self.model_version = os.environ.get(
-            "BEDROCK_MODEL_ID",
-            "arn:aws:bedrock:us-east-1:524256002093:inference-profile/"
-            "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+            "BEDROCK_MODEL_ID", "us.anthropic.claude-haiku-4-5-20251001-v1:0"
         )
         self._aws_region = os.environ.get("AWS_DEFAULT_REGION", "us-east-1")
         self._aws_profile = os.environ.get("AWS_PROFILE", "")
@@ -189,14 +190,18 @@ class BedrockIntentProvider:
         session_kwargs: dict[str, Any] = {}
         if self._aws_profile:
             session_kwargs["profile_name"] = self._aws_profile
+        # Every failure leaves as an IntentProviderError with a fixed reason and no chained
+        # exception: the service logs the reason and answers 503, and nothing the question or the
+        # reply said may reach the logs (PPS-275).
         try:
-            import boto3  # noqa: PLC0415 — lazy: boto3 not in API project deps
-        except ModuleNotFoundError as exc:
+            import boto3  # noqa: PLC0415 — lazy: only the bedrock mode needs it
+
+            session = boto3.Session(**session_kwargs)
+            client = session.client("bedrock-runtime", region_name=self._aws_region)
+        except Exception as exc:
             raise IntentProviderError(
-                "boto3 is not installed. Set ANALYST_INTENT_PROVIDER_MODE=stub for local/test use."
-            ) from exc
-        session = boto3.Session(**session_kwargs)
-        client = session.client("bedrock-runtime", region_name=self._aws_region)
+                f"Bedrock client setup failed: {type(exc).__name__}"
+            ) from None
 
         messages = [
             {
@@ -212,7 +217,10 @@ class BedrockIntentProvider:
                 inferenceConfig={"maxTokens": 512},
             )
         except Exception as exc:
-            raise IntentProviderError(f"Bedrock converse failed: {exc}") from exc
+            code = getattr(exc, "response", {}).get("Error", {}).get("Code")
+            raise IntentProviderError(
+                f"Bedrock converse failed: {code or type(exc).__name__}"
+            ) from None
 
         output = response["output"]["message"]["content"]
         text = ""
@@ -324,10 +332,11 @@ def _parse_intent_response(raw: str) -> IntentResult:
             text = text[:-3]
         text = text.strip()
     try:
-        data = json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise IntentProviderError(f"Invalid JSON from intent provider: {exc}") from exc
-    return IntentResult.model_validate(data)
+        return IntentResult.model_validate(json.loads(text))
+    except json.JSONDecodeError:
+        raise IntentProviderError("Intent reply is not JSON") from None
+    except ValidationError:
+        raise IntentProviderError("Intent reply does not match the intent schema") from None
 
 
 def get_intent_provider() -> IntentProvider:

@@ -444,6 +444,62 @@ The person must already be an active member of some workspace. Each grant and re
 `platform_operator.granted` / `platform_operator.revoked` audit event, and revoking a non-operator
 is a no-op. Run outside the API's venv, put `packages/py-logging/src` on `PYTHONPATH` as well.
 
+### 7.10 Analyst Model (Bedrock)
+
+The procurement analyst understands a question with a model: which kind of question it is, which
+supplier or product it names, which dates. With `ANALYST_INTENT_PROVIDER_MODE=stub` (the default) it
+falls back to an English keyword list that never reads names or dates, so «with Almarai» answers for
+every supplier and most Arabic questions are refused. Hosted runs `bedrock` (PPS-275, owner decision
+2026-12-06: Claude Haiku 4.5, processed in the US for the pilot; revisit before a GCC tenant contract
+requires in-region processing).
+
+Set on the `procurepilot-backend` container in `procurepilot-production` (then §7.6):
+
+| Variable | Value |
+|---|---|
+| `ANALYST_INTENT_PROVIDER_MODE` | `bedrock` |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | A key for an IAM user limited to the policy below |
+| `AWS_DEFAULT_REGION` | `us-east-1` |
+| `BEDROCK_MODEL_ID` | Optional. Default: `us.anthropic.claude-haiku-4-5-20251001-v1:0`, AWS's US cross-region profile |
+
+IAM policy (the cross-region profile can route to any US region, so allow the model there):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Action": ["bedrock:InvokeModel"],
+    "Resource": [
+      "arn:aws:bedrock:us-east-1:<account>:inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0",
+      "arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0"
+    ]
+  }]
+}
+```
+
+Model access for Claude Haiku 4.5 must be enabled in the account's Bedrock console first.
+
+Turns do not record which provider answered, so check behaviour after a redeploy, in a demo
+workspace (never «مطاعم سند»):
+
+1. «How much have we spent with Almarai?» (a supplier the workspace doesn't have) says no supplier
+   by that name; the stub answers for all suppliers.
+2. «كم أنفقنا هذا الشهر؟» is answered as a spend question; the stub refuses it.
+3. «How much did we spend in March 2026?» answers for March 2026; the stub cannot read «in March».
+
+If every question fails with 503 `service_unavailable` (details `{"dependency": "analyst_model"}`;
+nothing is saved), search the backend logs for `analyst model unavailable`. Its `reason` is a fixed
+phrase, never the question or the reply:
+
+| `reason` | Usually |
+|---|---|
+| `Bedrock client setup failed: <error>` | `AWS_PROFILE` names a profile the container doesn't have; leave it unset on hosted |
+| `Bedrock converse failed: AccessDeniedException` | The IAM policy lacks the model, or model access isn't enabled |
+| `Bedrock converse failed: UnrecognizedClientException` | A wrong or revoked access key |
+| `Bedrock converse failed: ValidationException` | `BEDROCK_MODEL_ID` names a profile this account can't use |
+| `Intent reply is not JSON` / `… does not match the intent schema` | The model answered out of format; a one-off is harmless, a run of them needs the prompt checked |
+
 ## 8. Logging & Diagnostics
 
 ### 8.1 Accessing Container Logs
