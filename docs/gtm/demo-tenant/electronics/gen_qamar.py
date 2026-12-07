@@ -5,6 +5,10 @@ usage: PP_OWNER_GMAIL=<gmail username> apps/api/.venv/bin/python gen_qamar.py <B
 Writes <out>/seed.json (branches, cost centres, budgets, suppliers, 161 products, 3 RFQs, 5 quotes) and one PDF per
 supplier quote. The catalogue comes from a BOM browse export (DEMO_BOM2); its USD prices only set the level of the
 fictional EGP quotes and are not written anywhere. Company, supplier names, addresses and tax numbers are fictional.
+
+The quotes look the way Egyptian suppliers send them: the currency stated once in the header, bare amounts, a pack
+column ("piece", "reel of 5,000") and "All prices include 14% VAT". The extractor reads all three since PPS-287,
+PPS-289 and PPS-290.
 """
 
 import base64
@@ -273,8 +277,8 @@ def load_products(xlsx: str) -> list[dict]:
 
 
 def money(x: float) -> str:
-    # The extractor reads a currency only from a marker next to an amount (azure_di detect_currency).
-    return f"EGP {x:,.2f}"
+    # Bare amounts: the header's "Currency:" line prices them (PPS-287).
+    return f"{x:,.2f}"
 
 
 def render_quote(
@@ -331,12 +335,12 @@ def render_quote(
         )
     )
     story += [meta, Spacer(1, 4 * mm)]
-    # No pack column: the extractor parses weight and volume packs only, so "reel of 5,000" would flag every line.
     data = [
         [
             "#",
             "Part number / description",
             "Manufacturer",
+            "Pack",
             "Qty",
             "Price per pack",
             "Amount",
@@ -346,21 +350,21 @@ def render_quote(
     for i, (p, qty, price) in enumerate(lines, 1):
         amount = round(price * qty, 2)
         total += amount
-        pack = "" if p["pcs"] == 1 else f" ({p['label']})"
         data.append(
             [
                 str(i),
-                Paragraph(f"<b>{p['mpn']}</b> {p['desc']}{pack}", cell),
+                Paragraph(f"<b>{p['mpn']}</b> {p['desc']}", cell),
                 Paragraph(p["brand"], cell),
+                Paragraph(p["label"], cell),
                 str(qty),
                 money(price),
                 money(amount),
             ]
         )
-    data.append(["", "Total including VAT 14%", "", "", "", money(total)])
+    data.append(["", "Total including VAT 14%", "", "", "", "", money(total)])
     t = Table(
         data,
-        colWidths=[7 * mm, 82 * mm, 28 * mm, 12 * mm, 26 * mm, 27 * mm],
+        colWidths=[7 * mm, 66 * mm, 25 * mm, 22 * mm, 11 * mm, 24 * mm, 27 * mm],
         repeatRows=1,
     )
     t.setStyle(
@@ -369,10 +373,10 @@ def render_quote(
                 ("FONT", (0, 0), (-1, 0), "Helvetica-Bold", 8),
                 ("FONT", (0, 1), (-1, -1), "Helvetica", 8),
                 ("FONT", (0, -1), (-1, -1), "Helvetica-Bold", 8.5),
-                ("SPAN", (1, -1), (4, -1)),
+                ("SPAN", (1, -1), (5, -1)),
                 ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#E8ECF2")),
                 ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
-                ("ALIGN", (3, 0), (-1, -1), "RIGHT"),
+                ("ALIGN", (4, 0), (-1, -1), "RIGHT"),
                 ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
             ]
         )
@@ -381,7 +385,7 @@ def render_quote(
         t,
         Spacer(1, 5 * mm),
         Paragraph(
-            f"Payment: {terms}. Prices include VAT 14%. Prices are per pack. Parts are new and in "
+            f"Payment: {terms}. All prices include 14% VAT and are per pack. Parts are new and in "
             "original manufacturer packaging; date codes within two years.",
             s,
         ),

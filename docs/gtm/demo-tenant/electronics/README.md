@@ -9,6 +9,13 @@ its USD prices stay out of the repo). Loader: [`seed_qamar.cjs`](seed_qamar.cjs)
 with the signed-in owner's session, fixed idempotency keys). The 2026-12-07 build ran the same calls from the browser
 console in the owner's tab (step 2 below); the script itself has not been run end to end.
 
+The generator now writes quotes in the shape Egyptian suppliers send them: the currency stated once in the header
+with bare amounts, a Pack column ("piece", "reel of 5,000") and "All prices include 14% VAT". The PDFs on hosted
+are still the 2026-12-07 build's workaround versions, with EGP beside every amount and no Pack column (findings
+E2–E4); they were not re-uploaded.
+
+Walkthrough for giving the demo: [below](#walkthrough).
+
 ## What is in it
 
 | Item | Content |
@@ -78,4 +85,29 @@ All five quotes extract exactly on hosted (Azure DI): every quantity and price, 
 - E5: #726. The workspace stays per user, and the switcher now says so.
 - E6: #721.
 
-E2 and E3 were checked live on a fresh Ramses Components quote. Qamar Circuits is back on `growth`, moved with `pnpm db:set-workspace-plan` (audited). Follow-ups are P-271 to P-277 in the GTM plan.
+E2, E3 and E4 were checked live together on the regenerated Ramses RC-Q-26-1209 (quote `3b2d0e37`, archived
+afterwards):
+- all 15 prices and quantities match the generator;
+- EGP was read from the header label;
+- pack sizes from "piece" to "reel of 15,000" were parsed;
+- VAT-inclusive at 14 %;
+- the total EGP 431,766.21 reconciled. Qamar Circuits is back on `growth`, moved with `pnpm db:set-workspace-plan` (audited). Follow-ups are P-271 to P-277 in the GTM plan.
+
+## Walkthrough
+
+Captured on hosted on 2026-12-07, owner signed in, English. Every Gmail address is masked as `owner@example.com`.
+
+| Step | Screen | Talking point |
+|---|---|---|
+| 1 | [Overview](walkthrough/01-overview.jpg) | Qamar Circuits, Egypt, EGP, Egypt VAT; its own isolated workspace |
+| 2 | [Catalogue](walkthrough/02-catalogue.jpg) | 161 parts from the BOM, named by MPN; parts under US$0.10 bought by the reel or bag (`1 × 10,000 each`) |
+| 3 | [Suppliers](walkthrough/03-suppliers.jpg) | four suppliers with their payment terms and lead times |
+| 4 | [RFQs](walkthrough/04-rfqs.jpg) | RFQ-000001 became a PO, RFQ-000002 has three responses from four suppliers, and RFQ-000003 has two responses from three |
+| 5 | [RFQ-000002 responses](walkthrough/05-rfq-responses.jpg) | each supplier's lines side by side, from the uploaded PDFs |
+| 6 | [Basket split](walkthrough/06-basket-split.jpg) | splitting across Ramses, Delta and Orbit costs EGP 411,000.26 against EGP 431,766.21 from Ramses alone: EGP 20,765.95 saved |
+| 7 | [Quote review](walkthrough/07-quote-review.jpg) | a 15-line supplier PDF read without typing: arithmetic verified against the stated total, 3 fields to confirm |
+| 8 | [Quote fields](walkthrough/08-quote-fields.jpg) | currency from the header, VAT-inclusive 14 %, pack and price per line, with the confidence for each |
+| 9 | [Purchase order](walkthrough/09-purchase-order.jpg) | PO-000001 to Ramses, EGP 188,382, linked to its RFQ and quotation; receipt tracked per line |
+
+For a live demo, RFQ-000003's Saqr quote is still in review, and RFQ-000002's split can be turned into requests
+(«Prepare 3 requests») and approved on screen.
