@@ -149,6 +149,12 @@
         </div>
       </div>
 
+      @if (res.refused_plan_limit?.length) {
+        <p class="refused-plan-limit" role="status">
+          {{ 'catalogue.import.refusedPlanLimit' | translate: { count: res.refused_plan_limit!.length, rows: res.refused_plan_limit!.join(', ') } }}
+        </p>
+      }
+
       <div class="result-actions">
         <button mat-stroked-button type="button" (click)="resetWizard()">
           {{ 'catalogue.import.importAnother' | translate }}

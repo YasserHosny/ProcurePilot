@@ -243,6 +243,8 @@ export interface ImportResult {
   readonly created: number;
   readonly skipped: number;
   readonly updated: number;
+  /** Lines of new products not added because the workspace's plan was full (PPS-299). */
+  readonly refused_plan_limit?: readonly number[];
 }
 
 // --- Quotation Inbox and Extraction (Chunk 4.3) ---

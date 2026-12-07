@@ -520,3 +520,7 @@ components:
         created: { type: integer }
         skipped: { type: integer }
         updated: { type: integer }
+        refused_plan_limit:
+          type: array
+          items: { type: integer }
+          description: Lines of new products not added because the workspace's plan was full (PPS-299).

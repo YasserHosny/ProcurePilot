@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -132,7 +133,7 @@ def test_field_containing_embedded_newline_keeps_start_line_number() -> None:
     content = (
         b"tenant_name,base_unit,pack_count,unit_size\n"
         b'"Multi\nline name",each,12,1\n'
-        b"Bad decimal,litre,6,\"1,234\"\n"
+        b'Bad decimal,litre,6,"1,234"\n'
     )
 
     report = validate_import_file(
@@ -201,6 +202,33 @@ def test_commit_import_rolls_back_when_a_write_fails() -> None:
     assert repository.transactions_rolled_back == 1
 
 
+def test_commit_import_adds_products_only_up_to_the_plan_capacity_and_reports_the_rest() -> None:
+    """PPS-299: CSV import honours the catalogue cap like the product form does."""
+    report = ImportValidationReport(
+        kind="products",
+        filename="products.csv",
+        row_count=4,
+        rows=tuple(
+            ProductImportRow(
+                line=line, tenant_name=name, base_unit="each", pack_count=1, unit_size=Decimal("1")
+            )
+            for line, name in (
+                (2, "Resistor 10K"),
+                (3, "Existing cap"),
+                (4, "Diode"),
+                (5, "Header"),
+            )
+        ),
+    )
+    repository = FakeRepository(existing_product_names={"existing cap"})
+
+    result = commit_import(report, repository, on_duplicate="update", product_capacity=2)
+
+    assert repository.created_products == ["Resistor 10K", "Diode"]
+    assert (result.created, result.updated, result.skipped) == (2, 1, 0)
+    assert result.refused_plan_limit == (5,)
+
+
 class FakeTransaction:
     def __init__(self, repository: FakeRepository) -> None:
         self.repository = repository
@@ -225,9 +253,12 @@ class FakeRepository:
         self,
         *,
         existing_supplier_names: set[str] | None = None,
+        existing_product_names: set[str] | None = None,
         fail_on_supplier: str | None = None,
     ) -> None:
         self.existing_supplier_names = existing_supplier_names or set()
+        self.existing_product_names = existing_product_names or set()
+        self.created_products: list[str] = []
         self.fail_on_supplier = fail_on_supplier
         self.created_suppliers: list[str] = []
         self.transactions_started = 0
@@ -237,11 +268,11 @@ class FakeRepository:
     def transaction(self) -> FakeTransaction:
         return FakeTransaction(self)
 
-    def find_product_duplicate(self, row: object) -> object | None:
-        return None
+    def find_product_duplicate(self, row: ProductImportRow) -> object | None:
+        return object() if row.tenant_name.casefold() in self.existing_product_names else None
 
-    def create_product(self, row: object) -> None:
-        return None
+    def create_product(self, row: ProductImportRow) -> None:
+        self.created_products.append(row.tenant_name)
 
     def update_product(self, duplicate: object, row: object) -> None:
         return None
