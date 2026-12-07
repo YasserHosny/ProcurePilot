@@ -1840,6 +1840,34 @@ describe('DetailComponent (RFQ Details)', () => {
       );
     });
 
+    it('stops offering a reminder once the preview reports the supplier bounced (PPS-285 review)', () => {
+      setRecipients([recipient({ id: 'r1' })]);
+      reminderApi.previewReminder.and.returnValue(of(preview({ allowed: false, blocked_reason: 'bounced' })));
+      dialogSpy.open.and.returnValue(confirmDialog(false));
+
+      query<HTMLButtonElement>('recipient-remind-r1')?.click();
+      fixture.detectChanges();
+
+      expect(query('recipient-remind-r1')).toBeNull();
+      expect(query('recipient-reminder-blocked-r1')?.textContent?.trim())
+        .toBe(enCatalog.rfq.detail.reminderBlockedBounced);
+    });
+
+    it('stops offering a reminder once sending is rejected with a reason (PPS-285 review)', () => {
+      setRecipients([recipient({ id: 'r1' })]);
+      reminderApi.previewReminder.and.returnValue(of(preview()));
+      reminderApi.sendReminder.and.returnValue(throwError(() => new HttpErrorResponse({
+        status: 422, error: { details: { reason: 'bounced' } },
+      })));
+      dialogSpy.open.and.returnValue(confirmDialog(true));
+
+      query<HTMLButtonElement>('recipient-remind-r1')?.click();
+      fixture.detectChanges();
+
+      expect(query('recipient-remind-r1')).toBeNull();
+      expect(component.rfqDetail()?.recipients[0].remind_blocked_reason).toBe('bounced');
+    });
+
     it('shows the delivery-failed message when the reminder returns 503', () => {
       setRecipients([recipient({ id: 'r1' })]);
       reminderApi.previewReminder.and.returnValue(of(preview()));
