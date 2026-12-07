@@ -1880,6 +1880,10 @@ def _reminder_block_reason(
         return "not_delivered"
     if recipient.response_count > 0:
         return "replied"
+    # PPS-285: Mailgun refuses an address that bounced before, so a reminder would be wasted. A
+    # reply (a quote linked from another channel) still outranks the bounce.
+    if recipient.delivery_status == "bounced":
+        return "bounced"
     if recipient.sent_at is None or now - recipient.sent_at < timedelta(hours=24):
         return "too_early"
     if recipient.last_reminder_at is not None and now - recipient.last_reminder_at < timedelta(

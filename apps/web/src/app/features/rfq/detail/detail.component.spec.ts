@@ -1717,6 +1717,16 @@ describe('DetailComponent (RFQ Details)', () => {
       }
     });
 
+    it('says why a bounced supplier gets no reminder (PPS-285)', () => {
+      setRecipients([recipient({
+        id: 'b1', delivery_status: 'bounced', can_remind: false, remind_blocked_reason: 'bounced',
+      })]);
+      expect(query('recipient-remind-b1')).toBeNull();
+      expect(query('recipient-reminder-blocked-b1')?.textContent?.trim())
+        .toBe(enCatalog.rfq.detail.reminderBlockedBounced);
+      expect(arCatalog.rfq.detail.reminderBlockedBounced).toBeTruthy();
+    });
+
     it('labels a manually added supplier and never offers them a reminder (spec 026)', () => {
       setRecipients([
         recipient({ id: 'm1', status: 'manual', response_count: 1, can_remind: false, remind_blocked_reason: 'not_delivered' }),
@@ -1828,6 +1838,34 @@ describe('DetailComponent (RFQ Details)', () => {
         jasmine.any(String),
         jasmine.objectContaining({ duration: 5000 }),
       );
+    });
+
+    it('stops offering a reminder once the preview reports the supplier bounced (PPS-285 review)', () => {
+      setRecipients([recipient({ id: 'r1' })]);
+      reminderApi.previewReminder.and.returnValue(of(preview({ allowed: false, blocked_reason: 'bounced' })));
+      dialogSpy.open.and.returnValue(confirmDialog(false));
+
+      query<HTMLButtonElement>('recipient-remind-r1')?.click();
+      fixture.detectChanges();
+
+      expect(query('recipient-remind-r1')).toBeNull();
+      expect(query('recipient-reminder-blocked-r1')?.textContent?.trim())
+        .toBe(enCatalog.rfq.detail.reminderBlockedBounced);
+    });
+
+    it('stops offering a reminder once sending is rejected with a reason (PPS-285 review)', () => {
+      setRecipients([recipient({ id: 'r1' })]);
+      reminderApi.previewReminder.and.returnValue(of(preview()));
+      reminderApi.sendReminder.and.returnValue(throwError(() => new HttpErrorResponse({
+        status: 422, error: { details: { reason: 'bounced' } },
+      })));
+      dialogSpy.open.and.returnValue(confirmDialog(true));
+
+      query<HTMLButtonElement>('recipient-remind-r1')?.click();
+      fixture.detectChanges();
+
+      expect(query('recipient-remind-r1')).toBeNull();
+      expect(component.rfqDetail()?.recipients[0].remind_blocked_reason).toBe('bounced');
     });
 
     it('shows the delivery-failed message when the reminder returns 503', () => {

@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from integration.test_rfq_reply_to import _seed_product, _seed_tenant_and_supplier
+from procurepilot_api import db
 from procurepilot_api.config import get_settings
 from procurepilot_api.deps import CurrentMember, current_member
 from procurepilot_api.main import create_app
@@ -127,9 +128,10 @@ def test_blocking_reason_and_preview(reminder: tuple, change: str, reason: str) 
     assert not FakeMailer.sent_messages
 
 
-def test_a_supplier_whose_quote_was_linked_has_replied(reminder: tuple) -> None:
-    """Spec 026: a WhatsApp quote linked to the RFQ counts as the reply; no reminder for it."""
-    client, rfq, recipient, member = reminder
+def _link_whatsapp_quote(
+    client: TestClient, rfq: str, recipient: str, member: CurrentMember
+) -> None:
+    """Link a quote the supplier sent another way (spec 026): it counts as their reply."""
     document, quotation = uuid4(), uuid4()
     with psycopg.connect(DB) as conn:
         supplier = conn.execute(
@@ -157,6 +159,12 @@ def test_a_supplier_whose_quote_was_linked_has_replied(reminder: tuple) -> None:
     )
     assert linked.status_code == 200, linked.text
     assert linked.json()["recipient_added"] is False
+
+
+def test_a_supplier_whose_quote_was_linked_has_replied(reminder: tuple) -> None:
+    """Spec 026: a WhatsApp quote linked to the RFQ counts as the reply; no reminder for it."""
+    client, rfq, recipient, member = reminder
+    _link_whatsapp_quote(client, rfq, recipient, member)
     preview = client.get(path(rfq, recipient) + "-preview")
     assert preview.json()["blocked_reason"] == "replied"
     detail = client.get(f"/api/v1/rfq/{rfq}").json()
@@ -337,3 +345,50 @@ def test_replay_returns_the_current_recipient_state(reminder: tuple) -> None:
     assert replay.json()["remind_blocked_reason"] == current["remind_blocked_reason"]
     assert replay.json()["can_remind"] == current["can_remind"]
     assert len(FakeMailer.sent_messages) == 2
+
+
+def _delivery_event(recipient: str, event: str) -> None:
+    """A Mailgun event for the recipient's current email (PPS-242), as the webhook records it."""
+    with db.connect(DB) as conn:
+        conn.execute(
+            "insert into rfq_recipient_delivery_event"
+            " (tenant_id, rfq_recipient_id, message_id, event, occurred_at, provider_event_id)"
+            " select tenant_id, id, btrim(outbound_message_id, '<> '), %s, now(), %s"
+            " from rfq_recipient where id = %s",
+            (event, f"evt-{uuid4()}", recipient),
+        )
+
+
+def test_a_bounced_recipient_is_not_offered_a_reminder(reminder: tuple) -> None:
+    """Mailgun refuses an address that bounced before, so a reminder would be wasted (PPS-285)."""
+    client, rfq, recipient, _ = reminder
+    _delivery_event(recipient, "bounced")
+
+    preview = client.get(path(rfq, recipient) + "-preview")
+    assert (preview.json()["allowed"], preview.json()["blocked_reason"]) == (False, "bounced")
+    result = client.post(path(rfq, recipient), headers={"Idempotency-Key": str(uuid4())})
+    assert result.status_code == 422, result.text
+    assert result.json()["details"]["reason"] == "bounced"
+    assert not FakeMailer.sent_messages
+    detail = client.get(f"/api/v1/rfq/{rfq}").json()["recipients"][0]
+    assert (detail["can_remind"], detail["remind_blocked_reason"]) == (False, "bounced")
+
+
+def test_a_delivered_recipient_can_still_be_reminded(reminder: tuple) -> None:
+    client, rfq, recipient, _ = reminder
+    _delivery_event(recipient, "delivered")
+
+    result = client.post(path(rfq, recipient), headers={"Idempotency-Key": str(uuid4())})
+    assert result.status_code == 200, result.text
+    assert len(FakeMailer.sent_messages) == 1
+
+
+def test_a_supplier_who_replied_after_a_bounce_has_replied(reminder: tuple) -> None:
+    """A reply outranks the bounce: the buyer isn't told to send a new RFQ (PPS-285 review)."""
+    client, rfq, recipient, member = reminder
+    _delivery_event(recipient, "bounced")
+    _link_whatsapp_quote(client, rfq, recipient, member)
+
+    assert client.get(path(rfq, recipient) + "-preview").json()["blocked_reason"] == "replied"
+    detail = client.get(f"/api/v1/rfq/{rfq}").json()["recipients"][0]
+    assert (detail["delivery_status"], detail["remind_blocked_reason"]) == ("bounced", "replied")

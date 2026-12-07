@@ -497,7 +497,7 @@ export class DetailComponent implements OnInit {
 
   reminderBlockedText(recipient: RfqRecipient): string | null {
     const reason = recipient.remind_blocked_reason;
-    if (reason !== 'too_early' && reason !== 'cooldown' && reason !== 'limit_reached') {
+    if (reason !== 'too_early' && reason !== 'cooldown' && reason !== 'limit_reached' && reason !== 'bounced') {
       return null;
     }
     return this.translate.instant(this.reminderBlockedKeyFor(reason));
@@ -529,6 +529,7 @@ export class DetailComponent implements OnInit {
   }
 
   private openReminderPreview(id: string, recipient: RfqRecipient, preview: RfqReminderPreview): void {
+    if (!preview.allowed) this.markReminderBlocked(recipient, preview.blocked_reason);
     const blockedKey = this.reminderBlockedKeyFor(preview.blocked_reason);
     const data: ConfirmDialogData = {
       titleKey: 'rfq.detail.reminderPreviewTitle',
@@ -563,9 +564,17 @@ export class DetailComponent implements OnInit {
       },
       error: (err: unknown) => {
         this.actionKeys.onError(action, err);
+        if (err instanceof HttpErrorResponse && err.status === 422 && err.error?.details?.reason) {
+          this.markReminderBlocked(recipient, err.error.details.reason);
+        }
         this.showReminderMessage(this.reminderErrorKey(err));
       },
     });
+  }
+
+  /** The server refused a reminder (for example the email bounced since the page loaded): show it. */
+  private markReminderBlocked(recipient: RfqRecipient, reason: string | null | undefined): void {
+    this.applyRecipientUpdate({ ...recipient, can_remind: false, remind_blocked_reason: reason ?? null });
   }
 
   private applyRecipientUpdate(updated: RfqRecipient): void {
@@ -674,6 +683,7 @@ export class DetailComponent implements OnInit {
     switch (reason) {
       case 'rfq_not_open': return 'rfq.detail.reminderBlockedRfqNotOpen';
       case 'not_delivered': return 'rfq.detail.reminderBlockedNotDelivered';
+      case 'bounced': return 'rfq.detail.reminderBlockedBounced';
       case 'replied': return 'rfq.detail.reminderBlockedReplied';
       case 'too_early': return 'rfq.detail.reminderBlockedTooEarly';
       case 'cooldown': return 'rfq.detail.reminderBlockedCooldown';

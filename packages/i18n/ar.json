@@ -5078,6 +5078,7 @@
       "remindAllResult": "تم إرسال {{sent}} وفشل {{failed}}",
       "reminderBlockedRfqNotOpen": "لم يعد طلب عرض الأسعار هذا مفتوحاً للتذكيرات.",
       "reminderBlockedNotDelivered": "لم يتم تسليم طلب عرض الأسعار إلى هذا المورد.",
+      "reminderBlockedBounced": "ارتدّ بريد طلب عرض الأسعار إلى هذا المورد، لذا لن يصل التذكير. تحقق من العنوان وأرسل طلب عرض أسعار جديدًا.",
       "reminderBlockedReplied": "رد هذا المورد بالفعل.",
       "reminderBlockedTooEarly": "يمكن إرسال التذكيرات بعد 24 ساعة من إرسال طلب عرض الأسعار.",
       "reminderBlockedCooldown": "أُرسل تذكير مؤخراً. حاول مرة أخرى لاحقاً.",
