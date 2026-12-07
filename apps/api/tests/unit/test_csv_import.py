@@ -222,11 +222,62 @@ def test_commit_import_adds_products_only_up_to_the_plan_capacity_and_reports_th
     )
     repository = FakeRepository(existing_product_names={"existing cap"})
 
-    result = commit_import(report, repository, on_duplicate="update", product_capacity=2)
+    result = commit_import(report, repository, on_duplicate="update", product_capacity=lambda: 2)
 
     assert repository.created_products == ["Resistor 10K", "Diode"]
     assert (result.created, result.updated, result.skipped) == (2, 1, 0)
     assert result.refused_plan_limit == (5,)
+
+
+def test_an_import_that_only_updates_products_never_asks_for_capacity() -> None:
+    """A workspace with no billing account can still update its products (review D2)."""
+    report = ImportValidationReport(
+        kind="products",
+        filename="products.csv",
+        row_count=1,
+        rows=(
+            ProductImportRow(
+                line=2,
+                tenant_name="Existing cap",
+                base_unit="each",
+                pack_count=1,
+                unit_size=Decimal("1"),
+            ),
+        ),
+    )
+
+    def no_capacity_lookup() -> int | None:
+        raise AssertionError("capacity must not be looked up for updates")
+
+    result = commit_import(
+        report,
+        FakeRepository(existing_product_names={"existing cap"}),
+        on_duplicate="update",
+        product_capacity=no_capacity_lookup,
+    )
+
+    assert (result.created, result.updated) == (0, 1)
+
+
+def test_the_cap_follows_the_rows_not_the_jobs_declared_kind() -> None:
+    """A job relabelled as suppliers still adds products only up to the cap (review D3)."""
+    report = ImportValidationReport(
+        kind="suppliers",
+        filename="relabelled.csv",
+        row_count=2,
+        rows=tuple(
+            ProductImportRow(
+                line=line, tenant_name=name, base_unit="each", pack_count=1, unit_size=Decimal("1")
+            )
+            for line, name in ((2, "Bolt"), (3, "Nut"))
+        ),
+    )
+    repository = FakeRepository()
+
+    result = commit_import(report, repository, product_capacity=lambda: 1)
+
+    assert repository.created_products == ["Bolt"]
+    assert result.refused_plan_limit == (3,)
 
 
 class FakeTransaction:

@@ -598,14 +598,18 @@ class CatalogueService:
         if not report.valid:
             raise ConflictError(details={"reason": "import_has_errors"})
 
-        # PPS-299: an import adds products only up to the plan's catalogue cap, like the form.
-        product_capacity = (
-            BillingService(self._settings)
-            .check_limit(member=member, resource="active_catalogue_products")
-            .remaining
-            if job["kind"] == "products"
-            else None
-        )
+        def product_capacity() -> int | None:
+            # PPS-299: an import adds products only up to the plan's catalogue cap, like the form.
+            # A workspace with no billing account has no cap, as before.
+            try:
+                return (
+                    BillingService(self._settings)
+                    .check_limit(member=member, resource="active_catalogue_products")
+                    .remaining
+                )
+            except NotFoundError:
+                return None
+
         try:
             result = commit_import(
                 report,

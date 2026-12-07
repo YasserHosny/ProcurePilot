@@ -226,13 +226,14 @@ def commit_import(
     *,
     on_duplicate: DuplicateAction = "skip",
     after_rows: Callable[[ImportRepository], None] | None = None,
-    product_capacity: int | None = None,
+    product_capacity: Callable[[], int | None] | None = None,
 ) -> ImportCommitResult:
     """Commit an already validated report in a single repository transaction.
 
-    ``product_capacity`` is how many more active products the workspace's plan allows (None:
-    no cap). New products past it are not added; their lines come back in
-    ``refused_plan_limit``. Updates and skipped duplicates do not use capacity.
+    ``product_capacity`` returns how many more active products the workspace's plan allows
+    (None: no cap). It is asked only when a row would add a new product, whatever the report's
+    declared kind; new products past it are not added and their lines come back in
+    ``refused_plan_limit``. Updates and skipped duplicates use no capacity.
     """
 
     if on_duplicate not in {"skip", "update"}:
@@ -244,13 +245,18 @@ def commit_import(
     skipped = 0
     updated = 0
     refused: list[int] = []
+    capacity: int | None = None
+    capacity_known = product_capacity is None
 
     with repository.transaction():
         for row in report.rows:
             if isinstance(row, ProductImportRow):
                 duplicate = repository.find_product_duplicate(row)
                 if duplicate is None:
-                    if product_capacity is not None and created >= product_capacity:
+                    if not capacity_known:
+                        capacity = product_capacity() if product_capacity is not None else None
+                        capacity_known = True
+                    if capacity is not None and created >= capacity:
                         refused.append(row.line)
                         continue
                     repository.create_product(row)

@@ -286,7 +286,9 @@ paths:
       summary: Commit a previously validated import
       description: >
         All or nothing. If any row fails at commit time the entire import is rolled back and the
-        catalogue is left exactly as it was — FR-017.
+        catalogue is left exactly as it was — FR-017. The one exception is the plan's catalogue
+        cap (PPS-299): new products beyond the remaining capacity are not added, the rest of the
+        import is saved, and the refused lines come back in `refused_plan_limit`.
       requestBody:
         required: false
         content:
