@@ -4882,6 +4882,7 @@
       "items": "الأصناف",
       "itemsMore": "{{item}} و{{count}} أخرى",
       "requestWithdrawn": "سُحب الطلب",
+      "statusWithRequestWithdrawn": "{{status}}، {{withdrawn}}",
       "openRfqWithItemsAriaLabel": "فتح طلب عرض الأسعار {{items}}، {{status}}، مطلوب بحلول {{date}}",
       "status_draft": "مسودة",
       "loadError": "فشل تحميل طلبات عروض الأسعار.",

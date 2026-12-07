@@ -356,7 +356,10 @@ export class HistoryComponent implements OnInit {
     const statusKey = `rfq.history.status_${rfq.status}`;
     let statusText = this.translate.instant(statusKey);
     if (rfq.request_withdrawn) {
-      statusText = `${statusText}, ${this.translate.instant('rfq.history.requestWithdrawn')}`;
+      statusText = this.translate.instant('rfq.history.statusWithRequestWithdrawn', {
+        status: statusText,
+        withdrawn: this.translate.instant('rfq.history.requestWithdrawn'),
+      });
     }
     const dateText = this.formatService.formatDate(rfq.needed_by_date);
     const items = this.itemsLabel(rfq);

@@ -4882,6 +4882,7 @@
       "items": "Items",
       "itemsMore": "{{item}} +{{count}} more",
       "requestWithdrawn": "Request withdrawn",
+      "statusWithRequestWithdrawn": "{{status}}, {{withdrawn}}",
       "openRfqWithItemsAriaLabel": "Open RFQ {{items}}, {{status}}, needed by {{date}}",
       "status_draft": "Draft",
       "loadError": "Failed to load RFQs.",
