@@ -40,6 +40,24 @@ PACK_FIELDS = {"pack_count", "unit_size", "pack_unit"}
         ("20 L drum", 1, "20", "litre"),
         ("10 kg bag", 1, "10", "kilogram"),
         ("6 kg box", 1, "6", "kilogram"),
+        # PPS-290: count packs, in pieces ("each").
+        ("reel of 5,000", 1, "5000", "each"),
+        ("Box of 50", 1, "50", "each"),
+        ("bag of 1,000", 1, "1000", "each"),
+        ("box of 5 reams", 1, "5", "each"),
+        ("carton of 48 rolls", 1, "48", "each"),
+        ("ammo box of 5,000", 1, "5000", "each"),
+        ("box of 12 kg", 1, "12", "kilogram"),
+        ("5000 pcs", 1, "5000", "each"),
+        ("5,000 pieces", 1, "5000", "each"),
+        ("1 pc", 1, "1", "each"),
+        ("12 units", 1, "12", "each"),
+        ("piece", 1, "1", "each"),
+        ("each", 1, "1", "each"),
+        ("PC", 1, "1", "each"),
+        ("كرتونة 12 قطعة", 1, "12", "each"),
+        ("12 قطعة", 1, "12", "each"),
+        ("قطعة", 1, "1", "each"),
     ],
 )
 def test_parse_pack_text(text: str, count: int, size: str, unit: str) -> None:
@@ -69,6 +87,12 @@ def test_parse_pack_text(text: str, count: int, size: str, unit: str) -> None:
         "Carton 12x kg",
         "Carton 12x1x500g",
         "1 L / 2 L",
+        # PPS-290: a container word with no printed count, or a malformed count, gives no size.
+        "box of",
+        "box of 0",
+        "reel of 5,00",
+        "1.5 pcs",
+        "box",
     ],
 )
 def test_unrecognisable_pack_text(text: str) -> None:
