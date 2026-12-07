@@ -486,6 +486,7 @@ Constraints:
 | `quotation_id` | uuid | Required FK -> Quotation |
 | `status` | enum | `queued`, `running`, `succeeded`, or `failed` |
 | `attempted_provider` | enum | Optional `structured_parse`, `bedrock`, or `azure_di` |
+| `fallback_reason` | text | Optional (`20261207200000`): why the configured Bedrock provider was skipped for Azure DI, as a fixed code (the AWS error code, e.g. `UnrecognizedClientException`, or the exception class); an identifier by check constraint, never document text. Null when the provider ran as configured (PPS-284) |
 | `error` | jsonb | Optional tenant-safe code, message, and details |
 | `created_at` | timestamptz | Audit field |
 | `started_at` | timestamptz | Optional start timestamp |
