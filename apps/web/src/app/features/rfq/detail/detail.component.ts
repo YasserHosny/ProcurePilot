@@ -497,7 +497,7 @@ export class DetailComponent implements OnInit {
 
   reminderBlockedText(recipient: RfqRecipient): string | null {
     const reason = recipient.remind_blocked_reason;
-    if (reason !== 'too_early' && reason !== 'cooldown' && reason !== 'limit_reached') {
+    if (reason !== 'too_early' && reason !== 'cooldown' && reason !== 'limit_reached' && reason !== 'bounced') {
       return null;
     }
     return this.translate.instant(this.reminderBlockedKeyFor(reason));
@@ -674,6 +674,7 @@ export class DetailComponent implements OnInit {
     switch (reason) {
       case 'rfq_not_open': return 'rfq.detail.reminderBlockedRfqNotOpen';
       case 'not_delivered': return 'rfq.detail.reminderBlockedNotDelivered';
+      case 'bounced': return 'rfq.detail.reminderBlockedBounced';
       case 'replied': return 'rfq.detail.reminderBlockedReplied';
       case 'too_early': return 'rfq.detail.reminderBlockedTooEarly';
       case 'cooldown': return 'rfq.detail.reminderBlockedCooldown';

@@ -1717,6 +1717,16 @@ describe('DetailComponent (RFQ Details)', () => {
       }
     });
 
+    it('says why a bounced supplier gets no reminder (PPS-285)', () => {
+      setRecipients([recipient({
+        id: 'b1', delivery_status: 'bounced', can_remind: false, remind_blocked_reason: 'bounced',
+      })]);
+      expect(query('recipient-remind-b1')).toBeNull();
+      expect(query('recipient-reminder-blocked-b1')?.textContent?.trim())
+        .toBe(enCatalog.rfq.detail.reminderBlockedBounced);
+      expect(arCatalog.rfq.detail.reminderBlockedBounced).toBeTruthy();
+    });
+
     it('labels a manually added supplier and never offers them a reminder (spec 026)', () => {
       setRecipients([
         recipient({ id: 'm1', status: 'manual', response_count: 1, can_remind: false, remind_blocked_reason: 'not_delivered' }),

@@ -5078,6 +5078,7 @@
       "remindAllResult": "{{sent}} sent, {{failed}} failed",
       "reminderBlockedRfqNotOpen": "This RFQ is no longer open for reminders.",
       "reminderBlockedNotDelivered": "The RFQ was not delivered to this supplier.",
+      "reminderBlockedBounced": "The RFQ email to this supplier bounced, so a reminder would not arrive. Check the address and send a new RFQ.",
       "reminderBlockedReplied": "This supplier has replied.",
       "reminderBlockedTooEarly": "Reminders can be sent 24 hours after the RFQ was sent.",
       "reminderBlockedCooldown": "A reminder was sent recently. Try again later.",

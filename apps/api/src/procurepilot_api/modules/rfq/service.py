@@ -1878,6 +1878,9 @@ def _reminder_block_reason(
         return "rfq_not_open"
     if recipient.status != "sent" or not recipient.outbound_message_id:
         return "not_delivered"
+    # PPS-285: Mailgun refuses an address that bounced before, so a reminder would be wasted.
+    if recipient.delivery_status == "bounced":
+        return "bounced"
     if recipient.response_count > 0:
         return "replied"
     if recipient.sent_at is None or now - recipient.sent_at < timedelta(hours=24):

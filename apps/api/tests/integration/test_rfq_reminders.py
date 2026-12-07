@@ -337,3 +337,39 @@ def test_replay_returns_the_current_recipient_state(reminder: tuple) -> None:
     assert replay.json()["remind_blocked_reason"] == current["remind_blocked_reason"]
     assert replay.json()["can_remind"] == current["can_remind"]
     assert len(FakeMailer.sent_messages) == 2
+
+
+def _delivery_event(recipient: str, event: str) -> None:
+    """A Mailgun event for the recipient's current email (PPS-242), as the webhook records it."""
+    with psycopg.connect(DB) as conn:
+        conn.execute(
+            "insert into rfq_recipient_delivery_event"
+            " (tenant_id, rfq_recipient_id, message_id, event, occurred_at, provider_event_id)"
+            " select tenant_id, id, btrim(outbound_message_id, '<> '), %s, now(), %s"
+            " from rfq_recipient where id = %s",
+            (event, f"evt-{uuid4()}", recipient),
+        )
+
+
+def test_a_bounced_recipient_is_not_offered_a_reminder(reminder: tuple) -> None:
+    """Mailgun refuses an address that bounced before, so a reminder would be wasted (PPS-285)."""
+    client, rfq, recipient, _ = reminder
+    _delivery_event(recipient, "bounced")
+
+    preview = client.get(path(rfq, recipient) + "-preview")
+    assert (preview.json()["allowed"], preview.json()["blocked_reason"]) == (False, "bounced")
+    result = client.post(path(rfq, recipient), headers={"Idempotency-Key": str(uuid4())})
+    assert result.status_code == 422, result.text
+    assert result.json()["details"]["reason"] == "bounced"
+    assert not FakeMailer.sent_messages
+    detail = client.get(f"/api/v1/rfq/{rfq}").json()["recipients"][0]
+    assert (detail["can_remind"], detail["remind_blocked_reason"]) == (False, "bounced")
+
+
+def test_a_delivered_recipient_can_still_be_reminded(reminder: tuple) -> None:
+    client, rfq, recipient, _ = reminder
+    _delivery_event(recipient, "delivered")
+
+    result = client.post(path(rfq, recipient), headers={"Idempotency-Key": str(uuid4())})
+    assert result.status_code == 200, result.text
+    assert len(FakeMailer.sent_messages) == 1
