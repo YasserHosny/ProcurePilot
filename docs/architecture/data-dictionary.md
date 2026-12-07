@@ -2690,6 +2690,7 @@ functions read and write it.
 | `category_allowlist` | text[] | Nullable — a non-empty list always fails closed (never fires via this path); no product-category data exists anywhere in this schema to check against |
 | `min_response_count` | integer | Required, > 0 — the RFQ's total response count (any, not only eligible ones) must meet this before any firing is considered |
 | `max_price_variance_pct` | numeric(5,4) | Required, >= 0 — maximum acceptable variance from the tenant's own recent (90-day) purchase-price history for the same product; a product with no history at all is ineligible, never guessed |
+| `split_hold_threshold_pct` | numeric(5,4) | Nullable, 0–1, default `0.0100` (`20261207170000`) — the guardrail holds instead of firing when splitting the RFQ between suppliers saves more than this share of the winning reply's landed total; null turns the hold off (ADR-019, PPS-148) |
 | `default_branch_id` | uuid | Required FK -> Branch — an automatic firing has no human to pick a branch, so the owner configures one explicitly |
 | `default_cost_centre_id` | uuid | Optional composite FK -> CostCentre `(tenant_id, id)`, `on delete set null (default_cost_centre_id)` (`20261018000011`) |
 | `enabled` | boolean | Required, default `false` — off until an owner explicitly enables it (FR-010) |

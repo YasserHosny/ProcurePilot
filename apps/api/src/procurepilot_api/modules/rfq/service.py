@@ -36,6 +36,7 @@ from procurepilot_api.modules.rfq.email import (
 )
 from procurepilot_api.modules.rfq.guardrail_evaluation import compute_guardrail_evaluation
 from procurepilot_api.modules.rfq.guardrails import explain_guardrail_evaluations
+from procurepilot_api.modules.rfq.landed_costs import rfq_landed_costs
 from procurepilot_api.modules.rfq.schemas import (
     AutoPreparationGuardrail,
     GuardrailCreateInput,
@@ -46,7 +47,6 @@ from procurepilot_api.modules.rfq.schemas import (
     RfqLine,
     RfqList,
     RfqPrepareRequestResponse,
-    RfqProductLandedCost,
     RfqRecipient,
     RfqReminderPreview,
     RfqResponseComparison,
@@ -987,6 +987,7 @@ class RfqService:
                             responses_pending=snapshot.responses_pending,
                             fired_guardrail_ids=fired_by_response.get(response_id, set()),
                             awaiting_replies=snapshot.awaiting_replies,
+                            split_holds=snapshot.split_holds,
                         )
                         evaluation_by_response[response_id] = [
                             RfqGuardrailEvaluation(
@@ -1004,6 +1005,20 @@ class RfqService:
                                         "recipient_count": snapshot.recipient_count,
                                     }
                                     if item.reason == "awaiting_replies"
+                                    else {}
+                                ),
+                                **(
+                                    {
+                                        "split_saving_amount": hold.saving.quantize(
+                                            Decimal("0.01"), rounding=ROUND_HALF_UP
+                                        ),
+                                        "split_saving_currency": hold.currency,
+                                        "split_saving_pct": hold.saving_pct.quantize(
+                                            Decimal("0.0001"), rounding=ROUND_HALF_UP
+                                        ),
+                                    }
+                                    if item.reason == "split_cheaper"
+                                    and (hold := snapshot.split_holds.get(item.guardrail_id))
                                     else {}
                                 ),
                             )
@@ -1044,7 +1059,7 @@ class RfqService:
                             }
                         )
 
-                landed_by_response, terms_by_response = _rfq_landed_costs(
+                landed_by_response, terms_by_response = rfq_landed_costs(
                     cur, tenant_id=member.tenant_id, rfq_id=rfq_id
                 )
                 cur.execute(
@@ -1380,8 +1395,8 @@ class RfqService:
                     (tenant_id, created_by_membership_id, max_order_value_amount,
                      max_order_value_currency, supplier_allowlist, category_allowlist,
                      min_response_count, max_price_variance_pct, enabled, default_branch_id,
-                     default_cost_centre_id)
-                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                     default_cost_centre_id, split_hold_threshold_pct)
+                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     returning *
                     """,
                     (
@@ -1396,6 +1411,7 @@ class RfqService:
                         payload.enabled,
                         payload.default_branch_id,
                         payload.default_cost_centre_id,
+                        payload.split_hold_threshold_pct,
                     ),
                 )
                 row = cur.fetchone()
@@ -1645,75 +1661,6 @@ class RfqService:
         return RfqList(items=items, next_cursor=next_cursor, total=total)
 
 
-# Prices each reply the way the RFQ split does (services/optimiser repository.py
-# read_current_advanced_offers): the reply's latest valid landed cost per product, scaled from its
-# normalised base quantity to the RFQ's requested quantity (packs × the latest pack definition's
-# base quantity, as build_rfq_split_request sizes the basket).
-RFQ_LANDED_COSTS_SQL = """
-with responses as (
-  select r.id as response_id, r.quotation_id, rec.supplier_id
-  from rfq_response r
-  join rfq_recipient rec on rec.id = r.rfq_recipient_id and rec.tenant_id = r.tenant_id
-  where r.tenant_id = %(tenant_id)s and rec.rfq_id = %(rfq_id)s
-),
-rfq_products as (
-  select rl.workspace_product_id, sum(rl.quantity) as packs, pd.base_quantity
-  from rfq_line rl
-  left join lateral (
-    select base_quantity from pack_definition
-    where workspace_product_id = rl.workspace_product_id and tenant_id = rl.tenant_id
-    order by created_at desc, id desc limit 1
-  ) pd on true
-  where rl.rfq_id = %(rfq_id)s and rl.tenant_id = %(tenant_id)s
-  group by rl.workspace_product_id, pd.base_quantity
-),
-ranked as (
-  select
-    resp.response_id,
-    md.matched_workspace_product_id as workspace_product_id,
-    lc.total_amount / lc.normalised_base_quantity * (rp.packs * rp.base_quantity)
-      as projected_total,
-    lc.total_currency,
-    row_number() over (
-      partition by resp.response_id, md.matched_workspace_product_id
-      order by lc.recorded_at desc, lc.id desc
-    ) as rn
-  from responses resp
-  join quotation q on q.id = resp.quotation_id and q.tenant_id = %(tenant_id)s
-  join quotation_line ql on ql.quotation_id = q.id and ql.tenant_id = q.tenant_id
-  join current_match_decision md on md.quotation_line_id = ql.id
-  join rfq_products rp on rp.workspace_product_id = md.matched_workspace_product_id
-  join landed_cost lc
-    on lc.match_decision_id = md.id and lc.quotation_line_id = ql.id
-   and lc.tenant_id = q.tenant_id
-  where q.status = 'reviewed'
-    and rp.base_quantity is not null
-    and lc.normalised_base_quantity > 0
-    and (lc.valid_to is null or lc.valid_to >= now())
-),
-terms as (
-  select distinct on (supplier_id)
-    supplier_id,
-    (delivery_fee_amount is not null
-      or minimum_order_value_amount is not null
-      or jsonb_array_length(quantity_tiers) > 0) as applies
-  from supplier_commercial_term
-  where tenant_id = %(tenant_id)s
-    and supplier_id in (select supplier_id from responses)
-    and effective_from <= now()
-    and (effective_to is null or effective_to > now())
-  order by supplier_id, effective_from desc, created_at desc, id desc
-)
-select resp.response_id, coalesce(t.applies, false) as terms_apply,
-       rk.workspace_product_id, rk.projected_total, rk.total_currency,
-       wp.tenant_name as product_name
-from responses resp
-left join terms t on t.supplier_id = resp.supplier_id
-left join ranked rk on rk.response_id = resp.response_id and rk.rn = 1
-left join workspace_product wp
-  on wp.id = rk.workspace_product_id and wp.tenant_id = %(tenant_id)s
-"""
-
 # Replies with an RFQ product whose landed costs have all lapsed: RFQ_LANDED_COSTS_SQL leaves
 # that product out, so the reply cannot be compared on landed cost (PPS-241).
 RFQ_EXPIRED_RESPONSES_SQL = """
@@ -1734,32 +1681,6 @@ where r.tenant_id = %(tenant_id)s and rec.rfq_id = %(rfq_id)s
 group by r.id, md.matched_workspace_product_id
 having bool_and(lc.valid_to is not null and lc.valid_to < now())
 """
-
-_MONEY_QUANT = Decimal("0.0001")
-
-
-def _rfq_landed_costs(
-    cur: psycopg.Cursor, *, tenant_id: uuid.UUID, rfq_id: uuid.UUID
-) -> tuple[dict[uuid.UUID, list[RfqProductLandedCost]], dict[uuid.UUID, bool]]:
-    cur.execute(RFQ_LANDED_COSTS_SQL, {"tenant_id": tenant_id, "rfq_id": rfq_id})
-    landed: dict[uuid.UUID, list[RfqProductLandedCost]] = {}
-    terms: dict[uuid.UUID, bool] = {}
-    for row in cur.fetchall():
-        terms[row["response_id"]] = bool(row["terms_apply"])
-        if row["workspace_product_id"] is None:
-            continue
-        landed.setdefault(row["response_id"], []).append(
-            RfqProductLandedCost(
-                workspace_product_id=row["workspace_product_id"],
-                product_name=row["product_name"],
-                total_amount=Decimal(row["projected_total"]).quantize(
-                    _MONEY_QUANT, rounding=ROUND_HALF_UP
-                ),
-                total_currency=row["total_currency"],
-            )
-        )
-    return landed, terms
-
 
 def _validate_guardrail_destination(
     cur: psycopg.Cursor,

@@ -257,7 +257,23 @@ export class CompareComponent implements OnInit, OnChanges {
   formatQuantity(value: string | number): string { return this.formatService.formatExactQuantity(value); }
 
   /** «Waiting for 1 of 2 suppliers to reply (needed by …)» (PPS-244); other reasons take no values. */
+  /** PPS-148: the first guardrail held because a split saves more than its threshold. */
+  readonly splitHold = computed(() => this.responses()
+    .flatMap((response) => response.guardrail_evaluations ?? [])
+    .find((evaluation) => evaluation.reason === 'split_cheaper' && evaluation.split_saving_amount) ?? null);
+
   guardrailReasonParams(evaluation: RfqGuardrailEvaluation): Record<string, string> {
+    if (evaluation.reason === 'split_cheaper') {
+      return {
+        saving: this.formatService.formatMoney({
+          amount: evaluation.split_saving_amount ?? '0',
+          currency: evaluation.split_saving_currency ?? '',
+        }),
+        percent: this.formatService.formatNumber(Number(evaluation.split_saving_pct ?? 0) * 100, {
+          maximumFractionDigits: 1,
+        }),
+      };
+    }
     if (evaluation.reason !== 'awaiting_replies') return {};
     const neededBy = this.rfqDetail()?.rfq.needed_by_date;
     return {

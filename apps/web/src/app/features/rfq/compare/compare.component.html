@@ -161,6 +161,10 @@
       </aside>
     }
 
+    @if (!isConverted() && splitHold(); as hold) {
+      <p class="split-hold-note" role="status" data-testid="split-hold-note">{{ 'rfq.compare.splitHoldNote' | translate: guardrailReasonParams(hold) }}</p>
+    }
+
     @if (!isConverted() && isWriter()) {
       <div class="rfq-actions-bar">
         <button mat-stroked-button color="primary"

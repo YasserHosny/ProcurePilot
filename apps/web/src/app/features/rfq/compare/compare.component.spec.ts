@@ -1010,6 +1010,43 @@ describe('CompareComponent (RFQ)', () => {
     }
   });
 
+  it('says a guardrail is held because a split saves more, with the saving (PPS-148)', () => {
+    const translate = TestBed.inject(TranslateService);
+    const format = TestBed.inject(FormatService);
+    const held = {
+      ...dummyResponses.items[0],
+      guardrail_evaluations: [{
+        guardrail_id: 'g-1', fired: false, reason: 'split_cheaper',
+        split_saving_amount: '123.00', split_saving_currency: 'SAR', split_saving_pct: '0.7235',
+      }],
+    };
+    for (const [lang, catalog] of [['en', enCatalog], ['ar', arCatalog]] as const) {
+      translate.setTranslation(lang, catalog, true);
+      translate.use(lang);
+      component.responses.set([held]);
+      fixture.detectChanges();
+      const params = {
+        saving: format.formatMoney({ amount: '123.00', currency: 'SAR' }),
+        percent: format.formatNumber(72.35, { maximumFractionDigits: 1 }),
+      };
+      const compiled = fixture.nativeElement as HTMLElement;
+      const text = compiled.querySelector('.outcome-reason')?.textContent?.trim();
+      expect(text).toBe(translate.instant('rfq.guardrails.reasons.split_cheaper', params));
+      expect(text).toContain(format.formatMoney({ amount: '123.00', currency: 'SAR' }));
+      expect(compiled.querySelector('[data-testid="split-hold-note"]')?.textContent?.trim())
+        .toBe(translate.instant('rfq.compare.splitHoldNote', params));
+    }
+  });
+
+  it('shows no split note when no guardrail is held for a split', () => {
+    component.responses.set([{
+      ...dummyResponses.items[0],
+      guardrail_evaluations: [{ guardrail_id: 'g-1', fired: false, reason: 'not_lowest_price' }],
+    }]);
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).querySelector('[data-testid="split-hold-note"]')).toBeNull();
+  });
+
   it('renders non-fired guardrail reason in muted style and fired reason in red', () => {
     const respWithEvaluations = {
       ...dummyResponses.items[0],

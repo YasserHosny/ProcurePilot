@@ -39,6 +39,8 @@ class AutoPreparationGuardrail:
     created_by_membership_id: UUID
     created_at: datetime | None = None
     default_cost_centre_id: UUID | None = None
+    # PPS-148: hold instead of firing when a split saves more than this share; None is off.
+    split_hold_threshold_pct: Decimal | None = None
 
 
 @dataclass
@@ -63,6 +65,62 @@ class GuardrailExplanation:
     guardrail_id: UUID
     fired: bool
     reason: str
+
+
+@dataclass(frozen=True)
+class SplitHold:
+    """PPS-148: why a guardrail held instead of firing: a split saves more than its threshold."""
+
+    single_total: Decimal
+    split_total: Decimal
+    saving: Decimal
+    currency: str
+    saving_pct: Decimal
+
+
+def split_hold(
+    *,
+    threshold_pct: Decimal | None,
+    winner_response_id: UUID,
+    landed_by_response: dict[UUID, dict[UUID, tuple[Decimal, str]]],
+    product_ids: set[UUID],
+    terms_apply: bool,
+) -> SplitHold | None:
+    """Whether a guardrail about to fire holds because splitting the RFQ is cheaper enough.
+
+    The winner's landed total for the RFQ's products is compared with a split that takes each
+    product at its lowest landed cost across the settled replies (`landed_by_response`: reply ->
+    product -> (amount, currency), from `current_landed_cost`, as Responses shows). It holds when
+    the split saves more than `threshold_pct` of the single total. No threshold means off. Supplier
+    terms (a minimum order, a delivery fee), a missing landed cost or mixed currencies make the
+    per-line comparison unreliable, and then it doesn't hold (ADR-019, amended for PPS-148).
+    """
+    if threshold_pct is None or terms_apply or not product_ids:
+        return None
+    winner = landed_by_response.get(winner_response_id, {})
+    if not product_ids <= winner.keys():
+        return None
+    currencies: set[str] = set()
+    single_total = Decimal("0")
+    split_total = Decimal("0")
+    for product_id in product_ids:
+        amount, currency = winner[product_id]
+        single_total += amount
+        offers = [costs[product_id] for costs in landed_by_response.values() if product_id in costs]
+        currencies.update(offer_currency for _, offer_currency in offers)
+        split_total += min(offer_amount for offer_amount, _ in offers)
+    if len(currencies) != 1 or single_total <= 0:
+        return None
+    saving = single_total - split_total
+    if saving <= threshold_pct * single_total:
+        return None
+    return SplitHold(
+        single_total=single_total,
+        split_total=split_total,
+        saving=saving,
+        currency=currencies.pop(),
+        saving_pct=saving / single_total,
+    )
 
 
 def _evaluate_candidate(
@@ -156,6 +214,7 @@ def explain_guardrail_evaluations(
     responses_pending: bool = False,
     fired_guardrail_ids: set[UUID] | None = None,
     awaiting_replies: bool = False,
+    split_holds: dict[UUID, SplitHold] | None = None,
 ) -> list[GuardrailExplanation]:
     """Explain every enabled guardrail for one response without touching the database.
 
@@ -246,6 +305,8 @@ def explain_guardrail_evaluations(
                     reason = "would_fire"
                     if guardrail.id in ambiguous_guardrail_ids:
                         reason = "ambiguous_guardrails"
+                    elif guardrail.id in (split_holds or {}):
+                        reason = "split_cheaper"
         explanations.append(GuardrailExplanation(guardrail.id, False, reason))
 
     return explanations

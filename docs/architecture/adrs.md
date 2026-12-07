@@ -318,7 +318,7 @@
 - **Amended 2026-12-03 (owner decision, PPS-148):** a guardrail converted the RFQ as soon as its replies
   were matched, and a converted RFQ can't be split (spec 024), so on a workspace with a guardrail the split
   was unreachable, and its saving with it (SAR 74 on SAR 4,137 in the round-1 re-walk). Decided: the
-  guardrail **holds when a split is cheaper** (not built yet; PPS-148). Before firing, it will compare the best single qualifying reply's landed
+  guardrail **holds when a split is cheaper** (built 2026-12-07; see below). Before firing, it will compare the best single qualifying reply's landed
   total with the split, each RFQ line at its lowest landed cost across the settled replies, from the same
   `current_landed_cost` the Responses grid shows. If the split saves more than the guardrail's threshold,
   a new per-guardrail percentage of the best single total (proposed default 1%; empty means off), it
@@ -343,6 +343,17 @@
   Compare screen still disables manual preparation after the date, so in practice this is the
   guardrail's path. «Pending responses block firing indefinitely» above still holds for replies
   in review; the cutoff applies only to suppliers who never replied.
+- **Amended 2026-12-07 (PPS-148, built):** `auto_preparation_guardrail.split_hold_threshold_pct`
+  (`numeric(5,4)`, default `0.0100`, null is off; existing guardrails take the default) is the threshold.
+  Only when a guardrail would fire does the evaluation price the split: each RFQ product at its lowest
+  landed cost across the active replies (`rfq_landed_costs`, the query the Responses grid reads, moved to
+  `modules/rfq/landed_costs.py`), against the winning reply's own landed total. A saving strictly above
+  the threshold's share of that total holds the guardrail with reason `split_cheaper`; Responses shows
+  the saving and its share on the reply («Held: splitting between suppliers saves SAR 123 (72.4%)…») and
+  a note above «Split between suppliers». No hold when supplier terms apply to any reply, the winner
+  lacks a landed cost on a product, or the landed costs are in more than one currency: the comparison
+  would be unreliable, so the guardrail fires as before. A held RFQ stays open until a person splits or
+  prepares it; nothing re-fires it on its own.
 
 ## ADR-020 — Quantities and Estimates Are in the Purchasing Unit (Pack), Not the Base Unit
 
@@ -472,8 +483,8 @@
   - A split result is compared with the quotations it was priced from; a stale one is refused.
 - **Consequences:** An enabled guardrail prepares a single request as soon as every reply is matched
   and converts the RFQ, so the split cannot be prepared on that RFQ. That is by design in 024's edge
-  cases (W2). Decided 2026-12-03: the guardrail will hold back when a split is cheaper (ADR-019
-  amendment; PPS-148, not built yet).
+  cases (W2). Decided 2026-12-03 and built 2026-12-07: the guardrail holds back when a split is
+  cheaper by more than its threshold (ADR-019 amendment, PPS-148).
 
 ## ADR-024 — The Requester Does Not Approve Their Own Request, Except a Sole Owner, Who Is Marked
 
