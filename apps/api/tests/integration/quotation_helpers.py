@@ -292,6 +292,9 @@ _RPC_PARAM_TYPES = {
     "p_semantic_threshold": "real",
     "p_limit": "integer",
     "p_offset": "integer",
+    # set_quotation_currency (PPS-298)
+    "p_quotation_id": "uuid",
+    "p_currency": "text",
 }
 
 
