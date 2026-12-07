@@ -604,6 +604,20 @@ describe('HistoryComponent', () => {
       expect(component.getRowAccessibleName(withItems[1])).toContain(enCatalog.rfq.history.requestWithdrawn);
     });
 
+    it('joins the status and «Request withdrawn» with the language\'s own comma (live check)', () => {
+      TestBed.inject(TranslateService).use('ar');
+      const name = component.getRowAccessibleName(withItems[1]);
+      expect(name).toContain(`${arCatalog.rfq.history.status_converted}، ${arCatalog.rfq.history.requestWithdrawn}`);
+      expect(name).not.toContain(',');
+    });
+
+    it('keeps the reference on one line next to the Items column (live check)', () => {
+      component.rfqs.set([{ ...withItems[0], reference_number: 18 }]);
+      fixture.detectChanges();
+      const cell = fixture.nativeElement.querySelector('td.mat-column-reference') as HTMLElement;
+      expect(getComputedStyle(cell).whiteSpace).toBe('nowrap');
+    });
+
     it('has Arabic strings for the new labels', () => {
       expect(arCatalog.rfq.history.items).toBeTruthy();
       expect(arCatalog.rfq.history.itemsMore).toContain('{{count}}');

@@ -335,6 +335,11 @@ td.mat-mdc-cell:last-of-type {
   }
 }
 
+// The reference stays on one line beside the Items column (PPS-248 live check).
+.mat-column-reference {
+  white-space: nowrap;
+}
+
 // PPS-248: long product names wrap rather than push the other columns off screen.
 .items-cell {
   max-inline-size: 280px;
