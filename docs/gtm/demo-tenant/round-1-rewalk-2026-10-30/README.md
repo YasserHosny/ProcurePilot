@@ -158,3 +158,7 @@ The guardrail was re-enabled after the two POs existed.
 | W3 | Prepare requests dialog | The cost-centre list offers every branch's cost centres (Olaya, Malqa, Jeddah) for فرع العليا. | Open (PPS-149, P-118) |
 | W4 | Split submit | After «Submit both requests of this split» the toast is the single-request one, «تم إرسال طلب الشراء للاعتماد.» | Open (PPS-150, P-119) |
 | W5 | Phone, split decision | Each request is shown by its full UUID («طلب 0d36e6fc-1048-…»), and the queue card is plain text with no card frame. | Open (PPS-151, P-120) |
+
+**Follow-up (2026-12-07):** the guardrail now waits for every supplier the RFQ was sent to, or its needed-by date
+(W2, PPS-244, [#719](https://github.com/YasserHosny/ProcurePilot/pull/719)); checked live in
+[`fixes-pps-244/`](fixes-pps-244/README.md).
