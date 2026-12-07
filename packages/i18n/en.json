@@ -39,6 +39,10 @@
       "next": "Next",
       "range": "{{from}}–{{to}} of {{total}}",
       "rangeOpen": "{{from}}–{{to}}"
+    },
+    "chunkLoadFailed": {
+      "message": "A new version of ProcurePilot could not be loaded.",
+      "reload": "Reload"
     }
   },
   "auth": {

@@ -1,1 +1,7 @@
+@if (chunkLoad.failed()) {
+  <div class="chunk-load-failed" role="alert" data-testid="chunk-load-failed">
+    <span>{{ 'common.chunkLoadFailed.message' | translate }}</span>
+    <button type="button" (click)="reload()">{{ 'common.chunkLoadFailed.reload' | translate }}</button>
+  </div>
+}
 <router-outlet />

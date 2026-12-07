@@ -39,6 +39,10 @@
       "next": "التالي",
       "range": "{{from}}–{{to}} من {{total}}",
       "rangeOpen": "{{from}}–{{to}}"
+    },
+    "chunkLoadFailed": {
+      "message": "تعذّر تحميل الإصدار الجديد من ProcurePilot.",
+      "reload": "إعادة التحميل"
     }
   },
   "auth": {

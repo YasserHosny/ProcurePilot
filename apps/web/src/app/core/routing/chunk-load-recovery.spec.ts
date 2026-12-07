@@ -1,7 +1,8 @@
-import { TestBed } from '@angular/core/testing';
+import { TestBed, fakeAsync, flushMicrotasks, tick } from '@angular/core/testing';
 import { Router, provideRouter, withNavigationErrorHandler } from '@angular/router';
 import {
   CHUNK_LOAD_PAGE_RELOAD,
+  ChunkLoadRecoveryState,
   chunkLoadErrorHandler,
   isChunkLoadError,
 } from './chunk-load-recovery';
@@ -88,23 +89,54 @@ describe('chunkLoadRecovery', () => {
     expect(reloadSpy).not.toHaveBeenCalled();
   });
 
-  it('a second failure for the same URL within 30 s does not call reload again', async () => {
-    try {
-      await router.navigateByUrl('/orders/po-1');
-    } catch {
-      // navigation rejection is expected
-    }
+  /** Navigates and lets the rejected chunk import settle. */
+  function failNavigation(url = '/orders/po-1'): void {
+    router.navigateByUrl(url).catch(() => undefined);
+    flushMicrotasks();
+  }
 
+  it('retries a repeat failure after a growing delay: a rolling deploy can serve old and new files for minutes (PPS-301)', fakeAsync(() => {
+    failNavigation();
     expect(reloadSpy).toHaveBeenCalledTimes(1);
 
-    try {
-      await router.navigateByUrl('/orders/po-1');
-    } catch {
-      // navigation rejection is expected
-    }
-
+    failNavigation();
     expect(reloadSpy).toHaveBeenCalledTimes(1);
-  });
+    tick(4_999);
+    expect(reloadSpy).toHaveBeenCalledTimes(1);
+    tick(1);
+    expect(reloadSpy).toHaveBeenCalledTimes(2);
+    expect(reloadSpy).toHaveBeenCalledWith('/orders/po-1');
+
+    failNavigation();
+    tick(14_999);
+    expect(reloadSpy).toHaveBeenCalledTimes(2);
+    tick(1);
+    expect(reloadSpy).toHaveBeenCalledTimes(3);
+  }));
+
+  it('stops after five attempts and reports the failure instead of leaving a blank page', fakeAsync(() => {
+    const state = TestBed.inject(ChunkLoadRecoveryState);
+    for (const wait of [0, 5_000, 15_000, 30_000, 60_000]) {
+      failNavigation();
+      tick(wait);
+    }
+    expect(reloadSpy).toHaveBeenCalledTimes(5);
+    expect(state.failed()).toBeFalse();
+
+    failNavigation();
+    tick(120_000);
+    expect(reloadSpy).toHaveBeenCalledTimes(5);
+    expect(state.failed()).toBeTrue();
+  }));
+
+  it('starts over when the last attempt was long ago', fakeAsync(() => {
+    sessionStorage.setItem(
+      'pp.chunk_reload:/orders/po-1',
+      JSON.stringify({ count: 5, first: Date.now() - 10 * 60_000 }),
+    );
+    failNavigation();
+    expect(reloadSpy).toHaveBeenCalledTimes(1);
+  }));
 
   it('does not reload when sessionStorage.getItem throws', async () => {
     spyOn(Storage.prototype, 'getItem').and.throwError('Storage blocked');
