@@ -321,6 +321,82 @@ def test_missing_currency_blocks_confirmation(
         assert exc_info.value.details["reason"] == "currency_unresolved"
 
 
+def test_resolving_the_currency_restores_amounts_extracted_without_one(
+    conn: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PPS-287: a quote that printed bare amounts is stored priceless (FR-011 keeps the currency
+    unknown); once a reviewer sets the currency, the extracted amounts come back in it."""
+
+    class AuditWriter:
+        def record(self, event: AuditEventCreate, bearer_token: str | None = None) -> None:
+            del event, bearer_token
+
+    with conn.cursor() as cur:
+        workspace = make_workspace(cur, "currency-resolve-amounts")
+        fixture = make_extracted_quotation(cur, workspace)
+        cur.execute(
+            "update quotation set currency=null, stated_total_amount=null, "
+            "stated_total_currency=null, status='in_review' where id=%s",
+            (fixture.quotation_id,),
+        )
+        cur.execute(
+            "update quotation_line set unit_price_amount=null, unit_price_currency=null "
+            "where id=%s",
+            (fixture.line_id,),
+        )
+        make_field(
+            cur,
+            workspace,
+            fixture.quotation_id,
+            entity_id=fixture.line_id,
+            entity_type="quotation_line",
+            field_name="unit_price",
+            extracted_value={"amount": "141.22", "currency": None},
+        )
+        make_field(
+            cur,
+            workspace,
+            fixture.quotation_id,
+            field_name="stated_total",
+            extracted_value={"amount": "282.44", "currency": None},
+        )
+        make_review_task(cur, workspace, fixture.quotation_id, reason="currency_unresolved")
+        act_as(cur, workspace)
+        for module in (review_service_module, quotation_service_module):
+            monkeypatch.setattr(
+                module,
+                "authenticated_client",
+                lambda _settings, _token: PsycopgSupabaseClient(conn),
+            )
+        monkeypatch.setattr(review_service_module, "get_audit_writer", lambda: AuditWriter())
+        member = CurrentMember(
+            membership_id=workspace.membership_id,
+            tenant_id=workspace.tenant_id,
+            user_id=workspace.user_id,
+            email="buyer@example.test",
+            role=MemberRole.buyer,
+        )
+
+        detail = QuotationReviewService().apply_review_patch(
+            bearer_token="test-token",
+            member=member,
+            quotation_id=fixture.quotation_id,
+            patch=QuotationReviewPatch(currency="GBP"),
+        )
+
+        assert detail.currency == "GBP"
+        assert detail.lines[0].unit_price is not None
+        assert (detail.lines[0].unit_price.amount, detail.lines[0].unit_price.currency) == (
+            "141.2200",
+            "GBP",
+        )
+        assert detail.stated_total is not None
+        assert (detail.stated_total.amount, detail.stated_total.currency) == (
+            "282.4400",
+            "GBP",
+        )
+
+
 def test_supplier_patch_keeps_task_until_authorised(
     conn: object, monkeypatch: pytest.MonkeyPatch
 ) -> None:

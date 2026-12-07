@@ -29,21 +29,55 @@ _OTHER_MARKER = re.compile(
     r"USD|GBP|AED|QAR|KWD|BHD|OMR|JPY|CAD|AUD|\$|£)(?![^\W\d_])",
     re.IGNORECASE,
 )
+# PPS-287: a labelled declaration ("Currency: Egyptian Pound (EGP)", «العملة: جنيه مصري») states
+# the document's currency even when every amount is printed bare. Only the label's own value
+# counts, so "Currency" elsewhere in a sentence or an address never does.
+_LABELLED = re.compile(
+    r"(?<![^\W\d_])(?:currency|العمل[ةه])\s*[:：]\s*(?P<value>[^\n\r]{1,40})", re.IGNORECASE
+)
+_LABEL_NAMES = (
+    ("EGP", re.compile(r"(?<![^\W\d_])egyptian\s+pounds?(?![^\W\d_])", re.IGNORECASE)),
+    ("SAR", re.compile(r"(?<![^\W\d_])saudi\s+riyals?(?![^\W\d_])", re.IGNORECASE)),
+    ("EUR", re.compile(r"(?<![^\W\d_])euros?(?![^\W\d_])", re.IGNORECASE)),
+    (
+        "OTHER",
+        re.compile(r"(?<![^\W\d_])(?:dollars?|pounds?\s+sterling)(?![^\W\d_])", re.IGNORECASE),
+    ),
+)
 _ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
 
 
 def detect_currency(text: str) -> str | None:
-    """Return EGP, SAR or EUR only with amount-adjacent evidence; conflicts are unknown."""
+    """Return EGP, SAR or EUR from amount-adjacent markers or a labelled declaration; any
+    conflict between them, or with another currency, is unknown."""
     currencies = {
         code
         for code, pattern in (("EGP", _EGP_MARKER), ("SAR", _SAR_MARKER), ("EUR", _EUR_MARKER))
         if any(_adjacent_to_number(text, *match.span()) for match in pattern.finditer(text))
     }
-    if len(currencies) != 1:
+    declared = labelled_currencies(text)
+    currencies |= declared - {"OTHER"}
+    if len(currencies) != 1 or "OTHER" in declared:
         return None
     if any(_adjacent_to_number(text, *match.span()) for match in _OTHER_MARKER.finditer(text)):
         return None
     return currencies.pop()
+
+
+def labelled_currencies(text: str) -> set[str]:
+    """Currencies named by a "Currency:" / «العملة:» label; "OTHER" for any we do not support."""
+    found: set[str] = set()
+    for label in _LABELLED.finditer(text):
+        value = label["value"]
+        for code, pattern in (("EGP", _EGP_MARKER), ("SAR", _SAR_MARKER), ("EUR", _EUR_MARKER)):
+            if pattern.search(value):
+                found.add(code)
+        for code, pattern in _LABEL_NAMES:
+            if pattern.search(value):
+                found.add(code)
+        if _OTHER_MARKER.search(value):
+            found.add("OTHER")
+    return found
 
 
 def parse_localised_decimal(value: str | int | Decimal) -> Decimal:
