@@ -14,12 +14,27 @@ class VatBasis:
 
 
 _NORMALISE = str.maketrans("٠١٢٣٤٥٦٧٨٩٪", "0123456789%")
+_TOTAL = r"(?P<total>(?:الإجمالي|الاجمالي|المجموع|(?:grand\s+)?total)\s*[:：]?\s+)?"
+_RATE = r"\(?(?P<percent>\d+(?:[.,]\d+)?)\s*%\)?"
 _STATEMENT = re.compile(
-    r"(?<!\w)(?P<total>(?:الإجمالي|الاجمالي|المجموع|(?:grand\s+)?total)\s+)?"
+    rf"(?<!\w){_TOTAL}"
     r"(?:(?:(?:الأسعار|الاسعار|السعر)\s+)?شامل[ةه]?\s+ضريب[ةه]"
     r"(?:\s+القيم[ةه]\s+المضاف[ةه])?|"
-    r"prices?\s+(?:include|incl\.?)\s+VAT|inclusive\s+of\s+VAT|VAT\s+inclusive|incl\.?\s+VAT)"
-    r"\s*\(?(?P<percent>\d+(?:[.,]\d+)?)\s*%\)?",
+    r"prices?\s+(?:including|include|incl\.?)\s+VAT|inclusive\s+of\s+VAT|VAT\s+inclusive|"
+    r"(?:including|incl\.?)\s+VAT)"
+    rf"\s*{_RATE}",
+    re.IGNORECASE,
+)
+# A statement right after a negation ("do not include", "not incl.", «غير شامل») is not evidence.
+_NEGATED = re.compile(
+    r"(?:\bnot|n['’]t|\bnon|\bwithout|(?<!\w)غير|(?<!\w)لا)[\s-]*(?:\w+\s+)?$", re.IGNORECASE
+)
+_CLAUSE_BREAK = re.compile(r"[\n.;!?:：]")
+# A statement with no subject of its own ("including 15% VAT") counts only at a clause start.
+_SUBJECTLESS = re.compile(r"(?:including|include|incl)\b", re.IGNORECASE)
+# PPS-289: English quotes often print the rate before "VAT" ("All prices include 14% VAT").
+_STATEMENT_RATE_FIRST = re.compile(
+    rf"(?<!\w){_TOTAL}(?:(?:all\s+)?prices?\s+)?(?:including|include|incl\.?)\s+{_RATE}\s*VAT(?!\w)",
     re.IGNORECASE,
 )
 
@@ -29,7 +44,18 @@ def detect_vat_basis(
 ) -> VatBasis | None:
     normalised = text.translate(_NORMALISE)
     candidates: list[VatBasis] = []
-    for match in _STATEMENT.finditer(normalised):
+    matches = sorted(
+        (*_STATEMENT.finditer(normalised), *_STATEMENT_RATE_FIRST.finditer(normalised)),
+        key=lambda match: match.start(),
+    )
+    for match in matches:
+        # Only the statement's own clause counts: text since the last line or sentence break.
+        clause = _CLAUSE_BREAK.split(normalised[max(0, match.start() - 40) : match.start()])[-1]
+        if _NEGATED.search(clause):
+            continue
+        if _SUBJECTLESS.match(match.group(0)) and clause.strip():
+            # "Shipping including 15% VAT" is about shipping, not the quoted prices.
+            continue
         rate = Decimal(match["percent"].replace(",", ".")) / 100
         if not 0 <= rate < 1:
             continue
