@@ -179,6 +179,56 @@ describe('OrderCreateComponent', () => {
     });
   });
 
+  it('offers every catalogue product past the first page and shows a request line\'s product from a later page (PPS-288)', async () => {
+    fixture.destroy();
+    const first = { id: 'p1', tenant_name: 'Product 1', base_unit: 'each' } as import('../../../core/api/models').Product;
+    const late = { id: 'p107', tenant_name: 'ISO1540DR — Digital Isolator', base_unit: 'each' } as import('../../../core/api/models').Product;
+    apiService.products.and.callFake((params?: { cursor?: string }) =>
+      of(params?.cursor === 'page-2' ? { items: [late], next_cursor: null } : { items: [first], next_cursor: 'page-2' }),
+    );
+    routeSnapshot.queryParamMap = convertToParamMap({ source_request_id: 'req-9' });
+    requestsApiService.getRequest.and.returnValue(of({
+      id: 'req-9',
+      branch_id: 'b1',
+      requested_by_membership_id: 'm1',
+      required_by_date: '2026-12-14',
+      status: 'approved',
+      lines: [
+        {
+          id: 'rl-9',
+          workspace_product_id: 'p107',
+          product_name: 'ISO1540DR — Digital Isolator',
+          quantity: '300.000000',
+          estimated_unit_price: { amount: '151.4500', currency: 'EGP' },
+        },
+      ],
+      has_incomplete_estimate: false,
+      created_at: '2026-12-07T00:00:00Z',
+    } as unknown as import('../../../core/api/models').PurchaseRequest));
+    ordersApiService.getAllocations.and.returnValue(of({
+      source_request_id: 'req-9',
+      lines: [
+        {
+          source_request_line_id: 'rl-9',
+          requested_quantity: '300.000000',
+          allocated_quantity: '0.000000',
+          remaining_quantity: '300.000000',
+        },
+      ],
+    }));
+
+    fixture = TestBed.createComponent(OrderCreateComponent);
+    component = fixture.componentInstance;
+    fixture.detectChanges();
+
+    expect(component.products().map((p) => p.id)).toEqual(['p1', 'p107']);
+    expect(component.lines.at(0).controls.workspace_product_id.value).toBe('p107');
+    await fixture.whenStable(); // mat-select selects its value once its options have rendered
+    fixture.detectChanges();
+    const productSelect = fixture.nativeElement.querySelector('mat-select[formcontrolname="workspace_product_id"]') as HTMLElement;
+    expect(productSelect.textContent).toContain('ISO1540DR — Digital Isolator');
+  });
+
   it('pre-fills supplier (id + name) and next order number when source_request_id is present', () => {
     fixture.destroy();
     routeSnapshot.queryParamMap = convertToParamMap({ source_request_id: 'req-42' });

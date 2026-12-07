@@ -21,7 +21,7 @@ import { SessionService } from '../../../core/auth/session.service';
 import type { Branch, PurchaseRequest, PurchaseRequestLine } from '../../../core/api/models';
 import type { RequestAllocation } from '../orders-api';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
-import { catchError, forkJoin, of } from 'rxjs';
+import { EMPTY, Observable, catchError, expand, forkJoin, of, reduce } from 'rxjs';
 
 import { ApiService } from '../../../core/api/api.service';
 import type { Product, Supplier } from '../../../core/api/models';
@@ -261,6 +261,19 @@ export class OrderCreateComponent implements OnInit {
     };
   }
 
+  /**
+   * Every catalogue product, page by page: a request line's product can sit past the first
+   * 100, and the line picker must offer and show it (PPS-288).
+   */
+  private loadAllProducts(): Observable<Product[]> {
+    const page = (cursor?: string) =>
+      this.api.products({ status: 'all', limit: 100, ...(cursor ? { cursor } : {}) });
+    return page().pipe(
+      expand((res) => (res.next_cursor ? page(res.next_cursor) : EMPTY)),
+      reduce((all, res) => all.concat(res.items), [] as Product[]),
+    );
+  }
+
   ngOnInit(): void {
     const sourceRequestId = this.route.snapshot.queryParamMap.get('source_request_id');
     const editId = this.route.snapshot.paramMap.get('id');
@@ -271,7 +284,7 @@ export class OrderCreateComponent implements OnInit {
 
     forkJoin({
       suppliers: this.api.suppliers({ limit: 100 }).pipe(catchError(() => of({ items: [], next_cursor: null }))),
-      products: this.api.products({ status: 'all', limit: 100 }).pipe(catchError(() => of({ items: [], next_cursor: null }))),
+      products: this.loadAllProducts().pipe(catchError(() => of<Product[]>([]))),
       branches: this.organisationApi.listBranches({ limit: 100 }).pipe(catchError(() => of({ items: [], next_cursor: null }))),
       request: sourceRequestId ? this.requestsApi.getRequest(sourceRequestId).pipe(catchError(() => of(null))) : of(null),
       allocations: sourceRequestId ? this.ordersApi.getAllocations(sourceRequestId).pipe(catchError(() => of(null))) : of(null),
@@ -297,7 +310,7 @@ export class OrderCreateComponent implements OnInit {
         }
       }
       this.suppliers.set(supplierItems);
-      this.products.set(products.items);
+      this.products.set(products);
 
       if (!orderToEdit) {
         if (nextNumber?.order_number && !this.form.controls.order_number.value) {
@@ -419,11 +432,11 @@ export class OrderCreateComponent implements OnInit {
             }
             const lineGroup = new FormGroup<OrderLineForm>({
                 workspace_product_id: new FormControl<string | null>(reqLine.workspace_product_id || null),
-                description: new FormControl<string>(reqLine.product_name ?? this.requestLineDescription(products.items.find(p => p.id === reqLine.workspace_product_id)), { nonNullable: true, validators: [Validators.required] }),
+                description: new FormControl<string>(reqLine.product_name ?? this.requestLineDescription(products.find(p => p.id === reqLine.workspace_product_id)), { nonNullable: true, validators: [Validators.required] }),
                 quantity: new FormControl<number | null>(remaining, { validators: [Validators.required, Validators.min(0.0001), Validators.max(remaining)] }),
                 // Request quantities are in PACKS. Only the supplier's quoted per-pack price pre-fills
                 // the PO; the (landed) estimate stays a reference. packHint uses the request snapshot.
-                base_unit: new FormControl<string>(reqLine.base_unit ?? products.items.find(p => p.id === reqLine.workspace_product_id)?.base_unit ?? 'EA', { nonNullable: true, validators: [Validators.required] }),
+                base_unit: new FormControl<string>(reqLine.base_unit ?? products.find(p => p.id === reqLine.workspace_product_id)?.base_unit ?? 'EA', { nonNullable: true, validators: [Validators.required] }),
                 unit_price: new FormControl<number | null>(prefillQuotes && quotedPrice ? parseFloat(quotedPrice.amount) : null, { validators: [Validators.required, Validators.min(0)] }),
                 line_tax: new FormControl<number | null>(split?.tax ?? 0, { validators: [Validators.min(0)] }),
                 source_request_line_id: new FormControl<string | null>(reqLine.id),
