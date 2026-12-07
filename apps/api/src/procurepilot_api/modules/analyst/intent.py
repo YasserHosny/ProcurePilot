@@ -161,10 +161,11 @@ class BedrockIntentProvider:
     method = "bedrock"
 
     def __init__(self) -> None:
+        # AWS's own US cross-region inference profile for Claude Haiku 4.5, which works in any
+        # account with model access; an account's own inference-profile ARN goes in
+        # BEDROCK_MODEL_ID (PPS-275).
         self.model_version = os.environ.get(
-            "BEDROCK_MODEL_ID",
-            "arn:aws:bedrock:us-east-1:524256002093:inference-profile/"
-            "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+            "BEDROCK_MODEL_ID", "us.anthropic.claude-haiku-4-5-20251001-v1:0"
         )
         self._aws_region = os.environ.get("AWS_DEFAULT_REGION", "us-east-1")
         self._aws_profile = os.environ.get("AWS_PROFILE", "")
@@ -190,7 +191,7 @@ class BedrockIntentProvider:
         if self._aws_profile:
             session_kwargs["profile_name"] = self._aws_profile
         try:
-            import boto3  # noqa: PLC0415 — lazy: boto3 not in API project deps
+            import boto3  # noqa: PLC0415 — lazy: only the bedrock mode needs it
         except ModuleNotFoundError as exc:
             raise IntentProviderError(
                 "boto3 is not installed. Set ANALYST_INTENT_PROVIDER_MODE=stub for local/test use."

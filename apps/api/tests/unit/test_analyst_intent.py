@@ -241,3 +241,52 @@ def test_intent_result_entities_are_all_none_by_default() -> None:
     assert result.entities.product_id is None
     assert result.entities.date_range_start is None
     assert result.entities.date_range_end is None
+
+
+# The hosted analyst runs on Bedrock (PPS-275). Exercised through boto3's own client with botocore's
+# Stubber, so no AWS call or credential is needed.
+def test_the_bedrock_provider_classifies_through_the_cross_region_haiku_profile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import boto3
+    from botocore.stub import ANY, Stubber
+
+    from procurepilot_api.modules.analyst import intent as intent_module
+
+    for name in ("BEDROCK_MODEL_ID", "AWS_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
+    client = boto3.Session().client("bedrock-runtime", region_name="us-east-1")
+    stubber = Stubber(client)
+    stubber.add_response(
+        "converse",
+        {
+            "output": {
+                "message": {
+                    "role": "assistant",
+                    "content": [
+                        {
+                            "text": '{"category": "spend_savings", '
+                            '"entities": {"supplier_name": "Almarai"}}'
+                        }
+                    ],
+                }
+            },
+            "stopReason": "end_turn",
+            "usage": {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2},
+            "metrics": {"latencyMs": 1},
+        },
+        {
+            "modelId": "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+            "messages": ANY,
+            "inferenceConfig": {"maxTokens": 512},
+        },
+    )
+    monkeypatch.setattr(boto3.Session, "client", lambda _self, *_a, **_k: client)
+    with stubber:
+        result = intent_module.BedrockIntentProvider().classify(
+            question="How much have we spent with Almarai?"
+        )
+    assert result.category == AnalystCategory.spend_savings
+    assert result.entities.supplier_name == "Almarai"

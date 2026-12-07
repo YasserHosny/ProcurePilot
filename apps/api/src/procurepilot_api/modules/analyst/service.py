@@ -55,6 +55,7 @@ from procurepilot_api.errors import (
 from procurepilot_api.modules.analyst.intent import (
     IntentEntities,
     IntentProvider,
+    IntentProviderError,
     IntentResult,
     PriorTurnContext,
     get_intent_provider,
@@ -158,11 +159,16 @@ class AnalystService:
 
             # 1. Classify, in the workspace's calendar
             today, timezone = _workspace_calendar(conn, member.tenant_id)
-            intent: IntentResult = self._intent_provider.classify(
-                question=question_text,
-                prior_turn_context=prior_turn_context,
-                today=today,
-            )
+            try:
+                intent: IntentResult = self._intent_provider.classify(
+                    question=question_text,
+                    prior_turn_context=prior_turn_context,
+                    today=today,
+                )
+            except IntentProviderError as exc:
+                # The model is unreachable or refused the call (credentials, model access): a
+                # clean 503, nothing saved, rather than a 500 on every question (PPS-275).
+                raise ServiceUnavailableError(details={"dependency": "analyst_model"}) from exc
             if intent.category == AnalystCategory.spend_savings:
                 # A period the question names wins over dates the model extracted; stored on the
                 # turn's entities so a follow-up keeps it (PPS-272).
