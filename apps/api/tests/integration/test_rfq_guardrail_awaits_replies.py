@@ -214,7 +214,8 @@ def test_the_sweep_skips_an_rfq_with_no_supplier_left_to_wait_for(
 def test_a_buyer_can_prepare_from_an_rfq_past_its_needed_by_date(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A «responded» RFQ stays open past its date; its draft is required by today, not refused."""
+    """Preparing past the date gives a draft required by today, not a refusal (the guardrail's path;
+    the Compare screen disables manual preparation after the date)."""
     settings = get_settings()
     tenant_id, user_id, membership_id, rfq_id, response_a, _b = _settled_rfq(monkeypatch)
     with _connect(settings) as conn:
@@ -241,3 +242,30 @@ def test_a_buyer_can_prepare_from_an_rfq_past_its_needed_by_date(
             (result.purchase_request_id,),
         ).fetchone()
     assert row == (date.today(),)
+
+
+@pytest.mark.parametrize(("event", "queued"), [("bounced", 1), ("delivered", 0)])
+def test_a_bounce_re_evaluates_the_rfq_at_once(
+    monkeypatch: pytest.MonkeyPatch, event: str, queued: int
+) -> None:
+    """The last awaited supplier bounced: the guardrail needn't wait for the date (review F2)."""
+    from datetime import UTC, datetime
+
+    from procurepilot_api.modules.rfq.delivery import DeliveryEvent, record_delivery_event
+
+    settings = get_settings()
+    tenant_id, _u, _m, rfq_id, _a, _b = _settled_rfq(monkeypatch)
+    recipient_id = _add_recipient(settings, tenant_id, rfq_id, "sent")
+
+    outcome = record_delivery_event(
+        settings,
+        DeliveryEvent(
+            rfq_recipient_id=recipient_id,
+            message_id=f"{recipient_id}@mg.example",
+            event=event,
+            occurred_at=datetime.now(UTC),
+            provider_event_id=f"evt-{uuid.uuid4()}",
+        ),
+    )
+    assert outcome == "recorded"
+    assert _due_jobs(settings, tenant_id, rfq_id) == queued

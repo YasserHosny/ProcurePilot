@@ -109,8 +109,27 @@ def record_delivery_event(settings: Settings, event: DeliveryEvent) -> str:
                 ),
             )
             row = cur.fetchone()
+            outcome = str(row[0]) if row else "ignored"
+            if outcome == "recorded" and event.event == "bounced":
+                # PPS-244: a guardrail waits for every supplier but one whose email bounced, so a
+                # bounce can be what it was waiting for: evaluate the RFQ now, not at its date.
+                cur.execute(
+                    """
+                    insert into ingestion_jobs (tenant_id, job_type, payload)
+                    select rec.tenant_id, 'guardrail_eval',
+                           jsonb_build_object('rfq_id', rec.rfq_id::text)
+                    from rfq_recipient rec
+                    join rfq r on r.tenant_id = rec.tenant_id and r.id = rec.rfq_id
+                    where rec.id = %s and r.status = 'responded'
+                      and exists (
+                        select 1 from auto_preparation_guardrail g
+                        where g.tenant_id = rec.tenant_id and g.enabled
+                      )
+                    """,
+                    (event.rfq_recipient_id,),
+                )
         conn.commit()
-    return str(row[0]) if row else "ignored"
+    return outcome
 
 
 @router.post("/webhooks/mailgun/events")

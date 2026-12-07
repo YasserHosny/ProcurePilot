@@ -53,6 +53,10 @@ def enqueue_past_due_guardrail_evaluations(settings: Settings) -> int:
     try:
         with db.connect(settings.database_url.get_secret_value()) as conn:
             with conn.cursor() as cur:
+                # Two workers sweeping at once would both pass the "none queued" check below.
+                cur.execute(
+                    "select pg_advisory_xact_lock(hashtextextended('guardrail-due-sweep', 0))"
+                )
                 cur.execute("set local role service_role")
                 cur.execute(
                     """

@@ -94,6 +94,7 @@ def compute_guardrail_evaluation(
     cur.execute(
         """
         select r.id as response_id, r.created_at as captured_at, rec.supplier_id,
+               rec.id as recipient_id,
                q.status as quotation_status, q.deleted_at as quotation_deleted_at,
                ql.id as ql_id, ql.quantity, ql.pack_count, ql.unit_size,
                ql.unit_price_amount, ql.unit_price_currency,
@@ -133,30 +134,27 @@ def compute_guardrail_evaluation(
     )
 
     # PPS-244: who can still reply. A failed send or a bounced email (PPS-242) can't be answered,
-    # so neither is awaited; a manually added supplier has replied by definition.
+    # so neither is awaited; a manually added supplier has replied by definition. Whether a
+    # supplier replied comes from the reply rows read above, not a second query: a reply committed
+    # in between would otherwise count as replied without being seen as pending review.
+    replied_recipient_ids = {row["recipient_id"] for row in rows}
     cur.execute(
         """
-        select count(*) filter (where not bounced) as recipient_count,
-               count(*) filter (where not bounced and not replied and status = 'sent')
-                 as awaiting_reply_count
-        from (
-          select rec.status,
-                 exists (select 1 from rfq_response resp
-                         where resp.tenant_id = rec.tenant_id
-                           and resp.rfq_recipient_id = rec.id) as replied,
-                 exists (select 1 from rfq_recipient_delivery_event e
-                         where e.tenant_id = rec.tenant_id and e.rfq_recipient_id = rec.id
-                           and e.event = 'bounced'
-                           and e.message_id = btrim(rec.outbound_message_id, '<> ')) as bounced
-          from rfq_recipient rec
-          where rec.tenant_id = %s and rec.rfq_id = %s and rec.status in ('sent', 'manual')
-        ) recipients
+        select rec.id, rec.status,
+               exists (select 1 from rfq_recipient_delivery_event e
+                       where e.tenant_id = rec.tenant_id and e.rfq_recipient_id = rec.id
+                         and e.event = 'bounced'
+                         and e.message_id = btrim(rec.outbound_message_id, '<> ')) as bounced
+        from rfq_recipient rec
+        where rec.tenant_id = %s and rec.rfq_id = %s and rec.status in ('sent', 'manual')
         """,
         (tenant_id, rfq_id),
     )
-    recipient_row = cur.fetchone()
-    awaiting_reply_count = int(recipient_row["awaiting_reply_count"])
-    recipient_count = int(recipient_row["recipient_count"])
+    reachable = [row for row in cur.fetchall() if not row["bounced"]]
+    recipient_count = len(reachable)
+    awaiting_reply_count = sum(
+        1 for row in reachable if row["status"] == "sent" and row["id"] not in replied_recipient_ids
+    )
     awaiting_replies = awaiting_reply_count > 0 and date.today() <= rfq_row["needed_by_date"]
 
     cur.execute(

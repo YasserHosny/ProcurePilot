@@ -337,9 +337,11 @@
   replied by definition. Responses explains the wait («Waiting for 1 of 2 suppliers to reply (needed by
   …)»). Nothing else re-evaluates on the needed-by date, so the email-ingestion worker sweeps hourly
   (`GUARDRAIL_DUE_SWEEP_INTERVAL_SECONDS`) and queues one `guardrail_eval` for each «responded» RFQ past
-  its date with a supplier still unheard from. A request prepared after the needed-by date, by the
-  guardrail or by hand, is required by today: a «responded» RFQ stays open, and a request can't be
-  required by a past date. «Pending responses block firing indefinitely» above still holds for replies
+  its date with a supplier still unheard from; a recorded bounce also queues one, since it may be what
+  the guardrail was waiting for. A request prepared after the needed-by date is required by today
+  (preparation used the needed-by date as is, and a request can't be required by a past date); the
+  Compare screen still disables manual preparation after the date, so in practice this is the
+  guardrail's path. «Pending responses block firing indefinitely» above still holds for replies
   in review; the cutoff applies only to suppliers who never replied.
 
 ## ADR-020 — Quantities and Estimates Are in the Purchasing Unit (Pack), Not the Base Unit
