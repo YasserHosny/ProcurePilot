@@ -138,6 +138,9 @@ class RfqGuardrailEvaluation(BaseModel):
     fired: bool
     reason: str
     purchase_request_id: UUID | None = None
+    # PPS-244: with reason "awaiting_replies", how many suppliers haven't replied, of how many.
+    awaiting_reply_count: int | None = None
+    recipient_count: int | None = None
 
 
 class RfqProductLandedCost(BaseModel):

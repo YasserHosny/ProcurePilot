@@ -5136,6 +5136,7 @@
         "rfq_converted": "Not applied: this RFQ was already converted into a request.",
         "min_response_count_not_met": "The minimum response count is not met.",
         "responses_pending": "Other responses are still pending review.",
+        "awaiting_replies": "Waiting for {{awaiting}} of {{total}} suppliers to reply (needed by {{date}}).",
         "captured_before_guardrail": "This response predates the guardrail.",
         "response_archived": "This response is archived.",
         "response_refused": "This response was refused.",

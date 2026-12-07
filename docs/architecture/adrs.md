@@ -329,9 +329,20 @@
   the guardrail prepare the split (more autonomy over money; spec 024 kept it out), and reopening an RFQ
   when its guardrail draft is withdrawn (breaks ADR-023's convert-once rule). Decided the same day, as a
   separate change (PPS-244): the guardrail will also wait until every recipient the RFQ was sent to has
-  replied, or its needed-by date has passed (not built yet). Until then it fires on the first settled
-  reply when `min_response_count` is 1, and pending responses block it with no cutoff, as the decision
-  and consequences above describe; PPS-244 is the response-window cutoff they anticipated.
+  replied, or its needed-by date has passed. PPS-244 is the response-window cutoff the consequences above
+  anticipated.
+- **Amended 2026-12-07 (PPS-244, built):** a guardrail waits while any supplier the RFQ was emailed to
+  (`rfq_recipient.status = 'sent'`) has not replied and the needed-by date has not passed. A failed send
+  or a bounced email (PPS-242) can't be replied to, so neither is awaited; a manually added supplier has
+  replied by definition. Responses explains the wait («Waiting for 1 of 2 suppliers to reply (needed by
+  …)»). Nothing else re-evaluates on the needed-by date, so the email-ingestion worker sweeps hourly
+  (`GUARDRAIL_DUE_SWEEP_INTERVAL_SECONDS`) and queues one `guardrail_eval` for each «responded» RFQ past
+  its date with a supplier still unheard from; a recorded bounce also queues one, since it may be what
+  the guardrail was waiting for. A request prepared after the needed-by date is required by today
+  (preparation used the needed-by date as is, and a request can't be required by a past date); the
+  Compare screen still disables manual preparation after the date, so in practice this is the
+  guardrail's path. «Pending responses block firing indefinitely» above still holds for replies
+  in review; the cutoff applies only to suppliers who never replied.
 
 ## ADR-020 — Quantities and Estimates Are in the Purchasing Unit (Pack), Not the Base Unit
 

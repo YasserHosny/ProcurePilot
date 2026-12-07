@@ -986,6 +986,7 @@ class RfqService:
                             response_id=response_id,
                             responses_pending=snapshot.responses_pending,
                             fired_guardrail_ids=fired_by_response.get(response_id, set()),
+                            awaiting_replies=snapshot.awaiting_replies,
                         )
                         evaluation_by_response[response_id] = [
                             RfqGuardrailEvaluation(
@@ -996,6 +997,14 @@ class RfqService:
                                     request_by_fired_guardrail.get((response_id, item.guardrail_id))
                                     if item.fired
                                     else None
+                                ),
+                                **(
+                                    {
+                                        "awaiting_reply_count": snapshot.awaiting_reply_count,
+                                        "recipient_count": snapshot.recipient_count,
+                                    }
+                                    if item.reason == "awaiting_replies"
+                                    else {}
                                 ),
                             )
                             for item in explanations
@@ -1205,7 +1214,10 @@ class RfqService:
                 request_payload = PurchaseRequestCreate(
                     branch_id=branch_id,
                     cost_centre_id=cost_centre_id,
-                    required_by_date=resp_row["needed_by_date"],
+                    # The RFQ's needed-by date, or today once it has passed: a «responded» RFQ
+                    # stays open, and the guardrail fires after the date when a supplier never
+                    # replied (PPS-244), but a request can't be required by a past date.
+                    required_by_date=max(resp_row["needed_by_date"], datetime.now(UTC).date()),
                     lines=pr_lines,
                 )
 

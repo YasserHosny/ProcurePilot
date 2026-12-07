@@ -5136,6 +5136,7 @@
         "rfq_converted": "لم يُطبَّق: تم تحويل طلب عروض الأسعار بالفعل إلى طلب شراء.",
         "min_response_count_not_met": "لم يتحقق الحد الأدنى للردود.",
         "responses_pending": "لا تزال هناك ردود أخرى قيد المراجعة.",
+        "awaiting_replies": "بانتظار رد {{awaiting}} من {{total}} موردين (مطلوب بحلول {{date}}).",
         "captured_before_guardrail": "هذا الرد أسبق من الضابط.",
         "response_archived": "هذا الرد مؤرشف.",
         "response_refused": "تم رفض هذا الرد.",

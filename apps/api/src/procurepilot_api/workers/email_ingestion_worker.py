@@ -11,6 +11,9 @@ from supabase import create_client
 
 from procurepilot_api import db
 from procurepilot_api.config import Settings, get_settings
+from procurepilot_api.modules.ingestion.guardrail_jobs import (
+    enqueue_past_due_guardrail_evaluations,
+)
 from procurepilot_api.modules.ingestion.orchestrator import (
     _evaluate_guardrails_for_rfq,
     process_inbound_email,
@@ -254,7 +257,13 @@ def _mark_job_failed(
 
 def run_loop(settings: Settings, *, once: bool = False, interval_seconds: int = 10) -> None:
     logger.info("Starting email ingestion worker (once=%s, interval=%ss)", once, interval_seconds)
+    last_due_sweep = 0.0
     while True:
+        # PPS-244: a guardrail stops waiting for unanswered suppliers once the needed-by date has
+        # passed; nothing else re-evaluates then, so sweep for such RFQs now and then.
+        if time.monotonic() - last_due_sweep >= settings.guardrail_due_sweep_interval_seconds:
+            enqueue_past_due_guardrail_evaluations(settings)
+            last_due_sweep = time.monotonic()
         try:
             stats = tick(settings)
             if stats["claimed"]:

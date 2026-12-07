@@ -145,6 +145,9 @@ export interface RfqGuardrailEvaluation {
   fired: boolean;
   reason: string;
   purchase_request_id?: string | null;
+  /** PPS-244: with reason «awaiting_replies», suppliers yet to reply, of those who can. */
+  awaiting_reply_count?: number | null;
+  recipient_count?: number | null;
 }
 
 export interface RfqGuardrail {

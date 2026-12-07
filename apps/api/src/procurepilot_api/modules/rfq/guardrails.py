@@ -155,6 +155,7 @@ def explain_guardrail_evaluations(
     response_id: UUID,
     responses_pending: bool = False,
     fired_guardrail_ids: set[UUID] | None = None,
+    awaiting_replies: bool = False,
 ) -> list[GuardrailExplanation]:
     """Explain every enabled guardrail for one response without touching the database.
 
@@ -207,6 +208,8 @@ def explain_guardrail_evaluations(
             reason = "min_response_count_not_met"
         elif responses_pending:
             reason = "responses_pending"
+        elif awaiting_replies:
+            reason = "awaiting_replies"
         elif candidate is None:
             reason = "no_eligible_response"
         elif candidate.response_state == "archived":

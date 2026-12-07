@@ -331,7 +331,7 @@
                     <span>{{ guardrailLabel(evaluation.guardrail_id) }}</span>
                     <span class="outcome-detail">
                       <span class="outcome-reason" [class.fired]="evaluation.fired">
-                        {{ 'rfq.guardrails.reasons.' + evaluation.reason | translate }}
+                        {{ 'rfq.guardrails.reasons.' + evaluation.reason | translate: guardrailReasonParams(evaluation) }}
                       </span>
                       @if (evaluation.fired && evaluation.purchase_request_id) {
                         <a
