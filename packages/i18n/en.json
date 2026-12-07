@@ -4807,6 +4807,7 @@
       "refused": "Refused",
       "refusedExplanation": "The quotation from this reply was refused and cannot be used to prepare a request.",
       "splitBetweenSuppliers": "Split between suppliers",
+      "splitHoldNote": "A guardrail is holding this RFQ for you: splitting it between suppliers saves {{saving}} ({{percent}}%) over the reply it would have prepared.",
       "needsTwoMatched": "Needs two matched replies",
       "differentCurrencies": "Replies are in different currencies",
       "replyMixedCurrency": "A reply uses more than one currency, so the replies cannot be split",
@@ -5109,6 +5110,8 @@
       "currency": "Currency",
       "minResponses": "Minimum responses",
       "priceVariance": "Maximum price variance",
+      "splitHold": "Hold for a cheaper split above",
+      "splitHoldHint": "Leave empty to prepare from the cheapest single reply even when a split costs less.",
       "suppliers": "Supplier allowlist",
       "branch": "Default branch",
       "enabled": "Enabled",
@@ -5126,7 +5129,8 @@
         "minResponses": "Minimum responses must be at least one.",
         "priceVariance": "Price variance must be between 0% and 100%.",
         "branch": "Select a default branch.",
-        "costCentre": "Choose an active cost centre on the default branch."
+        "costCentre": "Choose an active cost centre on the default branch.",
+        "splitHold": "The split threshold must be between 0% and 100%, or empty."
       },
       "errors": {
         "save": "Unable to save guardrail settings."
@@ -5152,7 +5156,8 @@
         "no_eligible_response": "No eligible response was found.",
         "would_fire": "This response would fire the guardrail.",
         "ambiguous_guardrails": "Would fire, but another guardrail also matches — ambiguous, so neither fires",
-        "fired": "Guardrail fired and prepared a draft request."
+        "fired": "Guardrail fired and prepared a draft request.",
+        "split_cheaper": "Held: splitting between suppliers saves {{saving}} ({{percent}}%) over this reply."
       },
       "costCentre": "Default cost centre",
       "noCostCentre": "None",

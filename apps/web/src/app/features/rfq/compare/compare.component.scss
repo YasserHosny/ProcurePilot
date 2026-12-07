@@ -138,6 +138,16 @@
   }
 }
 
+.split-hold-note {
+  margin-block: 0 12px;
+  padding-block: 8px;
+  padding-inline: 12px;
+  border-radius: 8px;
+  font-size: 0.875rem;
+  color: var(--pp-info);
+  background: var(--pp-info-container);
+}
+
 .rfq-actions-bar {
   display: flex;
   align-items: center;

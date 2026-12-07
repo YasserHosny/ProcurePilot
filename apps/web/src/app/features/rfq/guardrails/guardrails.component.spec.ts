@@ -111,6 +111,53 @@ describe('GuardrailsComponent', () => {
     }));
   });
 
+  describe('hold for a cheaper split (PPS-148)', () => {
+    const fill = () => {
+      component.maxOrderValue = '2500';
+      component.maxPriceVariancePercent = '10';
+      component.defaultBranchId = 'b-1';
+    };
+
+    it('starts a new guardrail at 1% and sends it as a fraction', () => {
+      expect(component.splitHoldPercent).toBe('1');
+      fill();
+      component.splitHoldPercent = '2.5';
+      component.save();
+      expect(rfqApi.createGuardrail).toHaveBeenCalledWith(jasmine.objectContaining({
+        split_hold_threshold_pct: '0.025',
+      }));
+    });
+
+    it('sends null when the field is left empty: the hold is off', () => {
+      fill();
+      component.splitHoldPercent = '';
+      component.save();
+      expect(rfqApi.createGuardrail).toHaveBeenCalledWith(jasmine.objectContaining({
+        split_hold_threshold_pct: null,
+      }));
+    });
+
+    it('rejects a threshold outside 0–100%', () => {
+      fill();
+      component.splitHoldPercent = '101';
+      component.save();
+      component.splitHoldPercent = '-1';
+      component.save();
+      expect(rfqApi.createGuardrail).not.toHaveBeenCalled();
+      expect(component.errorMessage()).toBe('rfq.guardrails.validation.splitHold');
+    });
+
+    it('shows a stored threshold as a percentage and an off one as empty', () => {
+      component.edit({ ...guardrail, split_hold_threshold_pct: '0.0100' });
+      expect(component.splitHoldPercent).toBe('1');
+      component.cancelEdit();
+      component.edit({ ...guardrail, split_hold_threshold_pct: null });
+      expect(component.splitHoldPercent).toBe('');
+      component.cancelEdit();
+      expect(component.splitHoldPercent).toBe('1');
+    });
+  });
+
   it('offers only the selected branch\'s active cost centres and sends the choice', () => {
     component.onBranchChange('b-1');
     expect(api.listCostCentres).toHaveBeenCalledWith({ branch_id: 'b-1', is_archived: false, limit: 100 });

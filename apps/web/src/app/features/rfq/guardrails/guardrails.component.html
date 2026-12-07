@@ -20,6 +20,7 @@
     }</mat-select></mat-form-field>
     <mat-form-field appearance="outline"><mat-label>{{ 'rfq.guardrails.minResponses' | translate }}</mat-label><input matInput type="number" min="1" step="1" [(ngModel)]="minResponseCount"></mat-form-field>
     <mat-form-field appearance="outline"><mat-label>{{ 'rfq.guardrails.priceVariance' | translate }}</mat-label><input matInput type="number" min="0" max="100" [(ngModel)]="maxPriceVariancePercent"><span matTextSuffix>%</span></mat-form-field>
+    <mat-form-field appearance="outline"><mat-label>{{ 'rfq.guardrails.splitHold' | translate }}</mat-label><input matInput type="number" min="0" max="100" step="0.5" data-testid="guardrail-split-hold" [(ngModel)]="splitHoldPercent"><span matTextSuffix>%</span><mat-hint>{{ 'rfq.guardrails.splitHoldHint' | translate }}</mat-hint></mat-form-field>
     <mat-form-field appearance="outline"><mat-label>{{ 'rfq.guardrails.suppliers' | translate }}</mat-label><mat-select multiple [(ngModel)]="supplierAllowlist">@for (supplier of suppliers(); track supplier) {
     <mat-option [value]="supplier.id">{{ supplier.name }}</mat-option>
   }</mat-select></mat-form-field>

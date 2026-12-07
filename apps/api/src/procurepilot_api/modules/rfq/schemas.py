@@ -106,6 +106,9 @@ class AutoPreparationGuardrail(BaseModel):
     enabled: bool
     default_branch_id: UUID
     default_cost_centre_id: UUID | None = None
+    # PPS-148: hold instead of firing when a split saves more than this share of the best single
+    # reply's landed total (0.0100 = 1%); None turns the hold off.
+    split_hold_threshold_pct: Decimal | None = None
     created_at: datetime
 
 
@@ -141,6 +144,11 @@ class RfqGuardrailEvaluation(BaseModel):
     # PPS-244: with reason "awaiting_replies", how many suppliers haven't replied, of how many.
     awaiting_reply_count: int | None = None
     recipient_count: int | None = None
+    # PPS-148: with reason "split_cheaper", what splitting the RFQ would save over the best single
+    # reply's landed total, and that saving as a share of it.
+    split_saving_amount: Decimal | None = None
+    split_saving_currency: str | None = None
+    split_saving_pct: Decimal | None = None
 
 
 class RfqProductLandedCost(BaseModel):
@@ -203,6 +211,7 @@ class GuardrailCreateInput(BaseModel):
     default_branch_id: UUID
     default_cost_centre_id: UUID | None = None
     enabled: bool = True
+    split_hold_threshold_pct: Decimal | None = Field(default=Decimal("0.0100"), ge=0, le=1)
 
     @field_validator("max_order_value_currency")
     @classmethod
@@ -222,6 +231,8 @@ class GuardrailUpdateInput(BaseModel):
     default_branch_id: UUID | None = None
     default_cost_centre_id: UUID | None = None
     enabled: bool | None = None
+    # An explicit null turns the hold off; an omitted one leaves it unchanged.
+    split_hold_threshold_pct: Decimal | None = Field(default=None, ge=0, le=1)
 
     @field_validator(
         "min_response_count",

@@ -148,6 +148,10 @@ export interface RfqGuardrailEvaluation {
   /** PPS-244: with reason «awaiting_replies», suppliers yet to reply, of those who can. */
   awaiting_reply_count?: number | null;
   recipient_count?: number | null;
+  /** PPS-148: with reason «split_cheaper», what a split saves over this reply, and its share. */
+  split_saving_amount?: string | null;
+  split_saving_currency?: string | null;
+  split_saving_pct?: string | null;
 }
 
 export interface RfqGuardrail {
@@ -160,6 +164,8 @@ export interface RfqGuardrail {
   category_allowlist: string[] | null;
   min_response_count: number;
   max_price_variance_pct: string;
+  /** PPS-148: hold instead of firing when a split saves more than this share; null is off. */
+  split_hold_threshold_pct?: string | null;
   enabled: boolean;
   default_branch_id: string;
   default_cost_centre_id?: string | null;
@@ -172,6 +178,7 @@ export interface RfqGuardrailPayload {
   supplier_allowlist: string[];
   min_response_count: number;
   max_price_variance_pct: string;
+  split_hold_threshold_pct: string | null;
   default_branch_id: string;
   default_cost_centre_id: string | null;
   enabled: boolean;
