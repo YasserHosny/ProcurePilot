@@ -290,3 +290,48 @@ def test_the_bedrock_provider_classifies_through_the_cross_region_haiku_profile(
         )
     assert result.category == AnalystCategory.spend_savings
     assert result.entities.supplier_name == "Almarai"
+
+
+def _bedrock_replying(monkeypatch: pytest.MonkeyPatch, text: str) -> object:
+    import boto3
+    from botocore.stub import ANY, Stubber
+
+    for name in ("BEDROCK_MODEL_ID", "AWS_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
+    client = boto3.Session().client("bedrock-runtime", region_name="us-east-1")
+    stubber = Stubber(client)
+    stubber.add_response(
+        "converse",
+        {
+            "output": {"message": {"role": "assistant", "content": [{"text": text}]}},
+            "stopReason": "end_turn",
+            "usage": {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2},
+            "metrics": {"latencyMs": 1},
+        },
+        {"modelId": ANY, "messages": ANY, "inferenceConfig": ANY},
+    )
+    monkeypatch.setattr(boto3.Session, "client", lambda _self, *_a, **_k: client)
+    return stubber
+
+
+def test_a_reply_outside_the_intent_schema_is_a_provider_error_that_carries_none_of_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The reply can echo the question; the error that reaches the logs must not (PPS-275)."""
+    from procurepilot_api.modules.analyst.intent import BedrockIntentProvider, IntentProviderError
+
+    stubber = _bedrock_replying(monkeypatch, '{"category": "call Almarai on 0501234567"}')
+    with stubber, pytest.raises(IntentProviderError) as raised:
+        BedrockIntentProvider().classify(question="Call Almarai on 0501234567?")
+    assert "0501234567" not in str(raised.value)
+    assert raised.value.__cause__ is None and raised.value.__suppress_context__
+
+
+def test_a_missing_aws_profile_is_a_provider_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    from procurepilot_api.modules.analyst.intent import BedrockIntentProvider, IntentProviderError
+
+    monkeypatch.setenv("AWS_PROFILE", "no-such-profile-pps-275")
+    with pytest.raises(IntentProviderError):
+        BedrockIntentProvider().classify(question="How much have we spent?")

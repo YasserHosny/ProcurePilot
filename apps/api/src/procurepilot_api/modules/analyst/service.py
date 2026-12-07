@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
@@ -92,6 +93,8 @@ from procurepilot_api.modules.analyst.schemas import (
     CalculationDetail,
     CitationSourceKind,
 )
+
+logger = logging.getLogger(__name__)
 
 # Explicit refusal answer text (FR-002, FR-006)
 _UNSUPPORTED_ANSWER = (
@@ -166,8 +169,10 @@ class AnalystService:
                     today=today,
                 )
             except IntentProviderError as exc:
-                # The model is unreachable or refused the call (credentials, model access): a
-                # clean 503, nothing saved, rather than a 500 on every question (PPS-275).
+                # The model is unreachable, refused the call (credentials, model access) or replied
+                # outside the schema: a clean 503, nothing saved, rather than a 500 (PPS-275). The
+                # reason is a fixed phrase, never the question or the reply.
+                logger.warning("analyst model unavailable", extra={"reason": str(exc)})
                 raise ServiceUnavailableError(details={"dependency": "analyst_model"}) from exc
             if intent.category == AnalystCategory.spend_savings:
                 # A period the question names wins over dates the model extracted; stored on the

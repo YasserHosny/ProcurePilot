@@ -489,8 +489,16 @@ workspace (never «مطاعم سند»):
 3. «How much did we spend in March 2026?» answers for March 2026; the stub cannot read «in March».
 
 If every question fails with 503 `service_unavailable` (details `{"dependency": "analyst_model"}`;
-nothing is saved), read the backend logs for `Bedrock converse failed`: usually missing credentials,
-a policy without the model, or model access not enabled.
+nothing is saved), search the backend logs for `analyst model unavailable`. Its `reason` is a fixed
+phrase, never the question or the reply:
+
+| `reason` | Usually |
+|---|---|
+| `Bedrock client setup failed: <error>` | `AWS_PROFILE` names a profile the container doesn't have; leave it unset on hosted |
+| `Bedrock converse failed: AccessDeniedException` | The IAM policy lacks the model, or model access isn't enabled |
+| `Bedrock converse failed: UnrecognizedClientException` | A wrong or revoked access key |
+| `Bedrock converse failed: ValidationException` | `BEDROCK_MODEL_ID` names a profile this account can't use |
+| `Intent reply is not JSON` / `… does not match the intent schema` | The model answered out of format; a one-off is harmless, a run of them needs the prompt checked |
 
 ## 8. Logging & Diagnostics
 

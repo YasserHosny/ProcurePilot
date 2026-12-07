@@ -827,7 +827,9 @@ class _UnavailableModel:
         raise IntentProviderError("Bedrock converse failed: AccessDeniedException")
 
 
-def test_an_unavailable_analyst_model_answers_service_unavailable_and_saves_no_turn() -> None:
+def test_an_unavailable_analyst_model_answers_service_unavailable_and_saves_no_turn(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     with psycopg.connect(TEST_DATABASE_URL or "", prepare_threshold=None) as conn:
         with conn.cursor() as cur:
             tenant_id, user_id, membership_id = _seed_workspace_with_spend(cur)
@@ -842,6 +844,10 @@ def test_an_unavailable_analyst_model_answers_service_unavailable_and_saves_no_t
             bearer_token="unused-in-this-path",
         )
     assert raised.value.details == {"dependency": "analyst_model"}
+    logged = [r for r in caplog.records if r.getMessage() == "analyst model unavailable"]
+    assert [getattr(r, "reason", None) for r in logged] == [
+        "Bedrock converse failed: AccessDeniedException"
+    ]
 
     with psycopg.connect(TEST_DATABASE_URL or "", prepare_threshold=None) as conn:
         assert conn.execute(
