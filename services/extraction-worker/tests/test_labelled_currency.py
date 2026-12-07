@@ -99,33 +99,49 @@ def test_invoice_fields_disagreeing_with_the_declaration_stay_unresolved(total: 
     assert result.stated_total.value["currency"] is None
 
 
-def _priced_rows(prices: list[str]) -> dict:
-    header = ["#", "Description", "Qty", "Unit price", "Amount"]
-    rows = [[str(i), f"Part {i}", "1", price, price] for i, price in enumerate(prices, 1)]
-    cells = [
-        {"rowIndex": r, "columnIndex": c, "content": text, "rowSpan": 1, "columnSpan": 1}
-        for r, values in enumerate([header, *rows])
-        for c, text in enumerate(values)
+def test_invoice_conflict_with_the_declaration_survives_the_layout_table_merge() -> None:
+    """The table alone reads EGP from the label, but Azure's invoice total says SAR: mixed."""
+    layout = _layout("Currency: EGP", "141.22", "35,305.00")
+    layout["documents"] = [
+        NS(
+            fields={
+                "InvoiceTotal": NS(
+                    content="35,305.00",
+                    confidence=0.9,
+                    value_currency=NS(amount=35305.0, currency_code="SAR"),
+                )
+            }
+        )
     ]
-    return {
-        "content": "QUOTATION\n",
-        "paragraphs": [],
-        "pages": [],
-        "tables": [{"rowCount": len(rows) + 1, "columnCount": len(header), "cells": cells}],
-        "documents": [],
-    }
 
-
-def test_mixed_currency_document_is_marked_as_a_currency_conflict() -> None:
-    """A reviewer's currency must never be applied to amounts printed in other currencies."""
-    result = _parse_invoice_result(_priced_rows(["EGP 100.00", "$ 20.00"]), "layout:test")
+    result = _parse_invoice_result(layout, "invoice:test")
 
     assert "currency" not in result.header
-    assert "currency_conflict" in result.warnings
+    assert result.lines[0].fields["unit_price"].value["currency"] is None
 
 
-def test_bare_document_is_not_a_currency_conflict() -> None:
-    result = _parse_invoice_result(_priced_rows(["100.00", "20.00"]), "layout:test")
+def test_unsupported_azure_currency_code_leaves_the_currency_unresolved() -> None:
+    """A code the workspace cannot store (CHF) must not reach the quotation as its currency."""
+    result = _parse_invoice_result(
+        {
+            "content": "Ramses Components\n",
+            "paragraphs": [],
+            "pages": [],
+            "tables": [],
+            "documents": [
+                NS(
+                    fields={
+                        "InvoiceTotal": NS(
+                            content="100.00",
+                            confidence=0.9,
+                            value_currency=NS(amount=100.0, currency_code="CHF"),
+                        )
+                    }
+                )
+            ],
+        },
+        "invoice:test",
+    )
 
     assert "currency" not in result.header
-    assert "currency_conflict" not in result.warnings
+    assert result.stated_total.value["currency"] is None

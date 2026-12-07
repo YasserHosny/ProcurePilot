@@ -73,16 +73,6 @@ def detect_currency(text: str) -> str | None:
     return currencies.pop()
 
 
-def has_currency_evidence(text: str) -> bool:
-    """True when the text shows any currency at all: a marker beside an amount or a label."""
-    markers = (_EGP_MARKER, _SAR_MARKER, _EUR_MARKER, _OTHER_MARKER)
-    return bool(labelled_currencies(text)) or any(
-        _adjacent_to_number(text, *match.span())
-        for pattern in markers
-        for match in pattern.finditer(text)
-    )
-
-
 def labelled_currencies(text: str) -> set[str]:
     """Currencies named by a "Currency:" / «العملة:» label; "OTHER" for any we do not support."""
     found: set[str] = set()

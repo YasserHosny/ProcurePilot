@@ -150,8 +150,6 @@ class QuotationReviewService:
             if (line.get("pack_count") is None) != (line.get("unit_size") is None):
                 raise ConflictError(details={"reason": "invalid_pack_correction"})
 
-        resolved_currency = _resolved_currency(patch, correction_fields)
-
         try:
             try:
                 client.table("quotation").update(updates).eq("id", str(quotation_id)).execute()
@@ -243,10 +241,6 @@ class QuotationReviewService:
                     client.table("quotation_line").insert(row_data).execute()
                     next_number += 1
 
-            if resolved_currency is not None:
-                _restore_amounts_in_currency(
-                    client, quotation_id, resolved_currency, previous=quotation.get("currency")
-                )
             if "vat_rate" in patch.model_fields_set:
                 _apply_document_vat_rate(client, quotation_id, patch.vat_rate)
             _recompute_arithmetic_status(client, quotation_id)
@@ -607,86 +601,6 @@ def _apply_document_vat_rate(client: object, quotation_id: UUID, rate: Decimal) 
             client.table("quotation_line").update({"vat_rate": format(rate, "f")}).eq(
                 "id", str(line["id"])
             ).eq("quotation_id", str(quotation_id)).execute()
-
-
-def _resolved_currency(
-    patch: QuotationReviewPatch,
-    correction_fields: list[tuple[FieldCorrection, dict[str, object]]],
-) -> str | None:
-    """The one currency this patch sets, by the currency control or a currency-field correction.
-
-    A patch naming two different currencies is refused before anything is written."""
-    chosen = {patch.currency} if "currency" in patch.model_fields_set and patch.currency else set()
-    for correction, field in correction_fields:
-        if (
-            field.get("corrected_by") is None
-            and field.get("entity_type") == "quotation"
-            and field.get("field_name") == "currency"
-            and isinstance(correction.corrected_value, str)
-        ):
-            chosen.add(correction.corrected_value)
-    if len(chosen) > 1:
-        raise ConflictError(details={"reason": "conflicting_currency"})
-    return chosen.pop() if chosen else None
-
-
-def _restore_amounts_in_currency(
-    client: object, quotation_id: UUID, currency: str, *, previous: object
-) -> None:
-    """PPS-287: a quote printed with bare amounts keeps them only as extraction evidence (FR-011
-    stores no guessed currency). Once a reviewer sets the currency, each amount takes its
-    extracted value in it, and moves with a later change of currency.
-
-    Only a quote printed bare is restored: the worker suggests a home currency for it alone, never
-    for one whose amounts were printed in conflicting currencies. Runs after the patch's own
-    corrections, and every write is conditional on the amount still being empty or still the value
-    restored in the previous currency, so a correction (in this patch or a concurrent one) is never
-    overwritten."""
-    if currency == previous:
-        return
-    printed_bare = _rows(
-        client.table("field_extraction")
-        .select("id")
-        .eq("quotation_id", str(quotation_id))
-        .eq("field_name", "suggested_currency")
-        .limit(1)
-        .execute()
-        .data
-    )
-    if not printed_bare:
-        return
-    evidence = _rows(
-        client.table("field_extraction")
-        .select("entity_type,entity_id,field_name,extracted_value")
-        .eq("quotation_id", str(quotation_id))
-        .in_("field_name", ["unit_price", "delivery_fee", "discount", "stated_total"])
-        .is_("corrected_by", "null")
-        .execute()
-        .data
-    )
-    for row in evidence:
-        value = row.get("extracted_value")
-        if not isinstance(value, dict) or value.get("amount") is None or value.get("currency"):
-            continue
-        name = str(row.get("field_name"))
-        if row.get("entity_type") == "quotation" and name == "stated_total":
-            table, prefix, row_id = "quotation", "stated_total", str(quotation_id)
-        elif row.get("entity_type") == "quotation_line" and name != "stated_total":
-            table, prefix, row_id = "quotation_line", name, str(row.get("entity_id"))
-        else:
-            continue
-        restored = {f"{prefix}_amount": value["amount"], f"{prefix}_currency": currency}
-        query = client.table(table).update(restored).eq("id", row_id)
-        if table == "quotation_line":
-            query = query.eq("quotation_id", str(quotation_id))
-        query.is_(f"{prefix}_amount", "null").execute()
-        if previous:
-            query = client.table(table).update(restored).eq("id", row_id)
-            if table == "quotation_line":
-                query = query.eq("quotation_id", str(quotation_id))
-            query.eq(f"{prefix}_amount", value["amount"]).eq(
-                f"{prefix}_currency", str(previous)
-            ).execute()
 
 
 def _line_correction_payload(name: str, value: object) -> dict[str, object]:

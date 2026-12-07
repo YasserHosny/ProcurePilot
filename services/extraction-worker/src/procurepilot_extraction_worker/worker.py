@@ -461,11 +461,6 @@ def _with_currency_suggestion(
 ) -> ExtractionResult:
     if "currency" in result.header and not _has_uncurried_money(result):
         return result
-    if "currency_conflict" in result.warnings:
-        # PPS-287: the home currency is suggested only for a quote printed bare. Review restores
-        # extracted amounts in the reviewer's currency only when this suggestion exists, so
-        # amounts printed in conflicting currencies are never relabelled.
-        return result
     return replace(result, suggested_currency=tenant_currency)
 
 
