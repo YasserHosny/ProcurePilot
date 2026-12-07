@@ -195,22 +195,27 @@ def _extract_document(
     except Exception as exc:
         # No traceback or message: a parse error can quote the model's output, and so the document.
         reason = _fallback_reason(exc)
-        logger.warning(
-            "bedrock failed, falling back to azure_di", extra={"fallback_reason": reason}
-        )
-        from procurepilot_extraction_worker.azure_di import AzureDocumentIntelligenceProvider
+    logger.warning("bedrock failed, falling back to azure_di", extra={"fallback_reason": reason})
+    # Outside the handler, so an Azure failure doesn't chain to (and log) the Bedrock error.
+    from procurepilot_extraction_worker.azure_di import AzureDocumentIntelligenceProvider
 
-        result = AzureDocumentIntelligenceProvider(settings).extract(**common)
-        return replace(result, fallback_reason=reason)
+    result = AzureDocumentIntelligenceProvider(settings).extract(**common)
+    return replace(result, fallback_reason=reason)
 
 
-def _fallback_reason(exc: Exception) -> str:
-    """A fixed reason code for the fallback: the AWS error code if AWS answered, else the class."""
-    response = getattr(exc, "response", None)
-    if isinstance(response, dict):
-        code = response.get("Error", {}).get("Code")
-        if isinstance(code, str) and code.isidentifier():
-            return code
+def _fallback_reason(exc: BaseException) -> str:
+    """A fixed reason code for the fallback: the AWS error code if AWS answered (the provider wraps
+    its error, so look down the chain), else the exception's class."""
+    seen: BaseException | None = exc
+    for _ in range(10):  # a chain can, rarely, loop
+        if seen is None:
+            break
+        response = getattr(seen, "response", None)
+        if isinstance(response, dict):
+            code = response.get("Error", {}).get("Code")
+            if isinstance(code, str) and code.isidentifier():
+                return code
+        seen = seen.__cause__ or seen.__context__
     return type(exc).__name__
 
 

@@ -141,3 +141,50 @@ def test_the_job_stores_the_fallback_reason() -> None:
     ((sql, params),) = conn.calls
     assert "fallback_reason" in sql
     assert params[0] == "azure_di" and "UnrecognizedClientException" in params and job_id in params
+
+
+def test_a_rejected_converse_call_keeps_the_aws_code_through_the_provider_wrapper(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The real provider wraps the AWS error in ExtractionProviderError (review F1)."""
+    from unittest.mock import MagicMock, patch
+
+    from procurepilot_extraction_worker import azure_di
+
+    client = MagicMock()
+    client.converse.side_effect = ClientError(
+        {"Error": {"Code": "UnrecognizedClientException", "Message": "The token is invalid"}},
+        "Converse",
+    )
+    session = MagicMock()
+    session.client.return_value = client
+    monkeypatch.setattr(azure_di, "AzureDocumentIntelligenceProvider", _Azure)
+    monkeypatch.setattr(worker, "_download_storage_object", lambda *_a, **_k: b"%PDF")
+    with patch("procurepilot_extraction_worker.bedrock.boto3.Session", return_value=session):
+        result = worker._extract_document(
+            _settings("bedrock"), document_id=uuid4(), document=_DOCUMENT
+        )
+
+    assert result.fallback_reason == "UnrecognizedClientException"
+
+
+def test_when_azure_fails_too_its_error_does_not_carry_the_bedrock_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The job failure log prints the whole exception chain; the Bedrock error can quote the
+    document, so the Azure error must not chain to it (review F2)."""
+    from procurepilot_extraction_worker import azure_di, bedrock
+
+    class _AzureDown(_Azure):
+        def extract(self, **_: object) -> ExtractionResult:
+            raise RuntimeError("azure_di is not configured")
+
+    monkeypatch.setattr(
+        bedrock, "BedrockExtractionProvider", _bedrock_raising(ValueError(DOCUMENT_TEXT))
+    )
+    monkeypatch.setattr(azure_di, "AzureDocumentIntelligenceProvider", _AzureDown)
+    monkeypatch.setattr(worker, "_download_storage_object", lambda *_a, **_k: b"%PDF")
+    with pytest.raises(RuntimeError) as raised:
+        worker._extract_document(_settings("bedrock"), document_id=uuid4(), document=_DOCUMENT)
+
+    assert raised.value.__context__ is None and raised.value.__cause__ is None
