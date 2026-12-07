@@ -30,6 +30,10 @@ RFQ History names each RFQ's items, says «Request withdrawn» next to «Convert
 (PPS-248, PPS-249, [#709](https://github.com/YasserHosny/ProcurePilot/pull/709)); checked live on 2026-12-07 in
 [`fixes-pps-248-249/`](fixes-pps-248-249/README.md).
 
+RFQ recipients show «Delivered» or «Bounced» from Mailgun's events (O3, PPS-242,
+[#711](https://github.com/YasserHosny/ProcurePilot/pull/711)); checked live on 2026-12-07 in
+[`fixes-pps-242/`](fixes-pps-242/README.md).
+
 Supplier confirmations and delivery receipts are inserted only through the API since PPS-265
 ([#676](https://github.com/YasserHosny/ProcurePilot/pull/676)); recording both in the app checked live on 2026-12-05 in
 [`fixes-pps-265/`](fixes-pps-265/README.md).
