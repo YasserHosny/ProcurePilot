@@ -662,7 +662,7 @@
       },
       "limit": {
         "title": "Active Product Limit Reached",
-        "message": "Your current Starter plan allows up to 100 active catalogue products ({{used}}/{{limit}} used). Archive unused products or upgrade your plan to add more.",
+        "message": "Your plan allows up to {{limit}} active catalogue products ({{used}}/{{limit}} used). Archive unused products or ask us to move you to a larger plan to add more.",
         "badge": "Plan Limit: {{used}}/{{limit}}"
       }
     },
@@ -796,6 +796,7 @@
       "createdCount": "Records Created",
       "updatedCount": "Records Updated",
       "skippedCount": "Records Skipped",
+      "refusedPlanLimit": "{{count}} new products were not added because your plan's catalogue is full (rows {{rows}}). Archive unused products or ask us to move you to a larger plan, then import them again.",
       "importAnother": "Import Another File",
       "viewProducts": "Go to Products",
       "viewSuppliers": "Go to Suppliers",

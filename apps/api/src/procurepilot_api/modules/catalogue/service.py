@@ -598,12 +598,25 @@ class CatalogueService:
         if not report.valid:
             raise ConflictError(details={"reason": "import_has_errors"})
 
+        def product_capacity() -> int | None:
+            # PPS-299: an import adds products only up to the plan's catalogue cap, like the form.
+            # A workspace with no billing account has no cap, as before.
+            try:
+                return (
+                    BillingService(self._settings)
+                    .check_limit(member=member, resource="active_catalogue_products")
+                    .remaining
+                )
+            except NotFoundError:
+                return None
+
         try:
             result = commit_import(
                 report,
                 repository,
                 on_duplicate=on_duplicate,
                 after_rows=lambda repo: repository.mark_committed(import_id),
+                product_capacity=product_capacity,
             )
         except ValueError as exc:
             raise ConflictError(details={"reason": str(exc)}) from exc
@@ -617,6 +630,7 @@ class CatalogueService:
                 "created": result.created,
                 "skipped": result.skipped,
                 "updated": result.updated,
+                "refused_plan_limit": list(result.refused_plan_limit),
             },
         )
         return ImportResult(
@@ -624,6 +638,7 @@ class CatalogueService:
             created=result.created,
             skipped=result.skipped,
             updated=result.updated,
+            refused_plan_limit=list(result.refused_plan_limit),
         )
 
     def _products_from_rows(self, client: Client, rows: list[dict[str, object]]) -> list[Product]:

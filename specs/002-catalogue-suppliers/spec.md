@@ -168,7 +168,7 @@ to that product for that workspace and not for any other.
 **CSV import**
 
 - **FR-016**: Users MUST be able to upload a delimited file to create products or suppliers in bulk.
-- **FR-017**: System MUST validate the entire file before saving anything, and MUST save either all valid rows or none — never a partial import.
+- **FR-017**: System MUST validate the entire file before saving anything, and MUST save either all valid rows or none — never a partial import. (Amended 2026-12-07, PPS-299: new products beyond the workspace plan's catalogue cap are left out and reported by line; every other row of the import is still saved or rolled back together.)
 - **FR-018**: System MUST report each failing row by its line number in the uploaded file, with a specific reason for that row.
 - **FR-019**: System MUST report missing or unrecognised columns distinctly from row-level errors.
 - **FR-020**: System MUST show the user what will be created and require confirmation before saving.
