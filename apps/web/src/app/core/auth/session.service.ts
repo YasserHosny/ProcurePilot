@@ -181,6 +181,20 @@ export class SessionService {
     return null;
   }
 
+  /**
+   * The workspace the stored session is in, when this tab's person switched to it in another tab:
+   * the active workspace is per person, not per tab (PPS-292). Null for any other takeover.
+   */
+  workspaceSwitchedElsewhere(): string | null {
+    const stored = tokenClaims(this.accessToken);
+    if (stored === null || this.owner === null) return null;
+    const [sub, tenantId] = JSON.parse(this.owner) as [unknown, unknown];
+    const storedTenant = stored['tenant_id'];
+    return stored['sub'] === sub && typeof storedTenant === 'string' && storedTenant !== tenantId
+      ? storedTenant
+      : null;
+  }
+
   holdsStoredSession(): boolean {
     // Once locked, stays locked, even if this tab's person is stored again meanwhile.
     if (this.lockReason() !== null) return false;

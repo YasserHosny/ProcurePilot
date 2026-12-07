@@ -35,12 +35,16 @@ describe('ShellComponent account menu', () => {
   const userRole = signal('buyer');
   const superseded = signal(false);
   const signedOutElsewhere = signal(false);
+  const switchedElsewhere = signal<string | null>(null);
+  let workspaceItems: { tenant_id: string; name: string; role: string; is_active: boolean }[] = [];
 
   beforeEach(async () => {
     tenant.set(null);
     userRole.set('buyer');
     superseded.set(false);
     signedOutElsewhere.set(false);
+    switchedElsewhere.set(null);
+    workspaceItems = [];
     localStorage.removeItem('pp.sidebar.collapsed');
 
     const session = {
@@ -50,7 +54,8 @@ describe('ShellComponent account menu', () => {
       superseded,
       signedOutElsewhere,
       signedOut: signal(false),
-      workspaces: () => of({ items: [] }),
+      workspaces: () => of({ items: workspaceItems }),
+      workspaceSwitchedElsewhere: () => switchedElsewhere(),
       logout: jasmine.createSpy('logout'),
     };
     const i18n = {
@@ -107,6 +112,21 @@ describe('ShellComponent account menu', () => {
       ).toBeTrue();
     });
 
+    // PPS-292: the active workspace is per person, so a switch in another tab follows here too.
+    it('names the workspace the same person switched to in another tab, with a button to open it', () => {
+      workspaceItems = [
+        { tenant_id: 't-rawaq', name: 'مطاعم رواق', role: 'owner', is_active: false },
+        { tenant_id: 't-qamar', name: 'Qamar Circuits', role: 'owner', is_active: true },
+      ];
+      fixture.componentInstance.loadWorkspaces();
+      switchedElsewhere.set('t-qamar');
+      superseded.set(true);
+      fixture.detectChanges();
+
+      expect(banner()?.textContent).toContain('You switched to Qamar Circuits in another tab.');
+      expect(banner()?.querySelector('button')?.textContent?.trim()).toBe('Open Qamar Circuits');
+    });
+
     it('says so when this browser was signed out in another tab', () => {
       superseded.set(true);
       signedOutElsewhere.set(true);
@@ -114,6 +134,18 @@ describe('ShellComponent account menu', () => {
 
       expect(banner()?.textContent).toContain('You signed out in another tab of this browser.');
     });
+  });
+
+  it('says in the workspace menu that a switch changes the workspace in every tab (PPS-292)', () => {
+    const switcher = (fixture.nativeElement as HTMLElement).querySelector(
+      '.workspace-switcher-btn',
+    ) as HTMLButtonElement;
+    switcher.click();
+    fixture.detectChanges();
+
+    expect(document.querySelector('.workspace-switch-note')?.textContent).toContain(
+      'Switching changes your workspace in every tab and on your other devices.',
+    );
   });
 
   describe('platform feedback nav entry', () => {
