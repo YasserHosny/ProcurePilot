@@ -22,6 +22,9 @@ class GuardrailCandidate:
     matched_lines: list[GuardrailCandidateLine]
     captured_at: datetime | None = None
     response_state: str = "active"
+    # PPS-300: for some RFQ product every landed cost of this reply is past its `valid_to` (the
+    # Compare screen's «expired»). An expired reply can't fire; a person can still prepare from it.
+    quote_expired: bool = False
 
 
 @dataclass
@@ -128,6 +131,8 @@ def _evaluate_candidate(
     guardrail: AutoPreparationGuardrail,
     baseline: dict[UUID, Decimal],
 ) -> str | None:
+    if candidate.quote_expired:
+        return "quote_expired"
     if not candidate.all_lines_matched:
         return "partial_line_response"
     if candidate.currency != guardrail.max_order_value_currency:

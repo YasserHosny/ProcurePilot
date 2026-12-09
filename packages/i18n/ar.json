@@ -5152,6 +5152,7 @@
         "captured_before_guardrail": "هذا الرد أسبق من الضابط.",
         "response_archived": "هذا الرد مؤرشف.",
         "response_refused": "تم رفض هذا الرد.",
+        "quote_expired": "انتهت صلاحية عرض السعر هذا، لذا لا يمكن للضابط الإعداد منه. لا يزال بإمكانك الإعداد منه بنفسك.",
         "partial_line_response": "لم تتم مطابقة كل بنود الطلب.",
         "currency_mismatch": "عملة الرد مختلفة.",
         "supplier_not_allowed": "المورد غير مسموح به.",

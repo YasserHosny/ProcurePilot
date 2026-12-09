@@ -104,3 +104,33 @@ def rfq_landed_costs(
             )
         )
     return landed, terms
+
+
+# A reply is expired, as the Compare screen shows it, when for some RFQ product every landed cost
+# of its reviewed quotation is past `valid_to`. The guardrail uses the same rule (PPS-300).
+RFQ_EXPIRED_RESPONSES_SQL = """
+select distinct r.id as response_id
+from rfq_response r
+join rfq_recipient rec on rec.id = r.rfq_recipient_id and rec.tenant_id = r.tenant_id
+join quotation q on q.id = r.quotation_id and q.tenant_id = r.tenant_id
+join quotation_line ql on ql.quotation_id = q.id and ql.tenant_id = q.tenant_id
+join current_match_decision md on md.quotation_line_id = ql.id
+join landed_cost lc
+  on lc.match_decision_id = md.id and lc.quotation_line_id = ql.id and lc.tenant_id = q.tenant_id
+where r.tenant_id = %(tenant_id)s and rec.rfq_id = %(rfq_id)s
+  and q.status = 'reviewed'
+  and md.matched_workspace_product_id in (
+    select workspace_product_id from rfq_line
+    where rfq_id = %(rfq_id)s and tenant_id = %(tenant_id)s
+  )
+group by r.id, md.matched_workspace_product_id
+having bool_and(lc.valid_to is not null and lc.valid_to < now())
+"""
+
+
+def rfq_expired_response_ids(
+    cur: psycopg.Cursor, *, tenant_id: uuid.UUID, rfq_id: uuid.UUID
+) -> set[uuid.UUID]:
+    """The RFQ's replies whose quote has expired."""
+    cur.execute(RFQ_EXPIRED_RESPONSES_SQL, {"tenant_id": tenant_id, "rfq_id": rfq_id})
+    return {row["response_id"] if isinstance(row, dict) else row[0] for row in cur.fetchall()}
