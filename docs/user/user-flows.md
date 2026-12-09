@@ -1,7 +1,7 @@
 # ProcurePilot User Flows
 
 > Navigation paths for every user-facing page, with journey visualisations.
-> Last updated: 19 Nov 2026 (in-app feedback paths).
+> Last updated: 9 Dec 2026 (RFQ details, linking an uploaded reply to its RFQ, RFQ split).
 >
 > Covers the web app only. The mobile app uses named routes rather than URLs; see
 > [ProcurePilot Mobile App User Documentation](mobile-app-user-documentation.md) for its screens
@@ -402,7 +402,11 @@ journey
 - `/home` -> **Supplier Risk** -> `/supplier-risk` -> **View scorecard** -> `/suppliers/:id/scorecard` -> **Prepare negotiation brief** -> `/negotiation-briefs/:id` -> acknowledge or dismiss
 - `/home` -> **Procurement Analyst** -> `/analyst` -> ask a question -> follow a next-step link, or **Question History** -> `/analyst/history` -> reopen a conversation -> `/analyst/:conversationId`
 - `/home` -> **RFQ History** -> `/rfq/history` -> **Create RFQ** -> `/rfq/create` -> add lines + pick suppliers -> **Save Draft** -> **Send RFQ** -> supplier replies captured automatically
-- `/home` -> **RFQ History** -> `/rfq/history` -> open a row -> `/rfq/compare/:id` -> review each response's guardrail-outcome panel -> **Prepare Request** -> draft appears in `/requests`; a `Converted` row opens the RFQ, which links to `/requests/:id`
+- `/home` -> **RFQ History** -> `/rfq/history` -> open a row -> `/rfq/:id` (**RFQ Details**) -> **Responses** tab (or the row's **Compare responses** menu item) -> review each response's guardrail-outcome panel -> **Prepare Request** -> draft appears in `/requests`; a `Converted` RFQ links to `/requests/:id`
+- `/rfq/history` -> open a row, or **View details** in its menu -> `/rfq/:id` -> **Details** (status, dates, terms), **Items**, **Recipients** (each supplier's status, **Send reminder**) and **Responses** tabs; **Duplicate** and **Cancel RFQ** where allowed
+- `/rfq/:id` -> **Responses** tab -> **Split between suppliers** -> `/offers/basket-split/:id` -> **Prepare *N* requests** -> branch + required-by date -> **Prepare requests** -> one draft per supplier appears in `/requests`
+- A supplier's reply that arrived outside the RFQ's email thread: `/quotations/upload` -> pick **Supplier** -> pick the RFQ under **RFQ this quote answers** -> select file -> "Linked to …" -> **Proceed to Review** -> `/quotations/:id/review`; the reply now shows on `/rfq/:id` as **Uploaded by *name***, and a supplier the RFQ wasn't sent to is added as **Added manually**
+- `/quotations/:id/review` -> **RFQ this quote answers** -> pick an RFQ -> **Link to RFQ** (or **Remove link**); only while the quote is in review, and never for a reply that came by email
 - `/rfq/history` -> a `Draft` row -> **Edit** -> `/rfq/:id/edit` -> change lines, suppliers, needed-by date or terms -> **Save Draft** (stays on the page, "Draft saved") -> **Send RFQ** -> `/rfq/history`; a draft can also be sent straight from its History row (**Send** -> confirm). Saving a new RFQ on `/rfq/create` moves it to `/rfq/:id/edit`. Only the RFQ's creator can edit or send it.
 - `/rfq/history` -> **Guardrails** (Owner only) -> `/rfq/guardrails` -> create or edit a guardrail -> save -> guardrail can now auto-prepare a matching RFQ response
 
