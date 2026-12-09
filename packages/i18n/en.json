@@ -5152,6 +5152,7 @@
         "captured_before_guardrail": "This response predates the guardrail.",
         "response_archived": "This response is archived.",
         "response_refused": "This response was refused.",
+        "quote_expired": "This quote has expired, so the guardrail can't prepare from it.",
         "partial_line_response": "Not all RFQ lines are matched.",
         "currency_mismatch": "The response currency does not match.",
         "supplier_not_allowed": "The supplier is not allowlisted.",

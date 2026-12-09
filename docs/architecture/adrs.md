@@ -358,6 +358,13 @@
   would be unreliable, so the guardrail fires as before. The split's own optimiser prices from each
   supplier's latest offer, so its result can differ slightly from the hold's reply-level estimate. A held RFQ stays open until a person splits or
   prepares it; nothing re-fires it on its own.
+- **Amended 2026-12-09 (owner decision, PPS-300, built):** an **expired** reply can't fire a guardrail.
+  A reply is expired when, for some RFQ product, every landed cost of its reviewed quotation is past
+  `valid_to`, the same rule the Compare screen's «expired» and the split pricing already use
+  (`rfq_expired_response_ids`, `modules/rfq/landed_costs.py`). The reason `quote_expired` comes before
+  every other candidate check, so Responses names the decisive one; the next eligible reply can still
+  fire. A person can still prepare from an expired reply by hand. Rejected: firing with a flag on the
+  draft (automation preparing from a stale price), and keeping the old behaviour.
 
 ## ADR-020 — Quantities and Estimates Are in the Purchasing Unit (Pack), Not the Base Unit
 
