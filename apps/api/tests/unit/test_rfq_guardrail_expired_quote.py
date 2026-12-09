@@ -107,3 +107,23 @@ def test_a_reply_not_known_to_be_expired_stays_eligible(
     candidate: GuardrailCandidate = _candidate("500")
     assert candidate.quote_expired is False
     assert _evaluate(guardrail, candidate).fired
+
+
+def test_expiry_outranks_capture_before_the_guardrail(guardrail: AutoPreparationGuardrail) -> None:
+    """Review F3: ADR-019 says the expiry reason comes first."""
+    from datetime import UTC, datetime, timedelta
+
+    guardrail.created_at = datetime.now(UTC)
+    early = replace(
+        _candidate("500", expired=True), captured_at=guardrail.created_at - timedelta(days=1)
+    )
+    assert _evaluate(guardrail, early).reason == "quote_expired"
+    explained = explain_guardrail_evaluations(
+        guardrails=[guardrail],
+        rfq_status="responded",
+        total_response_count=1,
+        candidates=[early],
+        recent_average_price_by_product={PRODUCT: Decimal("100")},
+        response_id=early.rfq_response_id,
+    )
+    assert explained[0].reason == "quote_expired"

@@ -42,7 +42,9 @@ def test_an_expired_reply_does_not_fire_and_responses_says_why() -> None:
     assert snapshot is not None
     expired = {c.rfq_response_id for c in snapshot.candidates if c.quote_expired}
     assert expired == {ids["resp1_id"]}
-    assert snapshot.decisions[ids["guardrail_id"]].winning_response_id != ids["resp1_id"]
+    decision = snapshot.decisions[ids["guardrail_id"]]
+    # The next eligible reply fires (review F5: not merely "not reply 1").
+    assert (decision.fired, decision.winning_response_id) == (True, ids["resp2_id"])
 
     responses = RfqService(get_settings()).list_responses(
         member=_member(ids["tenant_id"], ids["user_id"], ids["membership_id"]),
@@ -58,3 +60,31 @@ def test_a_valid_reply_is_not_flagged() -> None:
     snapshot = _snapshot(ids)
     assert snapshot is not None
     assert not any(c.quote_expired for c in snapshot.candidates)
+
+
+def test_a_fallback_priced_in_two_currencies_is_not_promoted() -> None:
+    """Review F2: once the cheapest reply expires, a reply whose prepared prices span two currencies
+    must not win, since preparation refuses it (mixed_currencies)."""
+    ids = _rfq_with_a_cheaper_split(threshold=None)
+    _expire_reply(ids, "resp1_id")
+    with _connect() as conn:
+        # Every money column of one line's landed cost in EUR (no-conversion check), the reply's
+        # other line still GBP.
+        columns = [
+            row[0]
+            for row in conn.execute(
+                "select column_name from information_schema.columns where table_name ="
+                " 'landed_cost' and column_name like '%%\\_currency'"
+            ).fetchall()
+        ]
+        conn.execute(
+            "update landed_cost set "
+            + ", ".join(f"{c} = 'EUR'" for c in columns)  # noqa: S608
+            + " where quotation_line_id = %s",
+            (ids["ql2_b"],),
+        )
+    snapshot = _snapshot(ids)
+    assert snapshot is not None
+    assert snapshot.decisions[ids["guardrail_id"]].fired is False
+    reply2 = next(c for c in snapshot.candidates if c.rfq_response_id == ids["resp2_id"])
+    assert reply2.currency == "mixed"

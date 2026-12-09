@@ -11,6 +11,7 @@ import psycopg
 from procurepilot_api.modules.catalogue.normalisation import normalised_base_quantity
 from procurepilot_api.modules.requests.valuation import estimate_from_source_response
 from procurepilot_api.modules.rfq.guardrails import (
+    MIXED_CURRENCIES,
     AutoPreparationGuardrail,
     GuardrailCandidate,
     GuardrailCandidateLine,
@@ -258,6 +259,17 @@ def compute_guardrail_evaluation(
                 ),
                 Decimal("0"),
             )
+            # The currency preparation would use, not the first line's: prices in two currencies
+            # can't be summed or prepared (mixed_currencies), so the reply matches no guardrail.
+            currencies = {
+                estimate.unit_price_currency
+                for estimate in estimates.values()
+                if estimate.unit_price_amount is not None and estimate.unit_price_currency
+            }
+            if len(currencies) == 1:
+                candidate["currency"] = currencies.pop()
+            elif len(currencies) > 1:
+                candidate["currency"] = MIXED_CURRENCIES
 
     expired_response_ids = rfq_expired_response_ids(cur, tenant_id=tenant_id, rfq_id=rfq_id)
     candidates = [

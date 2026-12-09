@@ -1338,7 +1338,7 @@ A screen for owners to configure auto-preparation guardrails without needing API
 | Other responses are still pending review. | The RFQ has responses that haven't finished the capture/matching pipeline yet; the guardrail waits for all of them to settle before it will fire. |
 | The minimum response count is not met. | Fewer responses have arrived than the guardrail's configured minimum. |
 | The RFQ is not open. | The RFQ isn't in `Sent` or `Responded` status (e.g. it's still a draft, expired, or already converted). |
-| This quote has expired, so the guardrail can't prepare from it. You can still prepare from it yourself. | The quote's validity date has passed for at least one RFQ product, so automation won't prepare a purchase from its prices; another eligible response can still fire. **Prepare Request** on this card still works if you decide to go ahead. |
+| This quote has expired, so the guardrail can't prepare from it. | The quote's validity date has passed for at least one RFQ product, so automation won't prepare a purchase from its prices; another eligible response can still fire. Expiry alone doesn't stop you: **Prepare Request** on this card stays available while the RFQ is open and before its needed-by date. |
 | Not all RFQ lines are matched. | At least one line on this response is still a **Pending Match** — see the line table above. |
 | The response currency does not match. | This response's currency differs from the guardrail's configured currency. |
 | The supplier is not allowlisted. | The guardrail has a supplier allowlist configured, and this response's supplier isn't on it. |
