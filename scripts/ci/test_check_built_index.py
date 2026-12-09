@@ -31,11 +31,25 @@ class CheckBuiltIndexTests(unittest.TestCase):
         self.assertTrue(any('media="print"' in p for p in found), found)
 
     def test_a_stylesheet_inside_noscript_is_not_flagged(self) -> None:
-        html = '<html><head><noscript><link rel="stylesheet" href="a.css" media="print"></noscript></head></html>'
+        html = GOOD.replace(
+            "</head>", '<noscript><link rel="stylesheet" href="a.css" media="print"></noscript></head>'
+        )
         self.assertEqual(check.problems(html), [])
 
+    def test_a_missing_global_stylesheet_fails(self) -> None:
+        """Review F2: no styles-*.css link at all must not pass either."""
+        found = check.problems(GOOD.replace('<link rel="stylesheet" href="styles-ABC.css">', ""))
+        self.assertTrue(any("no screen stylesheet" in p for p in found), found)
+
+    def test_the_global_stylesheet_only_inside_noscript_fails(self) -> None:
+        html = GOOD.replace(
+            '<link rel="stylesheet" href="styles-ABC.css">',
+            '<noscript><link rel="stylesheet" href="styles-ABC.css"></noscript>',
+        )
+        self.assertTrue(any("no screen stylesheet" in p for p in check.problems(html)))
+
     def test_a_json_data_script_is_allowed(self) -> None:
-        html = '<html><head><script type="application/json" id="x">{}</script></head></html>'
+        html = GOOD.replace("</head>", '<script type="application/json" id="x">{}</script></head>')
         self.assertEqual(check.problems(html), [])
 
     def test_the_cli_exits_non_zero_on_a_problem(self) -> None:

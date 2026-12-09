@@ -23,6 +23,7 @@ class _IndexScanner(HTMLParser):
         self.problems: list[str] = []
         self._noscript = 0
         self._inline_script = False
+        self.screen_stylesheet = False
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attributes = {name: value or "" for name, value in attrs}
@@ -33,7 +34,11 @@ class _IndexScanner(HTMLParser):
             self._inline_script = "src" not in attributes and not data
         elif tag == "link" and not self._noscript:
             is_stylesheet = "stylesheet" in attributes.get("rel", "").split()
-            if is_stylesheet and attributes.get("media", "").strip().lower() == "print":
+            media = attributes.get("media", "").strip().lower()
+            is_global = Path(attributes.get("href", "")).name.startswith("styles-")
+            if is_stylesheet and is_global and media in ("", "all", "screen"):
+                self.screen_stylesheet = True
+            if is_stylesheet and media == "print":
                 self.problems.append(
                     f'stylesheet {attributes.get("href", "?")} has media="print": it never applies '
                     "on screen unless an inline script switches it, which the CSP blocks"
@@ -60,6 +65,11 @@ def problems(html: str) -> list[str]:
     scanner = _IndexScanner()
     scanner.feed(html)
     scanner.close()
+    if not scanner.screen_stylesheet:
+        scanner.problems.append(
+            "no screen stylesheet: the global styles-*.css must load outside <noscript>, "
+            'without media="print"'
+        )
     return scanner.problems
 
 
