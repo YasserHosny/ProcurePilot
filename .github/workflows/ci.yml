@@ -64,6 +64,10 @@ jobs:
               # The planner and its manifest decide which a11y specs share a stack.
               - 'scripts/ci/e2e_shard.py'
               - 'scripts/ci/e2e-durations.json'
+              # The built-index CSP check, and the CSP it checks against (PPS-307).
+              - 'scripts/ci/check_built_index.py'
+              - 'scripts/ci/test_check_built_index.py'
+              - 'infra/nginx/**'
       - name: Set code-change output
         id: code
         env:
@@ -497,6 +501,12 @@ jobs:
       - name: Production build
         working-directory: apps/web
         run: pnpm exec ng build
+      - name: Built index works under the production CSP
+        # nginx serves `script-src 'self'`: an inline script never runs, and critical-CSS inlining
+        # left the global stylesheet print-only on hosted (PPS-307).
+        run: |
+          python3 -m unittest discover -s scripts/ci -p 'test_check_built_index.py' -v
+          python3 scripts/ci/check_built_index.py apps/web/dist/web/browser/index.html
 
   e2e-shard:
     name: End-to-end shard ${{ matrix.shard }}/6
