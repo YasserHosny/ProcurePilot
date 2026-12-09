@@ -33,8 +33,6 @@ pydantic-settings · python-jose 3.3.0 · httpx 0.28.1 · SlowAPI 0.1.9 · supab
 
 **Web** — TypeScript 6.0 · Angular 22 · Angular Material + CDK · RxJS · @ngx-translate/core ^18 +
 http-loader (runtime i18n) · Zod
-— and an installable PWA (ADR-030, not built yet: PPS-309): `@angular/service-worker` caches the app
-shell only; every `/api/` and Supabase call goes to the network.
 
 **Data** — Supabase Postgres 17 (`pgvector`, `pg_trgm`) · Supabase Auth · Supabase Storage ·
 Redis + RQ (job queues: extraction, basket-split, exports, report scheduling, push notifications —

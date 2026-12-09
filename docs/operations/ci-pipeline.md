@@ -122,8 +122,7 @@ critical-CSS inlining loads the global stylesheet as `media="print"` and switche
 script, so on hosted the global styles never applied on screen. Production builds turn the inlining
 off, and `web-unit-tests` checks the built index right after `ng build`
 (`scripts/ci/check_built_index.py`, with stdlib unit tests). The check fails on inline scripts, inline
-event handlers, and a missing or print-only global stylesheet. The required PWA (ADR-030) will extend it
-to assert that `ngsw.json` and `manifest.webmanifest` are in the build.
+event handlers, and a missing or print-only global stylesheet.
 
 ## Frontend deployment and CDN purge
 

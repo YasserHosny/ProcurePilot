@@ -25,7 +25,7 @@
   `ChangeDetectionStrategy.Eager`, which keeps pre-22 behaviour under Angular 22's OnPush default.
 - **Note 2026-12-09:** the app is built from standalone components (no NgModules), with signals for
   local state, so the «NgModule-based structure» consequence above no longer holds. Forms use Reactive
-  Forms validators. The web app must also be an installable PWA (ADR-030).
+  Forms validators.
 
 ## ADR-002 — Mobile Framework: Flutter
 
@@ -41,8 +41,7 @@
   confirmation, push registration). The Dart client (`core/api/mobile_api_client.dart`) is written by
   hand against `specs/009-mobile-app-mvp/contracts/mobile.openapi.yaml`, not generated. There is no
   store-binary CI job: `mobile-build-size-check` only gates build size, and push sends are still a stub
-  (no FCM/APNs credentials). The web PWA (ADR-030) does not replace this app; device features
-  (camera capture, biometric unlock, push, the offline queue) stay here.
+  (no FCM/APNs credentials).
 
 ## ADR-003 — Database & Auth Platform: Supabase
 
@@ -107,8 +106,7 @@
   inline script), and that has consequences for the build. Production builds don't inline critical CSS,
   because Angular's loader for it is an inline script that the CSP blocks, which left the global
   stylesheet print-only (PPS-307). CI checks the built `index.html` for anything the CSP would block
-  (`scripts/ci/check_built_index.py`). ADR-030 adds the service-worker and manifest files to the
-  `no-cache` set.
+  (`scripts/ci/check_built_index.py`).
 
 ## ADR-007 — Schema Migrations: Versioned SQL + Supabase CLI
 
@@ -952,68 +950,3 @@
   and the supplier dispute alert, all count this set (`offers/delivery_scoring.py`): a delivery is
   disputed once if its outcome, or one recorded on any of its order's lines, is `disputed`, so the
   dispute rate can't pass 100%. Scorecard rule `supplier-scorecard-v1.1`.
-
-## ADR-030 — The Web App Is an Installable PWA That Caches the App Shell, Never Workspace Data
-
-- **Status:** Accepted (2026-12-09, owner requirement: «the web app must support PWA»). Not built yet:
-  PPS-309 (P-280).
-- **Context:** Buyers, approvers and branch managers use ProcurePilot from phones and tablets as much as
-  from desks (ADR-012). The Flutter app (ADR-002) covers the device features, but not everyone installs
-  it, and the web app is the only client for most screens: compare, RFQs, orders, reports and settings.
-  Today the web app can't be installed and has no update or offline behaviour of its own. A deploy can
-  leave an open tab on missing chunks; PPS-301 only recovers from that by reloading. Several existing
-  rules constrain the design. Tenant data must never leak across sessions or devices (constitution V).
-  Tokens live in `localStorage`, and tabs coordinate who is signed in (PPS-269, PPS-270). nginx serves
-  `index.html` and the i18n catalogues `no-store` (ADR-006). The CSP allows `'self'` scripts only. The
-  bunny CDN is purged after each frontend deploy (PPS-78).
-- **Options considered:**
-  1. Leave the web app as a plain SPA and point phone users at Flutter. Rejected by the owner.
-  2. A hand-written service worker or Workbox. Rejected: a second build pipeline beside `@angular/build`,
-     and update handling we would write and test ourselves.
-  3. `@angular/service-worker` (ngsw) with a web app manifest. Chosen: it ships with Angular 22, versions
-     the cache from the build's hashed files, and exposes updates through `SwUpdate`.
-- **Decision:**
-  - **Installable.** `manifest.webmanifest` with name and short name «ProcurePilot», `start_url` and
-    `scope` `/`, `display: standalone`, theme and background colours from the Ledger tokens, and icons
-    from `docs/brand/logo` (the app icon at 192 and 512 px, plus a maskable 512; the brand README already
-    lists them for PWA use). `index.html` links the manifest and a `theme-color` meta. The manifest has
-    no language of its own (`dir: auto`); the app keeps choosing en or ar at run time.
-  - **The service worker caches the app shell only.** `index.html` and the hashed JS, CSS, fonts and
-    images are prefetched or loaded lazily per ngsw version. **No `/api/` response and no Supabase call
-    is ever cached** (no data group matches them). The reason is that tenant data must not outlive the
-    session that read it or show to the next person on a shared device, and a cached price or status
-    would break the evidence rules. `assets/i18n/*.json` is a `freshness` data group (network first,
-    cache only when offline), so a new key is never hidden, the same intent as nginx's `no-store`.
-  - **Offline means a clear message, not offline work.** When there is no network, the shell loads and
-    data screens say the app is offline (en + ar). No writes are queued on web. The offline queue stays
-    in the Flutter app, where it was designed with idempotency keys.
-  - **Updates are announced, not forced.** Registration waits until the app is stable
-    (`registerWhenStable:30000`) and is off in dev builds. When `SwUpdate` reports a ready version, the
-    shell offers «A new version is available» with Reload, and never reloads on its own, so an unsaved
-    form is never lost. An `unrecoverable` state reloads. PPS-301's chunk-load recovery stays for the
-    first visit and for browsers without a service worker.
-  - **Served fresh.** nginx serves `ngsw-worker.js`, `ngsw.json`, `safety-worker.js` and
-    `manifest.webmanifest` with `no-cache` and the manifest as `application/manifest+json`, and the
-    deploy's CDN purge covers them. The CSP needs no new source: `worker-src` and `manifest-src` fall
-    back to `'self'`. The service worker must stay same-origin, with no inline registration script.
-  - **Sign-out and session rules are unchanged.** The worker holds no tokens and no data, so it needs
-    no clearing on sign-out. An installed window shares `localStorage` with the browser's tabs, so
-    PPS-269 and PPS-270's cross-tab session rules apply to it as to a tab. On iOS, the installed app has
-    its own storage, so the user signs in once more after installing.
-  - **Kill switch.** If a bad worker ships, deploying Angular's `safety-worker.js` as `ngsw-worker.js`
-    unregisters it on the next visit. The runbook will document this.
-- **Out of scope:** web push (mobile push is still a stub, ADR-002 note), offline data or writes on web,
-  background sync, and app-store listing of the PWA.
-- **Consequences:**
-  - The blueprint (§3, §8, §11, §15) and the runbook gain the service-worker files, their caching and
-    the kill switch.
-  - Every frontend deploy is picked up by installed clients through the update prompt. A client can run
-    the previous version until it reloads, so the API must keep accepting the previous frontend for a
-    deploy cycle. That is already true for open tabs.
-  - E2E runs against `ng serve`, where the worker is off. PWA behaviour is therefore tested against a
-    production build behind the real nginx config: it registers, is installable, serves the shell
-    offline, caches nothing under `/api/`, and picks up a new build. The production-build CI check
-    (`check_built_index.py`) also asserts that `ngsw.json` and the manifest exist. Other E2E specs and
-    the docs-screenshot capture block service workers, so a cached shell can't skew them.
-  - The update and offline notices are user-facing strings in `packages/i18n`, and they pass axe like
-    every other screen.

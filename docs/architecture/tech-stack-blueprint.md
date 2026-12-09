@@ -11,8 +11,7 @@
 
 ## 1. Architecture Overview
 
-**pnpm + Turborepo monorepo.** One deployable API, one deployable SPA (which must also be an
-installable PWA, §3.1), a shipped Flutter app,
+**pnpm + Turborepo monorepo.** One deployable API, one deployable SPA, a shipped Flutter app,
 background workers (two separate worker packages plus API-image workers), shared packages, and
 infrastructure-as-code — all in one repo.
 
@@ -20,7 +19,7 @@ infrastructure-as-code — all in one repo.
 ProcurePilot/
 ├── apps/
 │   ├── api/            FastAPI modular monolith — the only backend deployable (+ API-image workers)
-│   ├── web/            Angular 22 SPA, required to be an installable PWA (ADR-030)
+│   ├── web/            Angular 22 SPA
 │   └── mobile/         Flutter app — shipped (auth, requests, approvals, low-stock, delivery, push)
 ├── packages/
 │   ├── domain-types/   Shared TypeScript domain types
@@ -56,7 +55,7 @@ ProcurePilot/
 **Runtime data path (production):**
 
 ```
-Browser or installed PWA / Flutter app → bunny.net → Nginx (SPA + /api/ reverse proxy) → FastAPI (/api/v1) → hosted Supabase
+Browser / Flutter app → bunny.net → Nginx (SPA + /api/ reverse proxy) → FastAPI (/api/v1) → hosted Supabase
                                                                             │
                                                                             └─ enqueue → Redis (RQ) → workers → Supabase
 ```
@@ -169,7 +168,6 @@ pnpm workspace package `web`.
 | **Supabase client** | @supabase/supabase-js | ^2.105 |
 | **Error tracking** | @sentry/angular | ^11 |
 | **Build** | `@angular/build` (application builder); production builds don't inline critical CSS (the CSP blocks its loader, PPS-307) | 22.2 |
-| **PWA** | **Required** (ADR-030): `@angular/service-worker` (ngsw) + `manifest.webmanifest`. Not built yet: PPS-309 | 22.2 (with core) |
 
 ### Layout & config
 
@@ -196,26 +194,6 @@ apps/web/
 - After changing web dependencies, regenerate **both** the root and `apps/web` lockfiles or CI fails.
 - A lazy chunk that fails to load during a rolling deploy is retried (0, 5, 15, 30, 60 s), then the
   shell offers Reload (`core/routing/chunk-load-recovery.ts`, PPS-301).
-
-### 3.1 Progressive Web App (required)
-
-The web app **must** be installable and behave as a PWA on phones, tablets and desktops (owner
-requirement 2026-12-09, ADR-030). **Status: not built yet** (PPS-309). Until it ships, the web app is a
-plain SPA. What it must be:
-
-| Part | Requirement |
-|---|---|
-| **Service worker** | `@angular/service-worker`: `provideServiceWorker('ngsw-worker.js', { enabled: !isDevMode(), registrationStrategy: 'registerWhenStable:30000' })`, configured by `apps/web/ngsw-config.json`. |
-| **What it caches** | The app shell only: `index.html` and the hashed JS, CSS, fonts and images of the running version. `assets/i18n/*.json` is a `freshness` data group (network first). **Never** an `/api/` response or a Supabase call: tenant data must not outlive its session or show on a shared device. |
-| **Manifest** | `manifest.webmanifest`: «ProcurePilot», `start_url` / `scope` `/`, `display: standalone`, Ledger theme and background colours, icons from `docs/brand/logo` (192, 512, maskable 512). Linked from `index.html` with a `theme-color` meta. |
-| **Updates** | `SwUpdate`: a ready version shows «A new version is available» with Reload (en + ar) and never reloads by itself, so unsaved forms survive. An `unrecoverable` state reloads. The chunk-load recovery above stays for first visits and for browsers without a service worker. |
-| **Offline** | The shell loads and data screens say the app is offline. No offline writes on web; the Flutter app keeps the offline queue. |
-| **Session** | Unchanged: the worker holds no tokens or data. An installed window shares `localStorage` with tabs, so the cross-tab session rules (PPS-269, PPS-270) apply. On iOS, the installed app signs in once more. |
-| **Serving** | nginx serves `ngsw-worker.js`, `ngsw.json`, `safety-worker.js` and `manifest.webmanifest` `no-cache`, and the manifest as `application/manifest+json` (§8). The deploy's CDN purge covers them. The CSP needs no new source. |
-| **Kill switch** | Deploy `safety-worker.js` as `ngsw-worker.js` to unregister a bad worker on the next visit (runbook). |
-| **Tests** | E2E runs on `ng serve`, where the worker is off, so a dedicated Playwright check runs on a production build behind the real nginx config: it registers, is installable, works offline, caches nothing under `/api/`, and picks up a new build. Other E2E specs and the docs-screenshot capture block service workers (§11). |
-
-Out of scope: web push, offline data on web, background sync.
 
 ---
 
@@ -332,15 +310,12 @@ In compose, Nginx's `BACKEND_HOST` defaults to `api` (the service name). In prod
   `X-Forwarded-Proto`; `client_max_body_size 30m`. `location = /api/v1/feedback` (multipart feedback
   submit) allows `40m`.
 - **Caching:** `no-store` for `index.html`, `/version.txt` **and** `/assets/i18n/*.json` (new
-  translation keys must never be hidden by cache); `must-revalidate` for `*.css`; gzip on. **PWA
-  (required, §3.1, not built yet):** `no-cache` for `ngsw-worker.js`, `ngsw.json`, `safety-worker.js` and
-  `manifest.webmanifest`, which is served as `application/manifest+json`.
+  translation keys must never be hidden by cache); `must-revalidate` for `*.css`; gzip on.
 - **Security headers** (global and repeated on the no-store locations): `X-Content-Type-Options
   nosniff`, `X-Frame-Options DENY`, `Strict-Transport-Security`, `Referrer-Policy`, and a strict
   **Content-Security-Policy** (`default-src 'self'; script-src 'self'`, Supabase in `connect-src`).
   No inline script runs, so the build must not emit one: CI checks the built `index.html`
-  (`scripts/ci/check_built_index.py`, PPS-307). A service worker and manifest served from the app's
-  own origin need no new CSP source: `worker-src` and `manifest-src` fall back to `'self'`.
+  (`scripts/ci/check_built_index.py`, PPS-307).
 
 ---
 
@@ -418,7 +393,6 @@ created by hand (runbook §7). `production.tfvars` holds the concrete values and
 | **Lint** | ruff (Python) · angular-eslint ^22.6 / typescript-eslint ^8 / ESLint ^9 (TS) | — |
 | **Secret scan** | gitleaks | — |
 | **Docs screenshots** | Playwright capture + pixel diff (1 % threshold) | — |
-| **PWA** (required, §3.1) | Playwright on a production build behind nginx (worker registers, installable, offline shell, nothing under `/api/` cached, update picked up); every other spec and the docs capture set `serviceWorkers: 'block'` | — |
 | **Model evals** | `ml/evals/*/run_eval.py` smoke gates | — |
 
 Root scripts: `pnpm test` (turbo), `pnpm test:api`, `pnpm test:web`, `pnpm test:e2e`,
@@ -508,8 +482,7 @@ The distinctive choices, in the order they matter:
    cross-module calls go through interfaces, not shared state. `uv` for install/run; Hatchling build.
 5. **Angular, standalone + signals, runtime i18n.** No NgModules. Signals for local state, RxJS for
    streams, strict TS, no `any`. `@ngx-translate` loads JSON at runtime; a missing key in either
-   language fails CI. CSS logical properties for RTL. The SPA is also an installable **PWA**
-   (`@angular/service-worker` + manifest), which caches the app shell and never an API response (§3.1).
+   language fails CI. CSS logical properties for RTL.
 6. **Flutter mobile on the same API.** No separate mobile backend; device registration and push go
    through the API and an RQ queue (push provider not yet wired).
 7. **RQ over Redis plus interval loops for background work.** Redis is the broker only. Heavy,
@@ -537,9 +510,6 @@ The distinctive choices, in the order they matter:
 - [ ] `docker compose up --build` runs the local stack and `/api/v1/health` is reachable through
       Nginx on `:4200`.
 - [ ] `ci.yml` and "Regenerate and diff" pass on a PR.
-- [ ] The production web build contains `ngsw.json` and `manifest.webmanifest`. nginx serves the
-      worker files `no-cache`. The app installs, and DevTools → Application shows no `/api/` entry in
-      the service-worker caches.
 - [ ] `ghcr.io` images build and push from each `deploy-<service>.yml`.
 - [ ] bunny.net apps and every named container exist; `BUNNY_*` Actions secrets set; frontend
       container has `BACKEND_HOST=localhost`; DNS points the hostnames at the bunny.net endpoints.
