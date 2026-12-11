@@ -1,6 +1,6 @@
 # CI pipeline notes
 
-Last updated: 2026-10-31. Source of truth is `.github/workflows/ci.yml`; this page records *why* it is shaped the way it is.
+Last updated: 2026-12-09. Source of truth is `.github/workflows/ci.yml`; this page records *why* it is shaped the way it is.
 
 ## Docs-only pull requests skip the heavy jobs
 
@@ -114,6 +114,15 @@ with `mode=max`: each image's build overwrote the shared cache index, so builds 
 and the orphaned blobs filled 10.4 GB of the repository's 10 GB Actions cache. That evicted the pnpm and uv caches CI
 relies on. The single-stage images now use `mode=min`, which stores the same layers for a single-stage build;
 `web.Dockerfile` is two-stage, so it keeps `mode=max` to cache its build stage.
+
+## The built index must work under the production CSP (PPS-307)
+
+nginx serves `script-src 'self'`, so an inline script in the built `index.html` never runs. Angular's
+critical-CSS inlining loads the global stylesheet as `media="print"` and switches it on with an inline
+script, so on hosted the global styles never applied on screen. Production builds turn the inlining
+off, and `web-unit-tests` checks the built index right after `ng build`
+(`scripts/ci/check_built_index.py`, with stdlib unit tests). The check fails on inline scripts, inline
+event handlers, and a missing or print-only global stylesheet.
 
 ## Frontend deployment and CDN purge
 

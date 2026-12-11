@@ -185,7 +185,7 @@ since the 2026-10-24 move; the old `PP` key is in brackets.
 | P-265 | PPS-292 | P-266 | PPS-300 | P-267 | PPS-301 |
 | P-271 | PPS-298 | P-272 | PPS-299 | P-273 | PPS-302 |
 | P-274 | PPS-303 | P-275 | PPS-304 | P-276 | PPS-305 |
-| P-277 | PPS-306 | P-278 | PPS-307 | | |
+| P-277 | PPS-306 | P-278 | PPS-307 | P-279 | PPS-308 |
 | P-160 | PPS-184 | P-161 | PPS-185 | P-162 | PPS-186 |
 | P-163 | PPS-187 | P-164 | PPS-188 | P-165 | PPS-189 |
 | P-166 | PPS-190 | P-167 | PPS-191 | P-168 | PPS-192 |
@@ -494,6 +494,7 @@ PR → CI → merge → link PR on the PPS task. Refs are in the GTM plan's curr
 | [ ] P-275 | — | A bare quote extracted live by Azure is not marked «printed without currency» (quote 0356590d, 2026-12-07), so P-271's restore never runs for it. The parser marks Azure-shaped data correctly; capture the raw Azure response (keys only on the bunny worker) and record it as a fixture. High | User + Orch | — | To Do (PPS-304) |
 | [ ] P-276 | — | Catalogue-limit wording: the import result says «successfully saved» when every row was refused; match review shows the limit at the page top, away from the button, and runs into «Reference ID». Low | — | — | To Do (PPS-305) |
 | [ ] P-277 | — | An archived quotation's lines stay in the Match Resolution queue and can still be resolved or turned into products. Medium | — | — | To Do (PPS-306) |
+| [ ] P-279 | — | Bring `docs/` up to date with `main` (owner, 2026-12-09): ADR notes for drifted decisions (extraction on Azure DI, analyst stub, Mailgun live, eval gate as built), and other stale docs. Low | Orch | — | In Review (PPS-308) |
 
 ### E — Pilot environment
 

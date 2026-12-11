@@ -21,9 +21,9 @@
 
 - [`architecture/README.md`](architecture/README.md) — Architecture index, including interactive diagrams of the system, auth and tenant isolation, and the main procurement flows.
 - [`architecture/tech-stack-blueprint.md`](architecture/tech-stack-blueprint.md) — Reusable blueprint for the Angular + FastAPI + Supabase + Bunny stack.
-- [`architecture/adrs.md`](architecture/adrs.md) — Architecture Decision Records ADR-001 to ADR-027 (stack and hosting, workers app, extraction fallback, logging, stage gates, analyst retrieval, RFQ dispatch and guardrails, pack quantities, VAT-inclusive quotes, match supersession, RFQ split groups, self-approval, approved-until-PO, RFQ lifecycle, platform-operator feedback access).
+- [`architecture/adrs.md`](architecture/adrs.md) — Architecture Decision Records ADR-001 to ADR-029 (stack and hosting, workers app, extraction fallback, logging, stage gates, analyst retrieval, RFQ dispatch and guardrails, pack quantities, VAT-inclusive quotes, match supersession, RFQ split groups, self-approval, approved-until-PO, RFQ lifecycle, platform-operator feedback access, linking a quote to its RFQ, savings recorded on PO submit).
 - [`architecture/engineering-spec.md`](architecture/engineering-spec.md) — Low-Level Design: service boundaries, API patterns, data layer, algorithms, state management, security model.
-- [`architecture/api-specification.md`](architecture/api-specification.md) — OpenAPI-style contract for the endpoints, specs `001`–`025`.
+- [`architecture/api-specification.md`](architecture/api-specification.md) — OpenAPI-style contract for the endpoints, specs `001`–`026`.
 - [`architecture/data-dictionary.md`](architecture/data-dictionary.md) — Field-level definitions for core entities.
 - [`roadmap/procurepilot_roadmap.md`](roadmap/procurepilot_roadmap.md) — Master roadmap: vision, phases, scope, architecture summary.
 - [`roadmap/procurepilot_roadmap_visual.html`](roadmap/procurepilot_roadmap_visual.html) — Interactive dashboard visualisation of the roadmap.

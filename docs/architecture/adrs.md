@@ -1,6 +1,9 @@
 # ProcurePilot — Architecture Decision Records (ADRs)
 
 > Key technical decisions and their rationale. Companion to the [Master Roadmap](../roadmap/procurepilot_roadmap.md) and [Tech Stack Blueprint](./tech-stack-blueprint.md).
+>
+> An ADR is never rewritten. When the code drifts from a decision, the ADR gets a dated **Note** (a fact
+> about what is true now) or **Amended** entry (a new decision). Last checked against `main`: 2026-12-09.
 
 ---
 
@@ -20,6 +23,9 @@
   cheaper than building it on 19 and porting it. Builders moved from `@angular-devkit/build-angular`
   (deprecated) to `@angular/build`; Karma stays. Every component with state carries
   `ChangeDetectionStrategy.Eager`, which keeps pre-22 behaviour under Angular 22's OnPush default.
+- **Note 2026-12-09:** the app is built from standalone components (no NgModules), with signals for
+  local state, so the «NgModule-based structure» consequence above no longer holds. Forms use Reactive
+  Forms validators.
 
 ## ADR-002 — Mobile Framework: Flutter
 
@@ -31,6 +37,11 @@
   - One mobile engineering hire instead of two native teams.
   - Mobile container in CI is build-only; the runtime artifact is an App Store / Play Store binary.
   - Shared domain contracts generated from the same OpenAPI spec as web.
+- **Note 2026-12-09:** shipped (auth with biometric unlock, requests, approvals, low-stock, delivery
+  confirmation, push registration). The Dart client (`core/api/mobile_api_client.dart`) is written by
+  hand against `specs/009-mobile-app-mvp/contracts/mobile.openapi.yaml`, not generated. There is no
+  store-binary CI job: `mobile-build-size-check` only gates build size, and push sends are still a stub
+  (no FCM/APNs credentials).
 
 ## ADR-003 — Database & Auth Platform: Supabase
 
@@ -55,6 +66,12 @@
   - Cost per document tracked; caching by document hash.
 - **Note 2026-11-19:** the decision stands; the default Bedrock model is now Claude Haiku 4.5
   (`BEDROCK_MODEL_ID` in `services/extraction-worker`), not Claude 3 Haiku.
+- **Note 2026-12-09:** hosted does not run Bedrock today. The only AWS key has been rejected since
+  2026-09-08 (`UnrecognizedClientException`), so every real extraction since then went to Azure DI
+  through the fallback (ADR-014). On 2026-12-07 the key was removed from the hosted extraction worker,
+  which now runs `EXTRACTION_PROVIDER_MODE=azure_di` (owner decision, PPS-284). The code default is still
+  `bedrock`. Bedrock stays the intended primary: switch back once a new key passes
+  `aws sts get-caller-identity` (runbook §7.5).
 
 ## ADR-005 — Container Hosting: bunny.net Magic Containers
 
@@ -70,6 +87,9 @@
   `deploy-extraction-worker`, `deploy-email-ingestion-worker`, `deploy-optimiser-worker`,
   `deploy-feedback-worker`, `docs-screenshots` and `mobile-build-size-check`. There is no mobile
   deploy workflow; `mobile-build-size-check` gates build size only.
+- **Note 2026-12-09:** `e2e-durations-refresh` (PPS-229) refits the E2E shard manifest weekly and opens a
+  PR. `deploy-frontend` waits until `/version.txt` serves the new build, then purges the bunny CDN
+  (PPS-78).
 
 ## ADR-006 — Reverse Proxy: Nginx
 
@@ -81,6 +101,12 @@
   - SPA fallback with `try_files`.
   - Security headers (CSP, HSTS, X-Frame-Options, X-Content-Type-Options).
   - Gzip and cache control for CSS/index.html.
+- **Note 2026-12-09:** `index.html`, `/version.txt` and `/assets/i18n/*.json` are served `no-store`, so
+  a new build or translation key is never hidden by a cache. The CSP is strict (`script-src 'self'`, no
+  inline script), and that has consequences for the build. Production builds don't inline critical CSS,
+  because Angular's loader for it is an inline script that the CSP blocks, which left the global
+  stylesheet print-only (PPS-307). CI checks the built `index.html` for anything the CSP would block
+  (`scripts/ci/check_built_index.py`).
 
 ## ADR-007 — Schema Migrations: Versioned SQL + Supabase CLI
 
@@ -120,6 +146,12 @@
 - **Consequences:**
   - Quality of AI outputs is measurable and enforced.
   - Dataset grows continuously from review-queue corrections.
+- **Note 2026-12-09:** not built as decided, because the data doesn't exist yet. CI runs
+  `ml/evals/product_matching/run_eval.py` as a smoke gate that must report
+  `not_validated_no_held_out_benchmark`. Calibration needs a labelled held-out set of 500+ confirmed
+  human match decisions (`specs/004-matching-normalisation/research.md` R5/R10), and hosted has a
+  handful. No precision gate blocks a merge yet. `ml/evals/quotation_extraction/` is a harness that is
+  not run in CI. The harness never reports a metric it can't measure.
 
 ## ADR-010 — Recorded exception: proceeding to Phase 2 without a passed G1 gate
 
@@ -196,6 +228,9 @@
   - Migrations are the single source of truth for schema.
   - No database container to build, version, or maintain in Docker Compose.
   - Development requires internet access (for hosted project) or the Supabase CLI (for local).
+- **Note 2026-12-09:** in practice, local development points at the hosted project and runs no local
+  Supabase stack (`docs/operations/local-dev.md`). A migration that is not merged yet is tried on a
+  throwaway Postgres. `supabase start` runs only in CI's E2E job.
 
 ## ADR-014 — Extraction Provider Fallback Chain
 
@@ -216,6 +251,12 @@
 - **Note 2026-11-19:** the fallback is no longer silent: the worker logs
   `bedrock failed, falling back to azure_di` at `warning` with the traceback. The stub provider is
   selected only by `EXTRACTION_PROVIDER_MODE=stub` (CI e2e) and is never a fallback.
+- **Amended 2026-12-07 (PPS-284):** a log line alone missed three months of fallbacks: a dead AWS key
+  sent every real extraction to Azure DI from 2026-09-08 unnoticed. A fallback now stores a fixed
+  reason code on the job (`extraction_job.fallback_reason`: the AWS error code, else the exception
+  class; a check constraint keeps it an identifier). The warning logs only that code, with no
+  traceback or message, which could quote the document. Runbook §7.5 has the read-only query. Hosted
+  runs `azure_di` directly until a working key exists (ADR-004 note).
 
 ## ADR-015 — Structured JSON Logging with Trace IDs and Secret Redaction
 
@@ -265,6 +306,12 @@
   - The feature provides retrieval-augmented question routing, not free generation.
   - The `IntentResult` Pydantic model enforces this at the boundary, ensuring no free text leaks through from the LLM.
   - Calculation and formatting logic inside `retrieval.py` guarantees replay-determinism (Constitution Principle II) and relies on explicit typed input objects passed by the caller.
+- **Note 2026-12-09:** hosted runs the offline keyword stub for intent (`ANALYST_INTENT_PROVIDER_MODE`
+  unset). The owner chose Bedrock with Claude Haiku 4.5, processed in the US (2026-12-06, PPS-275), and
+  #708 shipped the account-free default model id and a 503 when the model is unavailable. The switch
+  was reverted on 2026-12-07 because the only AWS key is dead (ADR-004 note). PPS-275 is blocked on a
+  working key (runbook §7.10). On the stub, entities such as supplier names and dates are not parsed,
+  and most Arabic questions are refused.
 
 ## ADR-018 — Reuse Mailgun for Outbound RFQ Dispatch
 
@@ -275,6 +322,14 @@
   - One email vendor for both inbound and outbound routing.
   - Reduced DNS and credentials management overhead.
   - Mailgun send failures must leave the RFQ recipient in a `draft` status, never silently marking it as `sent`.
+- **Note 2026-12-09:** both directions are live on hosted. Outbound uses `RFQ_MAILER_MODE=mailgun`. For
+  inbound, `INGESTION_EMAIL_PROVIDER=mailgun` is set and a catch-all route
+  posts to `/api/v1/webhooks/inbound-email` (`docs/quality/r4.3-release-evidence.md`, runbook §7.8).
+  The «not yet live» caveat above no longer applies; the code defaults are still `stub`. Since PPS-242
+  (2026-12-07), a domain-level Mailgun webhook posts Delivered and Permanent-fail events to
+  `/api/v1/webhooks/mailgun/events`, and RFQ recipients show «Delivered» or «Bounced». A bounced
+  recipient can't reply, so the guardrail stops waiting for it (ADR-019, PPS-244). The same mailer
+  sends RFQ reminders (ADR-026), digests and the feedback digest.
 
 ## ADR-019 — Evaluate RFQ Auto-Preparation Guardrails at Match-Decision Time
 
