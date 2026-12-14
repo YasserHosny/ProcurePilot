@@ -5246,7 +5246,7 @@
       "signIn": "Sign in"
     },
     "hero": {
-      "eyebrow": "For restaurant groups and multi-branch buyers in Egypt",
+      "eyebrow": "For multi-branch companies and purchasing teams in Egypt",
       "headline": "Every supplier price, traced to the quote it came from.",
       "lede": "ProcurePilot reads the quotations your suppliers send by email or upload, compares them pack for pack with delivery fees included, and recommends an offer with its scoring shown. A person on your team approves every purchase.",
       "requestAccess": "Request pilot access",
@@ -5257,7 +5257,7 @@
     },
     "workflow": {
       "title": "From a supplier's quote to a verified saving",
-      "intro": "Built for restaurant groups that buy the same staples from several suppliers.",
+      "intro": "Built for teams that buy the same items again and again from several suppliers.",
       "step1Title": "Quotes arrive",
       "step1Description": "Supplier PDFs and photos come in by email or upload. Every extracted line keeps a link to its page in the source document.",
       "step2Title": "Compare pack for pack",
@@ -5269,7 +5269,7 @@
     },
     "gallery": {
       "title": "Five screens from the working product",
-      "subtitle": "Real screens with synthetic data: the restaurant groups, suppliers and prices are made up for this demonstration.",
+      "subtitle": "Real screens with synthetic data: the companies, suppliers and prices are made up for this demonstration.",
       "previous": "Previous screen",
       "next": "Next screen",
       "counter": "Step {{n}} of 5",
