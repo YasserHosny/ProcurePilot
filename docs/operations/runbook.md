@@ -556,6 +556,38 @@ phrase, never the question or the reply:
 | `Bedrock converse failed: ValidationException` | `BEDROCK_MODEL_ID` names a profile this account can't use |
 | `Intent reply is not JSON` / `… does not match the intent schema` | The model answered out of format; a one-off is harmless, a run of them needs the prompt checked |
 
+### 7.11 Inviting a New Business (platform invitations, PPS-310)
+
+Sign-up is invitation-only (FR-033) and there is no invitation screen. A platform operator or the
+owner creates the invitation from an environment with the API's full env (the same required
+`Settings` as above, including `DATABASE_URL`), such as the backend or a worker container:
+
+```bash
+python -m procurepilot_api.workers.platform_invitation_cli create <email> [--days 7]
+python -m procurepilot_api.workers.platform_invitation_cli list [--all]
+python -m procurepilot_api.workers.platform_invitation_cli revoke <email>
+```
+
+1. **Create.** The command prints the token and a sign-up link
+   (`<WEB_PUBLIC_URL>/onboarding/signup?token=…`) **once**. Only the token's SHA-256 is stored, so
+   nobody can show it again. `--days` defaults to `PLATFORM_INVITATION_TTL_DAYS`; pass
+   `--base-url` when `WEB_PUBLIC_URL` is not set.
+2. **Send the link** to the owner yourself, on a channel you trust (the command sends nothing).
+   The link is a credential: it lets its holder create a workspace, but only with the invited
+   email, and only once.
+3. **The owner opens the link**: the sign-up page fills the invitation code from it. They enter
+   the business details, the same email and a password.
+4. **Lost link, wrong email or a change of mind.** `create <email> --replace` revokes the pending
+   invitation and issues a new link; `revoke <email>` just revokes. Revoking an email with nothing
+   pending is a no-op. `list` shows what can still be used; `list --all` adds spent, revoked and
+   expired ones. Neither prints a token or its hash.
+
+A second `create` for an email with a usable invitation is refused, so two people never hold a
+working link for the same business. Each create and revoke writes a `platform_invitation.created` /
+`platform_invitation.revoked` audit event (no workspace, actor = `--created-by` or the OS user); the
+token is never in the audit trail. Run outside the API's venv, put `packages/py-logging/src` on
+`PYTHONPATH` as well. `pnpm db:seed` still mints an invitation for local development only.
+
 ## 8. Logging & Diagnostics
 
 ### 8.1 Accessing Container Logs
