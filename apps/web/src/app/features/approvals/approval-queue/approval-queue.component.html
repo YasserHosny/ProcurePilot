@@ -252,7 +252,12 @@
               {{ 'approvals.columns.budgetStatus' | translate }}
             </th>
             <td mat-cell *matCellDef="let row" class="budget-cell">
-              @if (isGroupRow(row)) {
+              @if (isGroupRow(row) && sharedGroupBudget(row); as shared) {
+                <!-- One figure for the split: it is approved as one (PPS-294). -->
+                <div data-testid="group-budget-shared">
+                  <ng-container *ngTemplateOutlet="budgetBadgeTmpl; context: { $implicit: shared }"></ng-container>
+                </div>
+              } @else if (isGroupRow(row)) {
                 <div class="group-budget-container">
                   @for (req of row.requests; track req.id) {
                     <div class="group-budget-entry">

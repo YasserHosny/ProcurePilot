@@ -1017,6 +1017,24 @@ export class ApprovalQueueComponent implements OnInit {
     return item.kind === 'group';
   }
 
+  /**
+   * The request whose budget badge stands for the whole split, when every request of the split
+   * reports the same status and remaining figure (the API judges a split as one, PPS-294).
+   * Null when they differ, e.g. requests on different cost centres: then each is shown.
+   */
+  sharedGroupBudget(item: GroupQueueItem): PurchaseRequest | null {
+    const [first, ...rest] = item.requests;
+    if (!first) return null;
+    const key = (request: PurchaseRequest): string => JSON.stringify([
+      request.budget_status?.status ?? null,
+      request.budget_status?.exceeds ?? null,
+      request.budget_status?.remaining_amount?.amount ?? null,
+      request.budget_status?.remaining_amount?.currency ?? null,
+      request.budget_status?.reason_code ?? null,
+    ]);
+    return rest.every(request => key(request) === key(first)) ? first : null;
+  }
+
   getSplitGroupText(item: GroupQueueItem): string {
     // The RFQ as the buyer knows it (RFQ-000002); readers who cannot open the RFQ get no number.
     const reference = formatRfqReference(item.group.rfq_reference_number);
