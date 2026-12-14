@@ -20,6 +20,7 @@ claims register), `strategy/content-strategy.md` (pillars, draft), `config/chann
 | CD-03 | **Market: Egypt + Saudi Arabia** | Arabic and English. Company Arabic is Modern Standard Arabic (neutral across both markets, as on the website); dialects stay for ProcurePilot posts and video |
 | CD-05 | **LinkedIn first (2026-10-29).** X, Facebook and Instagram wait until the owner restarts them; the competitor-research merge with docs/gtm/competitor-profiles waits too | Profile kits stay as drafts; no new channel work until asked |
 | CD-06 | **B2B focus (B-1, 2026-11-02).** Measure conversations and meetings. LinkedIn plus direct outreach (WhatsApp, email, in person). Facebook only for posting in Arabic owner groups, when restarted | Replaces followers as the main measure. See `strategy/b2b-focus-2026-11.md` |
+| CD-07 | **Gulf foundation (2026-12-14): MD-24 to MD-26** in `ProcurePilot/planning/decisions.md`. Iron Systems is marketed as a software and AI solutions company with ProcurePilot as the lead offer; the Gulf first (mainly Saudi Arabia), then Egypt; LinkedIn, Instagram and Facebook | Replaces CD-03's market order and restarts Instagram and Facebook (CD-05). Foundation files: `strategy/gulf-foundation-2026-12/` |
 | CD-04 | **Channels: Iron Systems LinkedIn page, X (Twitter), Facebook, Instagram.** Not chosen: website articles, founder reshares of company posts | X added to `config/channels.yaml`. Facebook, Instagram and X accounts don't exist yet: Yasser creates them; profile kits are prepared (below) |
 
 ## Goal and measures

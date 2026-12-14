@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Gulf foundation (2026-12-14, approved by Yasser the same day): `strategy/gulf-foundation-2026-12/` holds the company-level brand, audience, channels and 4-week calendar (20 Dec 2026 to 14 Jan 2027), with ProcurePilot as the lead offer. Owner decisions MD-24 to MD-26 (software and AI solutions company; Gulf first, mainly Saudi Arabia, then Egypt; LinkedIn, Instagram and Facebook) in `ProcurePilot/planning/decisions.md`; `strategy/channel-strategy.md` and `strategy/company-marketing-plan.md` (CD-07) updated; D-14 (landing still says restaurants in Egypt) logged.
+
+- Archive (2026-12-14, Yasser: "don't delete just arrange"): superseded and unused material moved to `_archive/` under its original path, nothing deleted (`_archive/README.md` lists each item, the reason and the references updated). Moved: the unused website prompt, the LinkedIn texts v2 working file, LinkedIn page kit v1.1, demo video v2.3, the v1 draft renders of both campaigns, and the duplicate light demo videos from `research/_sources/` (local only). `campaigns/README.md` status board brought up to date.
+
 - WhatsApp kit (2026-11-13, Yasser): `whatsapp/` is now committed (messages, plan, roadmap, contacts, images, PDFs). The videos and `ProcurePilot-whatsapp-kit.zip` stay local only (`.gitignore`).
 
 - Team brief (2026-11-13): `ProcurePilot/team-brief/` holds a 10-page PDF on the ProcurePilot idea and product for the marketing team, in English and Arabic, built from the approved claims, positioning and campaign images.
@@ -12,7 +16,7 @@
 ## 2.1.0 · 2026-11-02
 
 - PR #326 merged into `main`. Marketing work now goes on the long-lived `marketing` branch, kept up to date with `main` (rule in `CLAUDE.md`).
-- B2B focus (G-15, PPS-153): `strategy/b2b-focus-2026-11.md` with decisions B-1 to B-6, the website session prompt `strategy/website/website-enhancement-prompt-2026-11.md`, and the outreach plan `ProcurePilot/planning/outreach-plan-2026-11.md` (draft).
+- B2B focus (G-15, PPS-153): `strategy/b2b-focus-2026-11.md` with decisions B-1 to B-6, the website session prompt `_archive/strategy/website/website-enhancement-prompt-2026-11.md` (not used; archived 2026-12-14), and the outreach plan `ProcurePilot/planning/outreach-plan-2026-11.md` (draft).
 - All 10 LinkedIn posts scheduled on the Iron Systems page (1 to 22 Nov, 10:00 Cairo), each ending with its website link.
 
 ## 2.0.0 · 2026-10-29
