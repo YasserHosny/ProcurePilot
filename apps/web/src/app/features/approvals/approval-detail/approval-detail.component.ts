@@ -9,6 +9,7 @@ import { ApiService } from '../../../core/api/api.service';
 import type { Branch, CostCentre, Money, Product, PurchaseRequest, PurchaseRequestLine } from '../../../core/api/models';
 import { FormatService } from '../../../core/format/format.service';
 import { RequestsApiService } from '../../requests/requests-api';
+import { formatRfqReference } from '../../rfq/rfq-api';
 import { OrganisationApiService } from '../../settings/organisation-api';
 
 import { buildApprovalTimeline } from './approval-timeline';
@@ -72,6 +73,8 @@ export class ApprovalDetailComponent {
   }
 
   retry(): void { this.reload.next(); }
+  /** RFQ-000002, or empty for a reader who cannot open the RFQ: never a UUID fragment. */
+  rfqReference(n: number | null | undefined): string { return formatRfqReference(n); }
   unavailable(): string { return this.translate.instant('approvals.detail.unavailable'); }
   requester(request: PurchaseRequest): string { return request.requester_name || request.requester_email || this.unavailable(); }
   assignee(request: PurchaseRequest): string { return request.approval_step?.assigned_name || request.approval_step?.assigned_email || this.unavailable(); }

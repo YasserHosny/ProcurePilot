@@ -1778,7 +1778,7 @@ Request:
   received quantity. Other rows, or calls without member context, return `null`.
 - Returns `200` with `items` of `PurchaseRequest`, nullable `next_cursor`, and optional `total`
   (the matching count across pages, when the query can compute it). Each request
-  carries `request_group` (spec 024): a `RequestGroupSummary` (`id`, `rfq_id`, `position`,
+  carries `request_group` (spec 024): a `RequestGroupSummary` (`id`, `rfq_id`, `rfq_reference_number`, `position`,
   `size`, `combined_total`, `best_single_total`, `saving`, `sibling_request_ids`) when the
   request belongs to an RFQ split, `null` for an ordinary request.
 

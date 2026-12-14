@@ -1267,7 +1267,7 @@ RESTRICTIVE SELECT-only policy adding the requester-always-sees-own clause to R2
 `source_rfq_response_id`, so a client can neither forge nor forget them); check
 `purchase_request_source_snapshot_complete` requires them null exactly when `source_rfq_response_id` is
 null (migration `20261029060000`). The API additionally exposes a computed `request_group` on each
-request (spec 024): a `RequestGroupSummary` (`id`, `rfq_id`, `position`, `size`,
+request (spec 024): a `RequestGroupSummary` (`id`, `rfq_id`, `rfq_reference_number`, `position`, `size`,
 `combined_total`, `best_single_total`, `saving`, `sibling_request_ids`) when the request
 belongs to a split group, `null` for an ordinary request.
 

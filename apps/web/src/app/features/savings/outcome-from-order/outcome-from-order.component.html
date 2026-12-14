@@ -96,7 +96,7 @@
                 />
               </mat-form-field>
               <mat-form-field appearance="outline" class="total-field" subscriptSizing="dynamic">
-                <mat-label>{{ 'savings.fromOrder.totalLabel' | translate: { currency: (edit.line.total_paid.currency | currencySymbol) } }}</mat-label>
+                <mat-label>{{ (hasTax(edit.line) ? 'savings.fromOrder.totalLabel' : 'savings.fromOrder.totalLabelNoTax') | translate: { currency: (edit.line.total_paid.currency | currencySymbol) } }}</mat-label>
                 <input
                   matInput
                   type="text"

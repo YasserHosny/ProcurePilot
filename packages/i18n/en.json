@@ -1313,7 +1313,8 @@
         "discount": "Discount",
         "delivery_fee": "Delivery fee",
         "suggested_currency": "Suggested currency",
-        "pack_details": "Pack details"
+        "pack_details": "Pack details",
+        "pack_text": "Pack as written"
       },
       "retryDialog": {
         "title": "Re-run extraction?",
@@ -1887,7 +1888,7 @@
     "title": "Basket Split",
     "subtitle": "Optimise purchasing across {{min}} to {{max}} suppliers for minimum total landed cost.",
     "readOnlyNotice": "You have view-only access. Workspace owners and buyers can configure and submit basket splits.",
-    "fromRfq": "From RFQ {{id}} (sent {{date}})",
+    "fromRfq": "From {{id}} (sent {{date}})",
     "rfqScope": "RFQ items & suppliers",
     "rfqSuppliers": "Suppliers",
     "rfqItems": "Requested items",
@@ -2358,6 +2359,7 @@
       "conversion": "{{packs}} × {{pack}} = {{quantity}} {{unit}}",
       "quantityLabel": "Quantity ({{unit}})",
       "totalLabel": "Total paid excl. tax ({{currency}})",
+      "totalLabelNoTax": "Total paid ({{currency}})",
       "unitPriceHint": "{{price}} per {{unit}}",
       "taxExcludedHint": "Excludes tax {{tax}}",
       "submit": "Save {{count}} outcomes",
@@ -2785,13 +2787,13 @@
       "siblingLabel": "{{position}} of {{size}} · {{supplier}}",
       "siblingPosition": "{{position}} of {{size}}",
       "readOnlyReason": "Part of a split: these requests are submitted and approved together",
-      "submitBoth": "Submits both requests of this split",
-      "submitAll": "Submits all {{count}} requests of this split",
-      "withdrawBoth": "Withdraws both requests of this split",
-      "withdrawAll": "Withdraws all {{count}} requests of this split",
-      "withdrawConfirmMessageBoth": "Withdraws both requests of this split? Any committed budget will be released.",
+      "submitBoth": "Submit both requests",
+      "submitAll": "Submit all {{count}} requests",
+      "withdrawBoth": "Withdraw both requests of this split",
+      "withdrawAll": "Withdraw all {{count}} requests of this split",
+      "withdrawConfirmMessageBoth": "Withdraw both requests of this split? Any committed budget will be released.",
       "withdrawConfirmTitle": "Withdraw this split?",
-      "withdrawConfirmMessageAll": "Withdraws all {{count}} requests of this split? Any committed budget will be released."
+      "withdrawConfirmMessageAll": "Withdraw all {{count}} requests of this split? Any committed budget will be released."
     },
     "partOfSplitError": "This request is part of a split. Please use the split action to submit, decide, or withdraw all requests together.",
     "details": {
@@ -2909,8 +2911,10 @@
       "cancelButton": "Cancel"
     },
     "splitGroup": {
-      "summary": "Split from RFQ {{short}} · {{requests}} · {{total}} · saves {{saving}}",
-      "summaryNoSaving": "Split from RFQ {{short}} · {{requests}} · {{total}}",
+      "summary": "Split from {{rfq}} · {{requests}} · {{total}} · saves {{saving}}",
+      "summaryNoSaving": "Split from {{rfq}} · {{requests}} · {{total}}",
+      "rfqNamed": "{{reference}}",
+      "rfqUnnamed": "an RFQ",
       "splitFromRfq": "Split from RFQ {{short}}",
       "saves": "saves {{saving}}",
       "loadingSiblings": "Loading the rest of this split…",
