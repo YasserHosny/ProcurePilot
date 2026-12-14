@@ -645,8 +645,12 @@ class RequestsService:
                         "select name from supplier where tenant_id = %s and id = %s",
                         (member.tenant_id, request_row["source_supplier_id"]),
                     ).fetchone()
+                    rfq_numbers = _rfq_reference_numbers_sql(
+                        conn, tenant_id=member.tenant_id, rfq_ids=[request_row["source_rfq_id"]]
+                    )
                     source_row = {
                         "rfq_id": request_row["source_rfq_id"],
+                        "rfq_reference_number": rfq_numbers.get(str(request_row["source_rfq_id"])),
                         "rfq_response_id": request_row["source_rfq_response_id"],
                         "quotation_id": request_row["source_quotation_id"],
                         "supplier_id": request_row["source_supplier_id"],
@@ -775,12 +779,14 @@ class RequestsService:
         quoted_prices = self._quoted_prices_batch(visible, lines_by_request)
 
         budgets = self._fetch_budget_rows(client)
-        spend_cache: dict[UUID, list[SpendRow]] = {}
+        spend_cache: dict[tuple[UUID, date], list[SpendRow]] = {}
 
         def committed_spend(budget: BudgetRow) -> list[SpendRow]:
-            if budget.id not in spend_cache:
-                spend_cache[budget.id] = self._fetch_committed_spend_rows(client, budget)
-            return spend_cache[budget.id]
+            if (budget.id, budget.period_start) not in spend_cache:
+                spend_cache[(budget.id, budget.period_start)] = self._fetch_committed_spend_rows(
+                    client, budget
+                )
+            return spend_cache[(budget.id, budget.period_start)]
 
         def budget_status_for(row: dict[str, object]) -> BudgetStatus | None:
             return _compute_request_budget_status(row, budgets, committed_spend)
@@ -1836,10 +1842,10 @@ class RequestsService:
             _budget_row(row)
             for row in conn.execute(f"select {BUDGET_COLUMNS} from budget").fetchall()
         ]
-        spend_cache: dict[UUID, list[SpendRow]] = {}
+        spend_cache: dict[tuple[UUID, date], list[SpendRow]] = {}
 
         def spend(budget: BudgetRow) -> list[SpendRow]:
-            if budget.id not in spend_cache:
+            if (budget.id, budget.period_start) not in spend_cache:
                 spend_rows = conn.execute(
                     "select * from purchase_request where "
                     "status=any(%s::purchase_request_status[]) "
@@ -1858,13 +1864,17 @@ class RequestsService:
                         budget.cost_centre_id,
                     ),
                 ).fetchall()
-                spend_cache[budget.id] = [
+                spend_cache[(budget.id, budget.period_start)] = [
                     _spend_row(row)
                     for row in spend_rows
                     if row["estimated_total_amount"] is not None
                 ]
-            return spend_cache[budget.id]
+            return spend_cache[(budget.id, budget.period_start)]
 
+        rfq_number = _rfq_reference_numbers_sql(
+            conn, tenant_id=member.tenant_id, rfq_ids=[group["rfq_id"]]
+        ).get(str(group["rfq_id"]))
+        group = {**group, "rfq_reference_number": rfq_number}
         summaries = _request_group_summaries(
             [
                 {
@@ -1884,6 +1894,9 @@ class RequestsService:
             source = (
                 RequestSource(
                     rfq_id=row["source_rfq_id"],
+                    rfq_reference_number=(
+                        rfq_number if row["source_rfq_id"] == group["rfq_id"] else None
+                    ),
                     rfq_response_id=row["source_rfq_response_id"],
                     quotation_id=row["source_quotation_id"],
                     supplier_id=row["source_supplier_id"],
@@ -3706,11 +3719,30 @@ class RequestsService:
             )
         except APIError as exc:
             raise ServiceUnavailableError(details={"dependency": "database"}) from exc
-        sources = self._fetch_sources_batch(client, rows)
+        # Only supplier names are needed from the sources here; the RFQ is looked up once, below.
+        sources = self._fetch_sources_batch(client, rows, with_rfq_numbers=False)
+        rfq_numbers = _rfq_reference_numbers(
+            client,
+            [
+                row["request_group"]["rfq_id"]
+                for row in rows
+                if isinstance(row.get("request_group"), dict)
+            ],
+        )
         return _request_group_summaries(
             [
                 {
                     **row,
+                    "request_group": (
+                        {
+                            **row["request_group"],
+                            "rfq_reference_number": rfq_numbers.get(
+                                str(row["request_group"]["rfq_id"])
+                            ),
+                        }
+                        if isinstance(row.get("request_group"), dict)
+                        else row.get("request_group")
+                    ),
                     "supplier_name": sources[str(row["id"])].supplier_name
                     if str(row["id"]) in sources
                     else None,
@@ -3734,9 +3766,13 @@ class RequestsService:
             return {}
         columns = ", ".join(f"g.{c}" for c in GROUP_TOTAL_COLUMNS.split(","))
         rows = conn.execute(
-            f"select pr.id, pr.request_group_id, pr.created_at, s.name as supplier_name, {columns} "
+            "select pr.id, pr.request_group_id, pr.created_at, s.name as supplier_name, "
+            f"{columns}, "
+            # RLS hides the RFQ from approvers and branch managers: the number is then null.
+            "r.reference_number as rfq_reference_number "
             "from purchase_request pr join purchase_request_group g "
             "on g.tenant_id = pr.tenant_id and g.id = pr.request_group_id "
+            "left join rfq r on r.tenant_id = g.tenant_id and r.id = g.rfq_id "
             "left join supplier s on s.tenant_id = pr.tenant_id and s.id = pr.source_supplier_id "
             "where pr.tenant_id = %s and pr.request_group_id = any(%s::uuid[])",
             (member.tenant_id, group_ids),
@@ -3747,6 +3783,7 @@ class RequestsService:
                     **row,
                     "request_group": {
                         "id": row["request_group_id"],
+                        "rfq_reference_number": row["rfq_reference_number"],
                         **{c: row[c] for c in GROUP_TOTAL_COLUMNS.split(",")},
                     },
                 }
@@ -3755,7 +3792,11 @@ class RequestsService:
         )
 
     def _fetch_sources_batch(
-        self, client: Client, request_rows: list[dict[str, object]]
+        self,
+        client: Client,
+        request_rows: list[dict[str, object]],
+        *,
+        with_rfq_numbers: bool = True,
     ) -> dict[str, RequestSource]:
         """RFQ, quotation and supplier per request prepared from an RFQ response (R1-H4).
 
@@ -3774,9 +3815,15 @@ class RequestsService:
             logger.warning("Request source supplier lookup failed", exc_info=True)
             suppliers = []
         supplier_names = {str(s["id"]): s.get("name") for s in suppliers}
+        rfq_numbers = (
+            _rfq_reference_numbers(client, [row["source_rfq_id"] for row in sourced])
+            if with_rfq_numbers
+            else {}
+        )
         return {
             str(row["id"]): RequestSource(
                 rfq_id=row["source_rfq_id"],
+                rfq_reference_number=rfq_numbers.get(str(row["source_rfq_id"])),
                 rfq_response_id=row["source_rfq_response_id"],
                 quotation_id=row["source_quotation_id"],
                 supplier_id=row["source_supplier_id"],
@@ -4015,6 +4062,47 @@ def _require_owner(member: CurrentMember) -> None:
         raise PermissionDeniedError(details={"reason": "owner_required"})
 
 
+def _rfq_reference_numbers(client: Client, rfq_ids: Sequence[object]) -> dict[str, int]:
+    """RFQ number per id, for naming the RFQ as the buyer knows it (RFQ-000002) instead of a UUID.
+
+    Best effort under the reader's own RLS: owners and buyers read the RFQ, approvers and branch
+    managers do not and get no number (PPS-297).
+    """
+    ids = sorted({str(rfq_id) for rfq_id in rfq_ids if rfq_id})
+    if not ids:
+        return {}
+    try:
+        rows = _rows(
+            client.table("rfq").select("id,reference_number").in_("id", ids).execute().data
+        )
+    except APIError:
+        logger.warning("RFQ reference number lookup failed", exc_info=True)
+        return {}
+    return {
+        str(row["id"]): int(str(row["reference_number"]))
+        for row in rows
+        if row.get("reference_number") is not None
+    }
+
+
+def _rfq_reference_numbers_sql(
+    conn: psycopg.Connection, *, tenant_id: object, rfq_ids: Sequence[object]
+) -> dict[str, int]:
+    """Same lookup on an open member transaction; an unreadable RFQ is simply absent."""
+    ids = sorted({str(rfq_id) for rfq_id in rfq_ids if rfq_id})
+    if not ids:
+        return {}
+    rows = conn.execute(
+        "select id, reference_number from rfq where tenant_id = %s and id = any(%s::uuid[])",
+        (tenant_id, ids),
+    ).fetchall()
+    return {
+        str(row["id"]): int(row["reference_number"])
+        for row in rows
+        if row["reference_number"] is not None
+    }
+
+
 def _request_group_summaries(
     rows: list[dict[str, object]],
 ) -> dict[str, RequestGroupSummary]:
@@ -4035,6 +4123,7 @@ def _request_group_summaries(
             summaries[str(row["id"])] = RequestGroupSummary(
                 id=group["id"],
                 rfq_id=group["rfq_id"],
+                rfq_reference_number=group.get("rfq_reference_number"),
                 position=position,
                 size=len(siblings),
                 combined_total=_money(

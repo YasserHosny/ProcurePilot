@@ -87,6 +87,7 @@ import { ApprovalsApiService } from '../approvals-api';
 import { ApprovalBulkPanelComponent, type BulkFailure } from './approval-bulk-panel.component';
 import { ApprovalBulkDialogComponent, type ApprovalBulkDialogData, type ApprovalBulkDialogResult } from './approval-bulk-dialog.component';
 import { BULK_SELECTION_LIMIT, bulkAttemptSignature, bulkFailureKey, selectionCurrencyTotals } from './bulk-selection';
+import { formatRfqReference } from '../../rfq/rfq-api';
 
 const I18N = 'approvals';
 const DEFAULT_SORT: PendingApprovalSort = 'submitted_desc';
@@ -1035,14 +1036,18 @@ export class ApprovalQueueComponent implements OnInit {
   }
 
   getSplitGroupText(item: GroupQueueItem): string {
-    const rfqShort = item.group.rfq_id ? item.group.rfq_id.slice(0, 8) : '';
+    // The RFQ as the buyer knows it (RFQ-000002); readers who cannot open the RFQ get no number.
+    const reference = formatRfqReference(item.group.rfq_reference_number);
+    const rfq = reference
+      ? this.translate.instant('approvals.splitGroup.rfqNamed', { reference })
+      : this.translate.instant('approvals.splitGroup.rfqUnnamed');
     const requestsStr = this.requestCountLabel(item.group.size);
     const totalStr = this.formatService.formatCurrencyAmount(item.group.combined_total);
 
     if (item.group.saving) {
       const savingStr = this.formatService.formatCurrencyAmount(item.group.saving);
       return this.translate.instant('approvals.splitGroup.summary', {
-        short: rfqShort,
+        rfq,
         requests: requestsStr,
         total: totalStr,
         saving: savingStr,
@@ -1050,7 +1055,7 @@ export class ApprovalQueueComponent implements OnInit {
     }
 
     return this.translate.instant('approvals.splitGroup.summaryNoSaving', {
-      short: rfqShort,
+      rfq,
       requests: requestsStr,
       total: totalStr,
     });

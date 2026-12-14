@@ -1313,7 +1313,8 @@
         "discount": "Discount",
         "delivery_fee": "Delivery fee",
         "suggested_currency": "Suggested currency",
-        "pack_details": "Pack details"
+        "pack_details": "Pack details",
+        "pack_text": "Pack as written"
       },
       "retryDialog": {
         "title": "Re-run extraction?",
@@ -1887,7 +1888,7 @@
     "title": "Basket Split",
     "subtitle": "Optimise purchasing across {{min}} to {{max}} suppliers for minimum total landed cost.",
     "readOnlyNotice": "You have view-only access. Workspace owners and buyers can configure and submit basket splits.",
-    "fromRfq": "From RFQ {{id}} (sent {{date}})",
+    "fromRfq": "From {{id}} (sent {{date}})",
     "rfqScope": "RFQ items & suppliers",
     "rfqSuppliers": "Suppliers",
     "rfqItems": "Requested items",
@@ -2358,6 +2359,7 @@
       "conversion": "{{packs}} × {{pack}} = {{quantity}} {{unit}}",
       "quantityLabel": "Quantity ({{unit}})",
       "totalLabel": "Total paid excl. tax ({{currency}})",
+      "totalLabelNoTax": "Total paid ({{currency}})",
       "unitPriceHint": "{{price}} per {{unit}}",
       "taxExcludedHint": "Excludes tax {{tax}}",
       "submit": "Save {{count}} outcomes",
@@ -2586,6 +2588,7 @@
         "periodLabel": "Period",
         "periodRequired": "Period is required.",
         "periodStartLabel": "Period Start",
+        "periodStartHint": "The budget repeats every period from this date.",
         "periodStartRequired": "Period start date is required.",
         "scopeLabel": "Scope",
         "scopeRequired": "Scope is required.",
@@ -2597,7 +2600,7 @@
         "submitButton": "Define Budget",
         "submittingButton": "Saving..."
       },
-      "overlapWarning": "A budget already exists for this scope during part of the selected period. Multiple budgets may legitimately coexist — review the overlap before saving.",
+      "overlapWarning": "A budget already exists for this scope during part of the selected period. Budgets repeat every period; a request is checked against the shortest period, then the newest start date. Review the overlap before saving.",
       "empty": "No budgets have been defined yet.",
       "createSuccess": "Budget defined successfully.",
       "genericError": "Unable to save the budget. Please try again."
@@ -2785,13 +2788,13 @@
       "siblingLabel": "{{position}} of {{size}} · {{supplier}}",
       "siblingPosition": "{{position}} of {{size}}",
       "readOnlyReason": "Part of a split: these requests are submitted and approved together",
-      "submitBoth": "Submits both requests of this split",
-      "submitAll": "Submits all {{count}} requests of this split",
-      "withdrawBoth": "Withdraws both requests of this split",
-      "withdrawAll": "Withdraws all {{count}} requests of this split",
-      "withdrawConfirmMessageBoth": "Withdraws both requests of this split? Any committed budget will be released.",
+      "submitBoth": "Submit both requests",
+      "submitAll": "Submit all {{count}} requests",
+      "withdrawBoth": "Withdraw both requests of this split",
+      "withdrawAll": "Withdraw all {{count}} requests of this split",
+      "withdrawConfirmMessageBoth": "Withdraw both requests of this split? Any committed budget will be released.",
       "withdrawConfirmTitle": "Withdraw this split?",
-      "withdrawConfirmMessageAll": "Withdraws all {{count}} requests of this split? Any committed budget will be released."
+      "withdrawConfirmMessageAll": "Withdraw all {{count}} requests of this split? Any committed budget will be released."
     },
     "partOfSplitError": "This request is part of a split. Please use the split action to submit, decide, or withdraw all requests together.",
     "details": {
@@ -2909,8 +2912,10 @@
       "cancelButton": "Cancel"
     },
     "splitGroup": {
-      "summary": "Split from RFQ {{short}} · {{requests}} · {{total}} · saves {{saving}}",
-      "summaryNoSaving": "Split from RFQ {{short}} · {{requests}} · {{total}}",
+      "summary": "Split from {{rfq}} · {{requests}} · {{total}} · saves {{saving}}",
+      "summaryNoSaving": "Split from {{rfq}} · {{requests}} · {{total}}",
+      "rfqNamed": "{{reference}}",
+      "rfqUnnamed": "an RFQ",
       "splitFromRfq": "Split from RFQ {{short}}",
       "saves": "saves {{saving}}",
       "loadingSiblings": "Loading the rest of this split…",
@@ -5246,7 +5251,7 @@
       "signIn": "Sign in"
     },
     "hero": {
-      "eyebrow": "For restaurant groups and multi-branch buyers in Egypt",
+      "eyebrow": "For multi-branch companies and purchasing teams in Egypt",
       "headline": "Every supplier price, traced to the quote it came from.",
       "lede": "ProcurePilot reads the quotations your suppliers send by email or upload, compares them pack for pack with delivery fees included, and recommends an offer with its scoring shown. A person on your team approves every purchase.",
       "requestAccess": "Request pilot access",
@@ -5257,7 +5262,7 @@
     },
     "workflow": {
       "title": "From a supplier's quote to a verified saving",
-      "intro": "Built for restaurant groups that buy the same staples from several suppliers.",
+      "intro": "Built for teams that buy the same items again and again from several suppliers.",
       "step1Title": "Quotes arrive",
       "step1Description": "Supplier PDFs and photos come in by email or upload. Every extracted line keeps a link to its page in the source document.",
       "step2Title": "Compare pack for pack",
@@ -5269,7 +5274,7 @@
     },
     "gallery": {
       "title": "Five screens from the working product",
-      "subtitle": "Real screens with synthetic data: the restaurant groups, suppliers and prices are made up for this demonstration.",
+      "subtitle": "Real screens with synthetic data: the companies, suppliers and prices are made up for this demonstration.",
       "previous": "Previous screen",
       "next": "Next screen",
       "counter": "Step {{n}} of 5",

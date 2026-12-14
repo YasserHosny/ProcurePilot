@@ -596,7 +596,7 @@ describe('RequestListComponent (T017)', () => {
       expect(marker?.textContent).toContain('Split 1 of 2');
     });
 
-    it('Withdraw on a grouped request calls withdrawGroup and says "Withdraws both requests of this split"', () => {
+    it('Withdraw on a grouped request calls withdrawGroup and says "Withdraw both requests of this split"', () => {
       requestsApi.listRequests.and.returnValue(of({ items: [groupedListRequest], next_cursor: null }));
       requestsApi.withdrawGroup.and.returnValue(of([groupedListRequest]));
       component.loadRequests();

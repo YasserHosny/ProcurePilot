@@ -20,6 +20,7 @@ import { I18nService } from '../../core/i18n';
 import { FeedbackWidgetComponent } from '../../features/feedback/feedback-widget/feedback-widget.component';
 import { BrandLogoComponent } from '../brand-logo/brand-logo.component';
 import { environment } from '../../../environments/environment';
+import { memberInitials } from '../../core/format/member-initials';
 
 export interface NavItem {
   route: string;
@@ -98,9 +99,8 @@ export class ShellComponent implements OnInit {
   readonly sidenavOpened = computed(() => !this.isMobile());
 
   readonly userInitials = computed<string>(() => {
-    const email = this.member()?.email;
-    if (!email) return 'U';
-    return email.substring(0, 2).toUpperCase();
+    const member = this.member();
+    return memberInitials(member?.display_name, member?.email);
   });
 
   private readonly storageKey = 'pp.sidebar.collapsed';

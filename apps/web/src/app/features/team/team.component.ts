@@ -19,6 +19,7 @@ import type { ApiError, Invitation, Member, Role } from '../../core/api/models';
 import { RoleDirective } from '../../core/auth/role.directive';
 import { SessionService } from '../../core/auth/session.service';
 import { FormatDatePipe } from '../../core/format';
+import { memberInitials } from '../../core/format/member-initials';
 import { CursorPager } from '../../layout/list-pager/cursor-pager';
 import { ListPagerComponent } from '../../layout/list-pager/list-pager.component';
 import {
@@ -58,6 +59,11 @@ import { InviteDialogComponent } from './invite-dialog/invite-dialog.component';
   styleUrl: './team.component.scss',
 })
 export class TeamComponent implements OnInit {
+  /** Avatar letters from the member's name, or from the email when they have none (PPS-296). */
+  initials(member: Member): string {
+    return memberInitials(member.display_name, member.email);
+  }
+
   private readonly api = inject(ApiService);
   private readonly session = inject(SessionService);
   private readonly dialog = inject(MatDialog);

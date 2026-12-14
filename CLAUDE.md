@@ -166,6 +166,8 @@ left open on purpose (below). For what shipped when, read `git log` and the PRs.
 - Feedback (`025`): platform operators read and triage feedback across workspaces through narrow RLS
   policies, never `service_role` (ADR-027). Grant them with
   `python -m procurepilot_api.workers.platform_operator_cli`; the token claim is a UI hint only.
+- A new business gets in by platform invitation: `python -m procurepilot_api.workers.platform_invitation_cli`
+  (create, list, revoke; runbook §7.11, PPS-310). The link is shown once; only its hash is stored.
 
 - Some `tasks.md` boxes stay open on purpose: `specs/018-forecasting-reorder/tasks.md` T011, T016,
   T019, T020, T024 (tests never written). Tick them only with that evidence. In `023`, T027 (recorded
