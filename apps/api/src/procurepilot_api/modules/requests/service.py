@@ -3716,7 +3716,8 @@ class RequestsService:
             )
         except APIError as exc:
             raise ServiceUnavailableError(details={"dependency": "database"}) from exc
-        sources = self._fetch_sources_batch(client, rows)
+        # Only supplier names are needed from the sources here; the RFQ is looked up once, below.
+        sources = self._fetch_sources_batch(client, rows, with_rfq_numbers=False)
         rfq_numbers = _rfq_reference_numbers(
             client,
             [
@@ -3788,7 +3789,11 @@ class RequestsService:
         )
 
     def _fetch_sources_batch(
-        self, client: Client, request_rows: list[dict[str, object]]
+        self,
+        client: Client,
+        request_rows: list[dict[str, object]],
+        *,
+        with_rfq_numbers: bool = True,
     ) -> dict[str, RequestSource]:
         """RFQ, quotation and supplier per request prepared from an RFQ response (R1-H4).
 
@@ -3807,7 +3812,11 @@ class RequestsService:
             logger.warning("Request source supplier lookup failed", exc_info=True)
             suppliers = []
         supplier_names = {str(s["id"]): s.get("name") for s in suppliers}
-        rfq_numbers = _rfq_reference_numbers(client, [row["source_rfq_id"] for row in sourced])
+        rfq_numbers = (
+            _rfq_reference_numbers(client, [row["source_rfq_id"] for row in sourced])
+            if with_rfq_numbers
+            else {}
+        )
         return {
             str(row["id"]): RequestSource(
                 rfq_id=row["source_rfq_id"],
