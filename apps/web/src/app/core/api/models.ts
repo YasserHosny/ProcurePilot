@@ -1599,6 +1599,8 @@ export interface ApprovalStep {
 /** Set when an RFQ auto-preparation guardrail, not a person, drafted the request. */
 export interface RequestSource {
   readonly rfq_id: string;
+  /** Absent when the reader cannot read the RFQ (approvers, branch managers). */
+  readonly rfq_reference_number?: number | null;
   readonly rfq_response_id: string;
   readonly quotation_id: string;
   readonly supplier_id: string;
@@ -1622,6 +1624,7 @@ export interface RequestGroupSibling {
 export interface RequestGroupSummary {
   readonly id: string;
   readonly rfq_id: string;
+  readonly rfq_reference_number?: number | null;
   readonly position: number;
   readonly size: number;
   readonly combined_total: Money;

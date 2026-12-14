@@ -101,6 +101,8 @@ class RequestSource(BaseModel):
     say which supplier and RFQ it is about (UX audit 2026-10-28, R1-H4)."""
 
     rfq_id: UUID
+    # None when the reader cannot read the RFQ (approvers, branch managers): show no number then.
+    rfq_reference_number: int | None = None
     rfq_response_id: UUID
     quotation_id: UUID
     supplier_id: UUID
@@ -116,6 +118,7 @@ class RequestGroupSibling(BaseModel):
 class RequestGroupSummary(BaseModel):
     id: UUID
     rfq_id: UUID
+    rfq_reference_number: int | None = None
     position: int
     size: int
     combined_total: Money

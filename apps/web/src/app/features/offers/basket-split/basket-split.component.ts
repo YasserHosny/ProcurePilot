@@ -29,7 +29,7 @@ import { FormatMoneyPipe } from '../../../core/format/money.pipe';
 import { unitLabel } from '../../../core/format/unit-label';
 import { CursorPager } from '../../../layout/list-pager/cursor-pager';
 import { ListPagerComponent } from '../../../layout/list-pager/list-pager.component';
-import { RfqApi, type RfqDetail } from '../../rfq/rfq-api';
+import { RfqApi, formatRfqReference, type RfqDetail } from '../../rfq/rfq-api';
 import type {
   BasketItemRequest,
   BasketOptimiseRequest,
@@ -196,7 +196,10 @@ export class BasketSplitComponent implements OnInit {
 
   readonly isWriter = computed<boolean>(() => this.session.hasRole('owner', 'buyer'));
   readonly isRfqMode = computed<boolean>(() => Boolean(this.currentJob()?.rfq_id));
-  readonly rfqShortId = computed<string>(() => this.currentJob()?.rfq_id?.slice(0, 8) ?? '');
+  /** RFQ-000002 once the RFQ has loaded; the id fragment only as a fallback while it has not. */
+  readonly rfqShortId = computed<string>(() =>
+    formatRfqReference(this.rfqDetail()?.rfq.reference_number)
+    || `RFQ ${this.currentJob()?.rfq_id?.slice(0, 8) ?? ''}`);
   readonly rfqSentDate = computed<string>(() => {
     const detail = this.rfqDetail();
     return detail?.rfq.sent_at || detail?.rfq.created_at || '';
