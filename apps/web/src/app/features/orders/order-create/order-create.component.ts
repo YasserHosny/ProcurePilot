@@ -21,7 +21,7 @@ import { SessionService } from '../../../core/auth/session.service';
 import type { Branch, PurchaseRequest, PurchaseRequestLine } from '../../../core/api/models';
 import type { RequestAllocation } from '../orders-api';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
-import { catchError, forkJoin, of } from 'rxjs';
+import { EMPTY, Observable, catchError, expand, forkJoin, of } from 'rxjs';
 
 import { ApiService } from '../../../core/api/api.service';
 import type { Product, Supplier } from '../../../core/api/models';
@@ -146,7 +146,7 @@ export class OrderCreateComponent implements OnInit {
 
   /** Quantities are in packs when the line has a pack; say so, so they are not read as base units. */
   quantityLabelKey(line: FormGroup<OrderLineForm>): string {
-    return this.packHint(line) ? 'orders.create.quantityPacks' : 'orders.create.quantity';
+    return this.hasPack(line) ? 'orders.create.quantityPacks' : 'orders.create.quantity';
   }
 
   /** The currencies on offer: a quoted request fixes one; otherwise the usual ones plus the current value. */
@@ -192,6 +192,15 @@ export class OrderCreateComponent implements OnInit {
 
   packDescription(product: Product | undefined): string | null {
     return packLabel(product?.pack, product?.base_unit ?? '', this.translate, this.formatService).label;
+  }
+
+  /** A pack of one unit is still ordered in packs; only its "pack of N" hint is left out. */
+  private hasPack(line: FormGroup<OrderLineForm>): boolean {
+    const product = this.products().find(p => p.id === line.controls.workspace_product_id.value);
+    const requestLine = this.sourceRequest()?.lines.find(
+      candidate => candidate.id === line.controls.source_request_line_id.value,
+    );
+    return requestLine?.pack_base_quantity != null || product?.pack != null;
   }
 
   packHint(line: FormGroup<OrderLineForm>): string | null {
@@ -261,6 +270,26 @@ export class OrderCreateComponent implements OnInit {
     };
   }
 
+  private productPage(cursor?: string): Observable<{ items: Product[]; next_cursor: string | null }> {
+    return this.api.products({ status: 'all', limit: 100, ...(cursor ? { cursor } : {}) });
+  }
+
+  /**
+   * The rest of the catalogue after the first page, appended as it arrives: a request line's
+   * product can sit past the first 100, and the line picker must offer and show it (PPS-288).
+   * The form opens on the first page as before; a failed page keeps what has loaded.
+   */
+  private loadRemainingProducts(cursor: string | null | undefined): void {
+    if (!cursor) return;
+    this.productPage(cursor)
+      .pipe(
+        expand((res) => (res.next_cursor ? this.productPage(res.next_cursor) : EMPTY)),
+        takeUntilDestroyed(this.destroyRef),
+        catchError(() => EMPTY),
+      )
+      .subscribe((res) => this.products.update((loaded) => [...loaded, ...res.items]));
+  }
+
   ngOnInit(): void {
     const sourceRequestId = this.route.snapshot.queryParamMap.get('source_request_id');
     const editId = this.route.snapshot.paramMap.get('id');
@@ -271,7 +300,7 @@ export class OrderCreateComponent implements OnInit {
 
     forkJoin({
       suppliers: this.api.suppliers({ limit: 100 }).pipe(catchError(() => of({ items: [], next_cursor: null }))),
-      products: this.api.products({ status: 'all', limit: 100 }).pipe(catchError(() => of({ items: [], next_cursor: null }))),
+      products: this.productPage().pipe(catchError(() => of({ items: [] as Product[], next_cursor: null }))),
       branches: this.organisationApi.listBranches({ limit: 100 }).pipe(catchError(() => of({ items: [], next_cursor: null }))),
       request: sourceRequestId ? this.requestsApi.getRequest(sourceRequestId).pipe(catchError(() => of(null))) : of(null),
       allocations: sourceRequestId ? this.ordersApi.getAllocations(sourceRequestId).pipe(catchError(() => of(null))) : of(null),
@@ -298,6 +327,7 @@ export class OrderCreateComponent implements OnInit {
       }
       this.suppliers.set(supplierItems);
       this.products.set(products.items);
+      this.loadRemainingProducts(products.next_cursor);
 
       if (!orderToEdit) {
         if (nextNumber?.order_number && !this.form.controls.order_number.value) {

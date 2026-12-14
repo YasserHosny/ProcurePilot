@@ -22,11 +22,13 @@ import { MatMenuModule } from '@angular/material/menu';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 
-import { formatRfqReference, RfqActionKeys, RfqApi, RfqRecipient, RfqSummary } from '../rfq-api';
+import { formatRfqReference, recipientDisplayStatus, RfqActionKeys, RfqApi, RfqRecipient, RfqSummary } from '../rfq-api';
 import { FormatDatePipe } from '../../../core/format/date.pipe';
 import { FormatService } from '../../../core/format/format.service';
 import { parseIsoDateLocal } from '../../../core/format/iso-date';
 import { RoleDirective } from '../../../core/auth/role.directive';
+import { REPLY_CAPTURE_OFF_WARNING, RfqReplyCapture } from '../reply-capture';
+import { rfqItemsLabel } from '../rfq-items';
 import { CatalogueConfirmDialogComponent } from '../../catalogue/confirm-dialog/confirm-dialog.component';
 import { ApiService } from '../../../core/api/api.service';
 import { SessionService } from '../../../core/auth/session.service';
@@ -47,6 +49,8 @@ export interface RecipientsCacheEntry {
   loading: boolean;
   error: boolean;
   recipients?: RfqRecipient[];
+  /** Reloading recipients already shown, so a delivery status that arrived since appears. */
+  refreshing?: boolean;
 }
 
 export const RFQ_STATUS_FILTERS = [
@@ -103,11 +107,15 @@ export function parseSearch(value: string | null | undefined): string {
 })
 export class HistoryComponent implements OnInit {
   readonly formatRfqReference = formatRfqReference;
+  readonly recipientDisplayStatus = recipientDisplayStatus;
   private readonly actionKeys = new RfqActionKeys();
   private readonly rfqApi = inject(RfqApi);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
   private readonly dialog = inject(MatDialog);
+  private readonly replyCapture = inject(RfqReplyCapture);
+  // Set while the email-settings check runs, so a second click can't open a second send dialog.
+  private openingSendConfirm = false;
   private readonly snackBar = inject(MatSnackBar);
   private readonly translate = inject(TranslateService);
   private readonly api = inject(ApiService);
@@ -127,9 +135,9 @@ export class HistoryComponent implements OnInit {
       return ['reference', 'status', 'neededBy', 'actions'];
     }
     if (this.isBelow1200()) {
-      return ['reference', 'status', 'neededBy', 'sentAt', 'actions'];
+      return ['reference', 'items', 'status', 'neededBy', 'sentAt', 'actions'];
     }
-    return ['reference', 'status', 'neededBy', 'sentAt', 'recipients', 'responses', 'actions'];
+    return ['reference', 'items', 'status', 'neededBy', 'sentAt', 'recipients', 'responses', 'actions'];
   });
 
   readonly showCountsInMenu = computed(() => this.isBelow1200());
@@ -150,6 +158,9 @@ export class HistoryComponent implements OnInit {
   readonly hasActiveFilters = computed(() => !!this.searchText().trim() || this.statusFilter() !== null);
   private listGeneration = 0;
   readonly recipientsCache = signal<Record<string, RecipientsCacheEntry>>({});
+  // The latest recipients request per RFQ: an older reply (success or failure) is dropped.
+  private recipientsRequest = 0;
+  private readonly latestRecipientsRequest = new Map<string, number>();
 
   readonly openRecipientsId = signal<string | null>(null);
   private recipientsTrigger: HTMLButtonElement | null = null;
@@ -333,14 +344,29 @@ export class HistoryComponent implements OnInit {
     return this.translate.instant('rfq.history.showingRfqs', { count: formatted });
   }
 
+  /** «Basmati rice 10 kg +3 more», or empty when the list returned no summary. */
+  itemsLabel(rfq: RfqSummary): string {
+    const summary = rfq.item_summary;
+    return summary
+      ? rfqItemsLabel(summary.first_items[0], summary.item_count, this.translate, this.formatService)
+      : '';
+  }
+
   getRowAccessibleName(rfq: RfqSummary): string {
     const statusKey = `rfq.history.status_${rfq.status}`;
-    const statusText = this.translate.instant(statusKey);
+    let statusText = this.translate.instant(statusKey);
+    if (rfq.request_withdrawn) {
+      statusText = this.translate.instant('rfq.history.statusWithRequestWithdrawn', {
+        status: statusText,
+        withdrawn: this.translate.instant('rfq.history.requestWithdrawn'),
+      });
+    }
     const dateText = this.formatService.formatDate(rfq.needed_by_date);
-    return this.translate.instant('rfq.history.openRfqAriaLabel', {
-      status: statusText,
-      date: dateText,
-    });
+    const items = this.itemsLabel(rfq);
+    return this.translate.instant(
+      items ? 'rfq.history.openRfqWithItemsAriaLabel' : 'rfq.history.openRfqAriaLabel',
+      { items, status: statusText, date: dateText },
+    );
   }
 
   getRecipientsAriaLabel(count: number): string {
@@ -367,28 +393,37 @@ export class HistoryComponent implements OnInit {
     return this.translate.instant('rfq.history.responsesAriaLabelFallback', { count: rawCount });
   }
 
+  /** Loads an RFQ's recipients; reopening refreshes them while still showing the last list. */
   loadRecipients(rfqId: string): void {
     const existing = this.recipientsCache()[rfqId];
-    if (existing?.loading || existing?.recipients) {
+    if (existing?.loading || existing?.refreshing) {
       return;
     }
+    const shown = existing?.recipients;
+    const request = ++this.recipientsRequest;
+    this.latestRecipientsRequest.set(rfqId, request);
+    const isLatest = () => this.latestRecipientsRequest.get(rfqId) === request;
 
     this.recipientsCache.update((cache) => ({
       ...cache,
-      [rfqId]: { loading: true, error: false },
+      [rfqId]: shown
+        ? { loading: false, error: false, recipients: shown, refreshing: true }
+        : { loading: true, error: false },
     }));
 
     this.rfqApi.getRfq(rfqId).subscribe({
       next: (detail) => {
+        if (!isLatest()) return;
         this.recipientsCache.update((cache) => ({
           ...cache,
           [rfqId]: { loading: false, error: false, recipients: detail.recipients },
         }));
       },
       error: () => {
+        if (!isLatest()) return;
         this.recipientsCache.update((cache) => ({
           ...cache,
-          [rfqId]: { loading: false, error: true },
+          [rfqId]: shown ? { loading: false, error: false, recipients: shown } : { loading: false, error: true },
         }));
       },
     });
@@ -463,24 +498,9 @@ export class HistoryComponent implements OnInit {
 
   onRowClick(rfq: RfqSummary, event?: Event): void {
     event?.stopPropagation();
-    if (rfq.status === 'draft') {
-      this.router.navigate(this.isCreator(rfq)
-        ? ['/rfq', rfq.id, 'edit'] : ['/rfq', rfq.id]);
-    } else if (rfq.status === 'converted') {
-      const ids = rfq.converted_purchase_request_ids;
-      if (ids && ids.length > 1) {
-        this.router.navigate(['/rfq', rfq.id]);
-      } else {
-        const singleId = ids && ids.length === 1 ? ids[0] : rfq.converted_purchase_request_id;
-        if (singleId) {
-          this.router.navigate(['/requests', singleId]);
-        } else {
-          this.router.navigate(['/rfq', rfq.id]);
-        }
-      }
-    } else {
-      this.router.navigate(['/rfq', rfq.id]);
-    }
+    // A converted row opens the RFQ too (PPS-249); RFQ Details links to its request(s).
+    this.router.navigate(rfq.status === 'draft' && this.isCreator(rfq)
+      ? ['/rfq', rfq.id, 'edit'] : ['/rfq', rfq.id]);
   }
 
   onEditDraft(rfq: RfqSummary, event?: Event): void {
@@ -514,24 +534,32 @@ export class HistoryComponent implements OnInit {
     }
 
     const formattedDate = this.formatService.formatDate(rfq.needed_by_date);
-    const dialogRef = this.dialog.open(CatalogueConfirmDialogComponent, {
-      width: '440px',
-      data: {
-        titleKey: 'rfq.history.confirmSendTitle',
-        messageKey: 'rfq.history.confirmSendMessage',
-        messageParams: { count: rfq.recipient_count, date: formattedDate },
-        date: formattedDate,
-        confirmKey: 'rfq.history.confirmSendButton',
-        cancelKey: 'rfq.history.cancelSendButton',
-        isDestructive: false,
-      },
-    });
+    if (this.openingSendConfirm) return;
+    this.openingSendConfirm = true;
+    this.replyCapture
+      .isOff()
+      .pipe(finalize(() => (this.openingSendConfirm = false)))
+      .subscribe((replyCaptureOff) => {
+        const dialogRef = this.dialog.open(CatalogueConfirmDialogComponent, {
+          width: '440px',
+          data: {
+            titleKey: 'rfq.history.confirmSendTitle',
+            messageKey: 'rfq.history.confirmSendMessage',
+            messageParams: { count: rfq.recipient_count, date: formattedDate },
+            date: formattedDate,
+            confirmKey: 'rfq.history.confirmSendButton',
+            cancelKey: 'rfq.history.cancelSendButton',
+            isDestructive: false,
+            warningKey: replyCaptureOff ? REPLY_CAPTURE_OFF_WARNING : undefined,
+          },
+        });
 
-    dialogRef.afterClosed().subscribe((confirmed: boolean | undefined) => {
-      if (confirmed) {
-        this.sendRfq(rfq);
-      }
-    });
+        dialogRef.afterClosed().subscribe((confirmed: boolean | undefined) => {
+          if (confirmed) {
+            this.sendRfq(rfq);
+          }
+        });
+      });
   }
 
   private readonly sendingIds = new Set<string>();

@@ -76,10 +76,11 @@ def test_workspace_event_without_token_goes_over_database_url(recorder: _Recorde
     assert params[2] == str(event.tenant_id)
 
 
-def test_workspace_event_with_token_uses_the_callers_claim(recorder: _Recorder) -> None:
+def test_workspace_event_with_token_still_goes_over_database_url(recorder: _Recorder) -> None:
+    """The Data API cannot record a workspace event (PPS-279); the caller's token is not used."""
     AuditWriter().record(_event(tenant=True), bearer_token="jwt")
-    assert recorder.sql == []
-    assert recorder.rpc_calls and recorder.rpc_calls[0][0] == "jwt"
+    assert recorder.rpc_calls == []
+    assert len(recorder.sql) == 1
 
 
 def test_pre_authentication_event_stays_on_the_anon_client(recorder: _Recorder) -> None:

@@ -27,13 +27,27 @@ def build_rfq_split_request(
     member: CurrentMember,
     rfq_id: UUID,
 ) -> tuple[AdvancedBasketOptimiseRequest, dict[str, object]]:
+    return rfq_split_inputs(conn, tenant_id=member.tenant_id, rfq_id=rfq_id)
+
+
+def rfq_split_inputs(
+    conn: psycopg.Connection,
+    *,
+    tenant_id: UUID,
+    rfq_id: UUID,
+) -> tuple[AdvancedBasketOptimiseRequest, dict[str, object]]:
+    """The split's basket and its replies, or the error «Split between suppliers» would answer.
+
+    The guardrail's split hold (PPS-148) reads the same eligibility, so it never holds for a split
+    the endpoint would refuse.
+    """
     from procurepilot_api.modules.rfq import service as rfq_service
 
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             f"select {rfq_service._EFFECTIVE_STATUS_SQL} as status from rfq r "
             "where r.id = %s and r.tenant_id = %s",
-            (rfq_id, member.tenant_id),
+            (rfq_id, tenant_id),
         )
         row = cur.fetchone()
         if row is None:
@@ -62,7 +76,7 @@ def build_rfq_split_request(
             group by r.id, q.id, rec.supplier_id
             order by r.created_at, r.id
             """,
-            (rfq_id, member.tenant_id),
+            (rfq_id, tenant_id),
         )
         replies = cur.fetchall()
         active = [
@@ -105,7 +119,7 @@ def build_rfq_split_request(
             where rl.rfq_id = %s and rl.tenant_id = %s
             order by rl.position, rl.created_at, rl.id
             """,
-            (rfq_id, member.tenant_id),
+            (rfq_id, tenant_id),
         )
         lines = cur.fetchall()
     if any(line["base_quantity"] is None for line in lines):

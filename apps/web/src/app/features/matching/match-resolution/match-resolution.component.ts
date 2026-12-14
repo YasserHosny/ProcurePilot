@@ -854,6 +854,17 @@ export class MatchResolutionComponent implements OnInit {
       this.errorTraceId.set(apiError?.trace_id ?? null);
 
       if (err.status === 409) {
+        const details = apiError?.details as { reason?: string; used?: number; limit?: number } | undefined;
+        if (details?.reason === 'plan_limit_reached') {
+          // PPS-299: «create product» past the plan's catalogue cap, said as on the product form.
+          this.errorMessage.set(
+            this.translate.instant('catalogue.products.limit.message', {
+              used: details.used,
+              limit: details.limit,
+            }),
+          );
+          return;
+        }
         this.errorMessage.set(
           apiError?.message ??
             this.translate.instant('matching.resolution.errors.aliasConflict'),

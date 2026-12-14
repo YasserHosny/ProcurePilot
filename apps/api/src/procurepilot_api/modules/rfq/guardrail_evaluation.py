@@ -1,6 +1,6 @@
 """Read-only RFQ guardrail evaluation shared by the worker and response API."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 from typing import Any
@@ -11,12 +11,19 @@ import psycopg
 from procurepilot_api.modules.catalogue.normalisation import normalised_base_quantity
 from procurepilot_api.modules.requests.valuation import estimate_from_source_response
 from procurepilot_api.modules.rfq.guardrails import (
+    MIXED_CURRENCIES,
     AutoPreparationGuardrail,
     GuardrailCandidate,
     GuardrailCandidateLine,
     GuardrailDecision,
     GuardrailEvaluationInput,
+    SplitHold,
     evaluate_guardrail,
+    split_hold,
+)
+from procurepilot_api.modules.rfq.landed_costs import (
+    rfq_expired_response_ids,
+    rfq_landed_costs,
 )
 
 
@@ -30,6 +37,13 @@ class GuardrailEvaluationSnapshot:
     recent_average_price_by_product: dict[UUID, Decimal]
     decisions: dict[UUID, GuardrailDecision]
     responses_pending: bool
+    # PPS-244: suppliers the RFQ was emailed to who haven't replied, out of those who can reply.
+    # Until they all reply or the needed-by date passes, the guardrail waits.
+    awaiting_reply_count: int = 0
+    recipient_count: int = 0
+    awaiting_replies: bool = False
+    # PPS-148: guardrails that would have fired but hold, because a split is cheaper enough.
+    split_holds: dict[UUID, SplitHold] = field(default_factory=dict)
 
 
 def compute_guardrail_evaluation(
@@ -56,7 +70,7 @@ def compute_guardrail_evaluation(
         "select id, tenant_id, enabled, min_response_count, max_order_value_amount, "
         "max_order_value_currency, max_price_variance_pct, supplier_allowlist, "
         "category_allowlist, default_branch_id, default_cost_centre_id, created_by_membership_id, "
-        "created_at "
+        "created_at, split_hold_threshold_pct "
         "from auto_preparation_guardrail where tenant_id = %s and enabled = true",
         (tenant_id,),
     )
@@ -89,6 +103,7 @@ def compute_guardrail_evaluation(
     cur.execute(
         """
         select r.id as response_id, r.created_at as captured_at, rec.supplier_id,
+               rec.id as recipient_id,
                q.status as quotation_status, q.deleted_at as quotation_deleted_at,
                ql.id as ql_id, ql.quantity, ql.pack_count, ql.unit_size,
                ql.unit_price_amount, ql.unit_price_currency,
@@ -126,6 +141,30 @@ def compute_guardrail_evaluation(
         and not (state["status"] == "reviewed" and state["line_count"] == state["decision_count"])
         for state in response_state.values()
     )
+
+    # PPS-244: who can still reply. A failed send or a bounced email (PPS-242) can't be answered,
+    # so neither is awaited; a manually added supplier has replied by definition. Whether a
+    # supplier replied comes from the reply rows read above, not a second query: a reply committed
+    # in between would otherwise count as replied without being seen as pending review.
+    replied_recipient_ids = {row["recipient_id"] for row in rows}
+    cur.execute(
+        """
+        select rec.id, rec.status,
+               exists (select 1 from rfq_recipient_delivery_event e
+                       where e.tenant_id = rec.tenant_id and e.rfq_recipient_id = rec.id
+                         and e.event = 'bounced'
+                         and e.message_id = btrim(rec.outbound_message_id, '<> ')) as bounced
+        from rfq_recipient rec
+        where rec.tenant_id = %s and rec.rfq_id = %s and rec.status in ('sent', 'manual')
+        """,
+        (tenant_id, rfq_id),
+    )
+    reachable = [row for row in cur.fetchall() if not row["bounced"]]
+    recipient_count = len(reachable)
+    awaiting_reply_count = sum(
+        1 for row in reachable if row["status"] == "sent" and row["id"] not in replied_recipient_ids
+    )
+    awaiting_replies = awaiting_reply_count > 0 and date.today() <= rfq_row["needed_by_date"]
 
     cur.execute(
         "select workspace_product_id, quantity from rfq_line where tenant_id = %s and rfq_id = %s",
@@ -220,7 +259,19 @@ def compute_guardrail_evaluation(
                 ),
                 Decimal("0"),
             )
+            # The currency preparation would use, not the first line's: prices in two currencies
+            # can't be summed or prepared (mixed_currencies), so the reply matches no guardrail.
+            currencies = {
+                estimate.unit_price_currency
+                for estimate in estimates.values()
+                if estimate.unit_price_amount is not None and estimate.unit_price_currency
+            }
+            if len(currencies) == 1:
+                candidate["currency"] = currencies.pop()
+            elif len(currencies) > 1:
+                candidate["currency"] = MIXED_CURRENCIES
 
+    expired_response_ids = rfq_expired_response_ids(cur, tenant_id=tenant_id, rfq_id=rfq_id)
     candidates = [
         GuardrailCandidate(
             rfq_response_id=item["rfq_response_id"],
@@ -236,6 +287,7 @@ def compute_guardrail_evaluation(
             matched_lines=item["matched_lines"],
             captured_at=item["captured_at"],
             response_state=item["response_state"],
+            quote_expired=item["rfq_response_id"] in expired_response_ids,
         )
         for item in candidates_by_id.values()
     ]
@@ -270,7 +322,8 @@ def compute_guardrail_evaluation(
             baseline[row["matched_workspace_product_id"]] = row["avg_price"]
 
     decisions: dict[UUID, GuardrailDecision] = {}
-    if not responses_pending:
+    split_holds: dict[UUID, SplitHold] = {}
+    if not responses_pending and not awaiting_replies:
         for guardrail in guardrails:
             decisions[guardrail.id] = evaluate_guardrail(
                 GuardrailEvaluationInput(
@@ -281,6 +334,21 @@ def compute_guardrail_evaluation(
                     recent_average_price_by_product=baseline,
                 )
             )
+        # Two guardrails firing are ambiguous and neither prepares; holding one of them would leave
+        # the other firing alone, so the hold applies only to a single fire.
+        if sum(decision.fired for decision in decisions.values()) == 1:
+            split_holds = _split_holds(
+                cur,
+                tenant_id=tenant_id,
+                rfq_id=rfq_id,
+                guardrails=guardrails,
+                decisions=decisions,
+                product_ids=set(requested_quantity_by_product),
+            )
+            for guardrail_id in split_holds:
+                decisions[guardrail_id] = GuardrailDecision(
+                    fired=False, reason="split_cheaper", winning_response_id=None
+                )
 
     return GuardrailEvaluationSnapshot(
         rfq_status=rfq_status,
@@ -291,4 +359,57 @@ def compute_guardrail_evaluation(
         recent_average_price_by_product=baseline,
         decisions=decisions,
         responses_pending=responses_pending,
+        awaiting_reply_count=awaiting_reply_count,
+        recipient_count=recipient_count,
+        awaiting_replies=awaiting_replies,
+        split_holds=split_holds,
     )
+
+
+def _split_holds(
+    cur: psycopg.Cursor[Any],
+    *,
+    tenant_id: UUID,
+    rfq_id: UUID,
+    guardrails: list[AutoPreparationGuardrail],
+    decisions: dict[UUID, GuardrailDecision],
+    product_ids: set[UUID],
+) -> dict[UUID, SplitHold]:
+    """PPS-148: the guardrails about to fire that hold, because a split is cheaper enough.
+
+    The split is priced over the replies «Split between suppliers» would use (one per supplier,
+    the latest reviewed), and only when it would accept them: two suppliers or more, one currency.
+    Landed costs come from the same query RFQ Responses shows.
+    """
+    from procurepilot_api.errors import AppError
+    from procurepilot_api.modules.offers.rfq_split import rfq_split_inputs
+
+    try:
+        _payload, split = rfq_split_inputs(cur.connection, tenant_id=tenant_id, rfq_id=rfq_id)
+    except AppError:
+        return {}
+    split_response_ids = {UUID(str(response_id)) for response_id in split["rfq_response_ids"]}
+    landed, terms = rfq_landed_costs(cur, tenant_id=tenant_id, rfq_id=rfq_id)
+    landed_by_response = {
+        response_id: {
+            cost.workspace_product_id: (cost.total_amount, cost.total_currency) for cost in costs
+        }
+        for response_id, costs in landed.items()
+        if response_id in split_response_ids
+    }
+    terms_apply = any(terms.get(response_id, False) for response_id in split_response_ids)
+    holds: dict[UUID, SplitHold] = {}
+    for guardrail in guardrails:
+        decision = decisions.get(guardrail.id)
+        if decision is None or not decision.fired or decision.winning_response_id is None:
+            continue
+        hold = split_hold(
+            threshold_pct=guardrail.split_hold_threshold_pct,
+            winner_response_id=decision.winning_response_id,
+            landed_by_response=landed_by_response,
+            product_ids=product_ids,
+            terms_apply=terms_apply,
+        )
+        if hold is not None:
+            holds[guardrail.id] = hold
+    return holds

@@ -9,7 +9,7 @@ const LINES = P.rfqLines;
   const b = await chromium.connectOverCDP('http://127.0.0.1:9333');
   const page = b.contexts()[0].pages().find((p) => p.url().startsWith('https://procurepilot.iron-sys.com'));
   const call = (m, path, body, key) => page.evaluate(async ([m, url, bd, k]) => {
-    const h = { Authorization: 'Bearer ' + localStorage.getItem('pp.access_token'), 'Content-Type': 'application/json' }; if (k) h['Idempotency-Key'] = k;
+    const h = { Authorization: 'Bearer ' + (localStorage.getItem('pp.access_token') ?? JSON.parse(localStorage.getItem('pp.session') || '{}').access_token), 'Content-Type': 'application/json' }; if (k) h['Idempotency-Key'] = k;
     const r = await fetch(url, { method: m, headers: h, body: bd ? JSON.stringify(bd) : undefined }); const t = await r.text(); let j; try { j = JSON.parse(t); } catch { j = t; } return { status: r.status, body: j };
   }, [m, 'https://procurepilot.iron-sys.com/api/v1' + path, body, key]);
   const me = (await call('GET', '/me')).body; if (me.tenant.name !== P.tenant) throw new Error('wrong workspace ' + me.tenant.name);

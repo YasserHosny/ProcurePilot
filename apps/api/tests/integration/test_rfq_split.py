@@ -463,3 +463,31 @@ def test_archived_supplier_reply_is_left_out(
             "eligible": 1,
             "unmatched_quotation_ids": [],
         }
+
+
+def test_a_linked_reply_is_priced_in_the_split_like_an_emailed_one(
+    monkeypatch: pytest.MonkeyPatch, queue: list[dict[str, object]]
+) -> None:
+    """Spec 026 US2 (T023): الذهبي's reply was a WhatsApp photo a member linked to the RFQ."""
+    from procurepilot_optimiser_worker.repository import load_advanced_optimisation_input
+    from procurepilot_optimiser_worker.solver import solve_advanced_basket
+
+    with round1_rfq() as fixture:
+        with psycopg.connect(TEST_DATABASE_URL or "", prepare_threshold=None) as conn:
+            conn.execute(
+                "update rfq_response set source = 'member_link', linked_by_membership_id = %s "
+                "where id = %s",
+                (fixture.workspace.membership_id, fixture.response_ids[0]),
+            )
+        _authenticate(monkeypatch, fixture)
+        response = _post(fixture)
+        assert response.status_code == 202, response.text
+        snapshot = queue[0]["request_snapshot"]["rfq"]
+        assert set(snapshot["rfq_response_ids"]) == set(map(str, fixture.response_ids))
+        with psycopg.connect(TEST_DATABASE_URL or "", prepare_threshold=None) as conn:
+            data = load_advanced_optimisation_input(
+                conn, job_id=UUID(response.json()["id"]), tenant_id=fixture.workspace.tenant_id
+            )
+        assert Decimal(
+            solve_advanced_basket(input_payload=data).total_landed_cost.amount
+        ) == Decimal("4063.00")

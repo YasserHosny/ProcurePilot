@@ -32,18 +32,33 @@ class DummyRouteComponent {}
 describe('ShellComponent account menu', () => {
   let fixture: ComponentFixture<ShellComponent>;
   const tenant = signal<{ name: string } | null>(null);
+  const member = signal<{ email: string; role: string; display_name?: string }>({ email: 'buyer@example.test', role: 'buyer' });
   const userRole = signal('buyer');
+  const superseded = signal(false);
+  const signedOutElsewhere = signal(false);
+  // A plain value, not a signal: the real session reads it from localStorage, which isn't reactive.
+  let switchedElsewhere: string | null = null;
+  let workspaceItems: { tenant_id: string; name: string; role: string; is_active: boolean }[] = [];
 
   beforeEach(async () => {
     tenant.set(null);
+    member.set({ email: 'buyer@example.test', role: 'buyer' });
     userRole.set('buyer');
+    superseded.set(false);
+    signedOutElsewhere.set(false);
+    switchedElsewhere = null;
+    workspaceItems = [];
     localStorage.removeItem('pp.sidebar.collapsed');
 
     const session = {
-      currentMember: signal({ email: 'buyer@example.test', role: 'buyer' }),
+      currentMember: member,
       tenant,
       role: userRole,
-      workspaces: () => of({ items: [] }),
+      superseded,
+      signedOutElsewhere,
+      signedOut: signal(false),
+      workspaces: () => of({ items: workspaceItems }),
+      workspaceSwitchedElsewhere: () => switchedElsewhere,
       logout: jasmine.createSpy('logout'),
     };
     const i18n = {
@@ -75,6 +90,71 @@ describe('ShellComponent account menu', () => {
 
   afterEach(() => {
     localStorage.removeItem('pp.sidebar.collapsed');
+  });
+
+  // PPS-269: another tab signed in as someone else, or switched workspace.
+  describe('session taken over in another tab', () => {
+    const banner = () =>
+      (fixture.nativeElement as HTMLElement).querySelector('[data-testid="session-superseded"]');
+
+    it('shows no notice while this tab is the session', () => {
+      expect(banner()).toBeNull();
+    });
+
+    it('locks the page with a notice and a Reload button', () => {
+      superseded.set(true);
+      fixture.detectChanges();
+
+      expect(banner()?.getAttribute('role')).toBe('alert');
+      expect(banner()?.textContent).toContain(
+        'This browser was signed in again, by someone else or by you, or switched to another workspace, in another tab.',
+      );
+      expect(banner()?.querySelector('button')?.textContent?.trim()).toBe('Reload');
+      expect(
+        (fixture.nativeElement as HTMLElement).querySelector('#main-content')?.hasAttribute('inert'),
+      ).toBeTrue();
+    });
+
+    // PPS-292: the active workspace is per person, so a switch in another tab follows here too.
+    it('names the workspace the same person switched to in another tab, with a button to open it', () => {
+      workspaceItems = [
+        { tenant_id: 't-rawaq', name: 'مطاعم رواق', role: 'owner', is_active: false },
+        { tenant_id: 't-qamar', name: 'Qamar Circuits', role: 'owner', is_active: true },
+      ];
+      fixture.componentInstance.loadWorkspaces();
+      switchedElsewhere = 't-qamar';
+      superseded.set(true);
+      fixture.detectChanges();
+
+      expect(banner()?.textContent).toContain('You switched to Qamar Circuits in another tab.');
+      expect(banner()?.querySelector('button')?.textContent?.trim()).toBe('Open Qamar Circuits');
+
+      // A second switch in the other tab: the banner follows what reload will open.
+      switchedElsewhere = 't-rawaq';
+      fixture.detectChanges();
+
+      expect(banner()?.querySelector('button')?.textContent?.trim()).toBe('Open مطاعم رواق');
+    });
+
+    it('says so when this browser was signed out in another tab', () => {
+      superseded.set(true);
+      signedOutElsewhere.set(true);
+      fixture.detectChanges();
+
+      expect(banner()?.textContent).toContain('You signed out in another tab of this browser.');
+    });
+  });
+
+  it('says in the workspace menu that a switch changes the workspace in every tab (PPS-292)', () => {
+    const switcher = (fixture.nativeElement as HTMLElement).querySelector(
+      '.workspace-switcher-btn',
+    ) as HTMLButtonElement;
+    switcher.click();
+    fixture.detectChanges();
+
+    expect(document.querySelector('.workspace-switch-note')?.textContent).toContain(
+      'Switching changes your workspace in every tab and on your other devices.',
+    );
   });
 
   describe('platform feedback nav entry', () => {
@@ -159,6 +239,14 @@ describe('ShellComponent account menu', () => {
       expect(visible).toBe('BU');
       expect(button.getAttribute('aria-label')).toContain(visible);
       expect(button.getAttribute('aria-label')).toContain('account options');
+    });
+
+    it('takes the avatar initials from the member name, not the email (PPS-296)', () => {
+      member.set({ email: 'ya@example.test', role: 'owner', display_name: 'Karim Adel' });
+      fixture.detectChanges();
+
+      expect(query('.account-avatar').textContent!.trim()).toBe('KA');
+      expect(query('.account-btn').getAttribute('aria-label')).toContain('KA');
     });
 
     it('names the workspace switcher after the workspace it shows', () => {
@@ -576,6 +664,9 @@ describe('ShellComponent nested route landmarks (PPS-162 / H2)', () => {
       currentMember: signal({ email: 'buyer@example.test', role: 'buyer' }),
       tenant: signal(null),
       role: signal('buyer'),
+      superseded: signal(false),
+      signedOutElsewhere: signal(false),
+      signedOut: signal(false),
       workspaces: () => of({ items: [] }),
       logout: jasmine.createSpy('logout'),
       hasRole: () => true,

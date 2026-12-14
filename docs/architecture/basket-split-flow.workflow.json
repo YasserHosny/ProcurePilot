@@ -10,7 +10,7 @@
       "url": "https://github.com/YasserHosny/ProcurePilot.git",
       "provider": "github",
       "link_mode": "web",
-      "revision": "73deb00ca5fcda9551ab9607481bc3ad6d096667"
+      "revision": "6b176fba16b2b63f90797cac2ace5491f41d6d89"
     },
     "legend": {
       "entries": {
@@ -42,7 +42,7 @@
     },
     {
       "id": "api",
-      "label": "API (offers module)"
+      "label": "API (offers + RFQ)"
     },
     {
       "id": "worker",
@@ -50,91 +50,122 @@
     },
     {
       "id": "fail",
-      "label": "Skips + failures",
+      "label": "Refusals + failures",
       "variant": "exception"
     }
   ],
   "mainPath": [
-    "optimise",
-    "validate",
+    "rfqsplit",
+    "rfqgate",
     "enqueue",
     "claim",
     "solve",
-    "completed"
+    "completed",
+    "prepare",
+    "group"
   ],
   "nodes": [
     {
-      "id": "optimise",
+      "id": "rfqsplit",
       "lane": "web",
       "col": 0,
       "type": "frontend",
+      "label": "Split RFQ",
+      "sublabel": "POST /rfq/{id}/split",
+      "sources": [
+        {
+          "path": "apps/api/src/procurepilot_api/modules/rfq/router.py",
+          "line": 308,
+          "end_line": 327,
+          "label": "202 Accepted + job"
+        },
+        {
+          "path": "apps/api/src/procurepilot_api/modules/offers/rfq_split.py",
+          "line": 136,
+          "end_line": 152,
+          "label": "start_rfq_split"
+        }
+      ]
+    },
+    {
+      "id": "optimise",
+      "lane": "web",
+      "col": 1,
+      "type": "frontend",
       "label": "Optimise basket",
       "sublabel": "POST /baskets/optimise",
+      "tag": "standalone, no RFQ",
       "sources": [
         {
           "path": "apps/api/src/procurepilot_api/modules/offers/router.py",
-          "line": 158,
-          "end_line": 179,
+          "line": 161,
+          "end_line": 182,
           "label": "202 Accepted + job"
         }
       ]
     },
     {
-      "id": "validate",
+      "id": "rfqgate",
       "lane": "api",
-      "col": 1,
-      "type": "backend",
-      "label": "Validate + snapshot",
-      "sublabel": "suppliers, products, terms",
-      "tag": "no duplicate active job",
+      "col": 0,
+      "type": "security",
+      "label": "Lock RFQ + price",
+      "sublabel": "reviewed replies only",
+      "tag": "pack → base units",
       "sources": [
         {
           "path": "apps/api/src/procurepilot_api/modules/offers/basket_service.py",
-          "line": 83,
-          "end_line": 111,
-          "label": "idempotency + checks"
+          "line": 63,
+          "end_line": 72,
+          "label": "rfq-prepare lock"
         },
         {
-          "path": "apps/api/src/procurepilot_api/modules/offers/basket_service.py",
-          "line": 195,
-          "end_line": 208,
-          "label": "expire stuck jobs first"
+          "path": "apps/api/src/procurepilot_api/modules/offers/rfq_split.py",
+          "line": 25,
+          "end_line": 95,
+          "label": "status + eligible replies"
+        },
+        {
+          "path": "apps/api/src/procurepilot_api/modules/offers/rfq_split.py",
+          "line": 96,
+          "end_line": 133,
+          "label": "pack to base + RFQ snapshot"
         }
       ]
     },
     {
       "id": "enqueue",
       "lane": "api",
-      "col": 2,
+      "col": 1,
       "type": "messagebus",
-      "label": "Queue job",
+      "label": "Create + queue job",
       "sublabel": "basket_split_job · RQ",
-      "tag": "after commit",
+      "tag": "queue after commit",
       "sources": [
         {
           "path": "apps/api/src/procurepilot_api/modules/offers/basket_service.py",
-          "line": 46,
-          "end_line": 68,
+          "line": 134,
+          "end_line": 147,
+          "label": "expire stuck, validate, snapshot"
+        },
+        {
+          "path": "apps/api/src/procurepilot_api/modules/offers/basket_service.py",
+          "line": 148,
+          "end_line": 209,
+          "label": "insert queued row + RFQ audit"
+        },
+        {
+          "path": "apps/api/src/procurepilot_api/modules/offers/basket_service.py",
+          "line": 76,
+          "end_line": 86,
           "label": "enqueue after commit"
-        },
-        {
-          "path": "apps/api/src/procurepilot_api/modules/offers/basket_service.py",
-          "line": 112,
-          "end_line": 135,
-          "label": "insert queued row"
-        },
-        {
-          "path": "apps/api/src/procurepilot_api/modules/offers/basket_service.py",
-          "line": 518,
-          "end_line": 549,
-          "label": "payload + attempt token"
         }
       ]
     },
     {
       "id": "claim",
       "lane": "worker",
-      "col": 2,
+      "col": 1,
       "type": "backend",
       "label": "Claim attempt",
       "sublabel": "queued → running",
@@ -148,8 +179,8 @@
         },
         {
           "path": "services/optimiser/src/procurepilot_optimiser_worker/repository.py",
-          "line": 267,
-          "end_line": 287,
+          "line": 286,
+          "end_line": 306,
           "label": "mark_running"
         }
       ]
@@ -157,11 +188,11 @@
     {
       "id": "solve",
       "lane": "worker",
-      "col": 3,
+      "col": 2,
       "type": "backend",
       "label": "CP-SAT solve",
       "sublabel": "two-supplier or advanced",
-      "tag": "OR-Tools",
+      "tag": "RFQ: its quotes only",
       "sources": [
         {
           "path": "services/optimiser/src/procurepilot_optimiser_worker/worker.py",
@@ -170,26 +201,27 @@
           "label": "pick solver by request kind"
         },
         {
-          "path": "services/optimiser/src/procurepilot_optimiser_worker/solver.py",
-          "line": 38,
-          "end_line": 60,
-          "label": "solve_two_supplier_split"
+          "path": "services/optimiser/src/procurepilot_optimiser_worker/repository.py",
+          "line": 164,
+          "end_line": 224,
+          "label": "current offers, RFQ quotes only"
         },
         {
-          "path": "services/optimiser/src/procurepilot_optimiser_worker/solver.py",
-          "line": 111,
-          "end_line": 140,
-          "label": "solve_advanced_basket"
+          "path": "services/optimiser/src/procurepilot_optimiser_worker/repository.py",
+          "line": 503,
+          "end_line": 511,
+          "label": "price_quotation_ids"
         }
       ]
     },
     {
       "id": "completed",
       "lane": "worker",
-      "col": 4,
+      "col": 3,
       "type": "database",
       "label": "Completed",
       "sublabel": "split + baselines saved",
+      "tag": "valid to first expiry",
       "sources": [
         {
           "path": "services/optimiser/src/procurepilot_optimiser_worker/worker.py",
@@ -199,47 +231,60 @@
         },
         {
           "path": "services/optimiser/src/procurepilot_optimiser_worker/repository.py",
-          "line": 290,
-          "end_line": 305,
+          "line": 309,
+          "end_line": 322,
           "label": "mark_completed"
-        }
-      ]
-    },
-    {
-      "id": "stale",
-      "lane": "fail",
-      "col": 2,
-      "type": "external",
-      "label": "Stale delivery",
-      "sublabel": "attempt expired · skipped",
-      "sources": [
-        {
-          "path": "services/optimiser/src/procurepilot_optimiser_worker/worker.py",
-          "line": 33,
-          "end_line": 36,
-          "label": "claimed is None"
-        }
-      ]
-    },
-    {
-      "id": "failed",
-      "lane": "fail",
-      "col": 3,
-      "type": "security",
-      "label": "Solve failed",
-      "sublabel": "no offers / error",
-      "sources": [
-        {
-          "path": "services/optimiser/src/procurepilot_optimiser_worker/worker.py",
-          "line": 57,
-          "end_line": 74,
-          "label": "error codes"
         },
         {
-          "path": "services/optimiser/src/procurepilot_optimiser_worker/repository.py",
-          "line": 306,
-          "end_line": 325,
-          "label": "mark_failed"
+          "path": "services/optimiser/src/procurepilot_optimiser_worker/solver.py",
+          "line": 120,
+          "end_line": 123,
+          "label": "valid_until from offer expiry"
+        }
+      ]
+    },
+    {
+      "id": "prepare",
+      "lane": "web",
+      "col": 3,
+      "type": "frontend",
+      "label": "Prepare requests",
+      "sublabel": "POST …/prepare-requests",
+      "sources": [
+        {
+          "path": "apps/api/src/procurepilot_api/modules/offers/router.py",
+          "line": 386,
+          "end_line": 401,
+          "label": "prepare_split_requests"
+        }
+      ]
+    },
+    {
+      "id": "group",
+      "lane": "api",
+      "col": 4,
+      "type": "database",
+      "label": "One request group",
+      "sublabel": "a draft per supplier",
+      "tag": "all-or-nothing · RFQ lock",
+      "sources": [
+        {
+          "path": "apps/api/src/procurepilot_api/modules/offers/rfq_split.py",
+          "line": 215,
+          "end_line": 252,
+          "label": "RFQ lock + status re-check"
+        },
+        {
+          "path": "apps/api/src/procurepilot_api/modules/offers/rfq_split.py",
+          "line": 396,
+          "end_line": 424,
+          "label": "group, drafts, mark converted"
+        },
+        {
+          "path": "apps/api/src/procurepilot_api/modules/requests/service.py",
+          "line": 4718,
+          "end_line": 4827,
+          "label": "create_requests_for_group"
         }
       ]
     },
@@ -248,20 +293,26 @@
       "lane": "web",
       "col": 5,
       "type": "frontend",
-      "label": "Poll job",
-      "sublabel": "GET /baskets/{id}",
+      "label": "Poll + history",
+      "sublabel": "GET /baskets/{id} · /baskets",
       "sources": [
         {
           "path": "apps/api/src/procurepilot_api/modules/offers/router.py",
-          "line": 182,
-          "end_line": 188,
-          "label": "get_basket"
+          "line": 185,
+          "end_line": 201,
+          "label": "list_baskets + get_basket"
         },
         {
           "path": "apps/api/src/procurepilot_api/modules/offers/basket_service.py",
-          "line": 152,
-          "end_line": 163,
+          "line": 211,
+          "end_line": 222,
           "label": "get_job"
+        },
+        {
+          "path": "apps/api/src/procurepilot_api/modules/offers/basket_service.py",
+          "line": 224,
+          "end_line": 262,
+          "label": "list_jobs, newest first"
         }
       ]
     },
@@ -281,9 +332,104 @@
         },
         {
           "path": "apps/api/src/procurepilot_api/modules/offers/basket_service.py",
-          "line": 165,
-          "end_line": 176,
+          "line": 278,
+          "end_line": 289,
           "label": "_stale_code"
+        }
+      ]
+    },
+    {
+      "id": "rfqrefused",
+      "lane": "fail",
+      "col": 0,
+      "type": "security",
+      "label": "RFQ refused",
+      "sublabel": "cancelled · expired · converted",
+      "sources": [
+        {
+          "path": "apps/api/src/procurepilot_api/modules/offers/rfq_split.py",
+          "line": 38,
+          "end_line": 46,
+          "label": "rfq status errors"
+        },
+        {
+          "path": "apps/api/src/procurepilot_api/modules/offers/rfq_split.py",
+          "line": 85,
+          "end_line": 95,
+          "label": "not_enough_replies, mixed_currency"
+        },
+        {
+          "path": "apps/api/src/procurepilot_api/modules/offers/rfq_split.py",
+          "line": 111,
+          "end_line": 112,
+          "label": "pack_definition_required"
+        }
+      ]
+    },
+    {
+      "id": "stale",
+      "lane": "fail",
+      "col": 1,
+      "type": "external",
+      "label": "Stale delivery",
+      "sublabel": "attempt expired · skipped",
+      "sources": [
+        {
+          "path": "services/optimiser/src/procurepilot_optimiser_worker/worker.py",
+          "line": 33,
+          "end_line": 36,
+          "label": "claimed is None"
+        }
+      ]
+    },
+    {
+      "id": "failed",
+      "lane": "fail",
+      "col": 2,
+      "type": "security",
+      "label": "Solve failed",
+      "sublabel": "no offers / error",
+      "sources": [
+        {
+          "path": "services/optimiser/src/procurepilot_optimiser_worker/worker.py",
+          "line": 57,
+          "end_line": 74,
+          "label": "error codes"
+        },
+        {
+          "path": "services/optimiser/src/procurepilot_optimiser_worker/repository.py",
+          "line": 325,
+          "end_line": 342,
+          "label": "mark_failed"
+        }
+      ]
+    },
+    {
+      "id": "preprefused",
+      "lane": "fail",
+      "col": 4,
+      "type": "security",
+      "label": "Prepare refused",
+      "sublabel": "stale split · expired quote",
+      "tag": "nothing written",
+      "sources": [
+        {
+          "path": "apps/api/src/procurepilot_api/modules/offers/rfq_split.py",
+          "line": 236,
+          "end_line": 252,
+          "label": "converted, cancelled, expired"
+        },
+        {
+          "path": "apps/api/src/procurepilot_api/modules/offers/rfq_split.py",
+          "line": 305,
+          "end_line": 311,
+          "label": "split_stale"
+        },
+        {
+          "path": "apps/api/src/procurepilot_api/modules/offers/rfq_split.py",
+          "line": 330,
+          "end_line": 350,
+          "label": "expired_quotation_unconfirmed"
         }
       ]
     },
@@ -304,8 +450,8 @@
         },
         {
           "path": "apps/api/src/procurepilot_api/modules/offers/basket_service.py",
-          "line": 178,
-          "end_line": 193,
+          "line": 291,
+          "end_line": 306,
           "label": "_fail_stuck + cancel RQ"
         }
       ]
@@ -313,16 +459,31 @@
   ],
   "edges": [
     {
-      "id": "optimise-validate",
-      "from": "optimise",
-      "to": "validate",
+      "id": "rfqsplit-rfqgate",
+      "from": "rfqsplit",
+      "to": "rfqgate",
       "variant": "emphasis"
     },
     {
-      "id": "validate-enqueue",
-      "from": "validate",
+      "id": "rfqgate-enqueue",
+      "from": "rfqgate",
       "to": "enqueue",
+      "label": "RFQ snapshot",
       "variant": "emphasis"
+    },
+    {
+      "id": "optimise-enqueue",
+      "from": "optimise",
+      "to": "enqueue",
+      "variant": "default"
+    },
+    {
+      "id": "rfqgate-rfqrefused",
+      "from": "rfqgate",
+      "to": "rfqrefused",
+      "label": "409 / 422",
+      "variant": "security",
+      "role": "error"
     },
     {
       "id": "enqueue-claim",
@@ -361,10 +522,31 @@
       "role": "error"
     },
     {
+      "id": "completed-prepare",
+      "from": "completed",
+      "to": "prepare",
+      "label": "feasible RFQ split",
+      "variant": "emphasis"
+    },
+    {
+      "id": "prepare-group",
+      "from": "prepare",
+      "to": "group",
+      "variant": "emphasis"
+    },
+    {
+      "id": "group-preprefused",
+      "from": "group",
+      "to": "preprefused",
+      "label": "409 / 422",
+      "variant": "security",
+      "role": "error"
+    },
+    {
       "id": "poll-stalecheck",
       "from": "poll",
       "to": "stalecheck",
-      "label": "each poll",
+      "label": "each read",
       "variant": "default"
     },
     {
@@ -377,6 +559,15 @@
     }
   ],
   "cards": [
+    {
+      "dot": "violet",
+      "title": "RFQ-scoped split (spec 024, ADR-023)",
+      "items": [
+        "Priced only from that RFQ's reviewed, fully matched replies; RFQ pack quantities are converted to base units for the solver and back to whole packs for the drafts",
+        "Split and prepare both take the rfq-prepare advisory lock; prepare writes the group, its drafts and the RFQ conversion in one transaction",
+        "The request group is approved as one; a split older than its source prices is refused as split_stale"
+      ]
+    },
     {
       "dot": "cyan",
       "title": "Attempt fence",
@@ -392,7 +583,7 @@
       "items": [
         "Queued with no RQ worker on the queue past the stall window → optimiser_unavailable",
         "Queued or running past the expiry window → optimiser_timeout",
-        "A failed job is requeued when the same Idempotency-Key is retried"
+        "A failed job is requeued when the same Idempotency-Key is retried; an RFQ job re-checks its RFQ first"
       ]
     },
     {
@@ -400,8 +591,8 @@
       "title": "Solver output",
       "items": [
         "Cheapest allocation per item across the chosen suppliers, with single-supplier baselines",
-        "Advanced jobs add supplier terms, risk limits and excluded suppliers",
-        "Items without a usable offer are reported as infeasible"
+        "An advanced result is valid until its earliest price expires, or one day when none expires",
+        "GET /baskets lists earlier splits, newest first; jobs nobody is running show as failed"
       ]
     }
   ]

@@ -262,6 +262,31 @@ describe('CompareComponent (RFQ)', () => {
     expect(mockRfqApi.prepareRequest).not.toHaveBeenCalled();
   });
 
+  it('says how each reply arrived: by email, or uploaded by a member (spec 026)', () => {
+    const emailed = Object.assign({}, dummyResponses.items[0], { id: 'emailed', source: 'email_thread' as const });
+    const linked = Object.assign({}, dummyResponses.items[0], {
+      id: 'linked',
+      quotation_id: 'quote-linked',
+      source: 'member_link' as const,
+      linked_by_name: 'سارة العتيبي',
+    });
+    component.responses.set([emailed, linked]);
+    fixture.detectChanges();
+    const sources = Array.from(
+      (fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="response-source"]'),
+    ).map((el) => el.textContent?.trim());
+    expect(sources).toEqual(['rfq.compare.sourceEmail', 'rfq.compare.sourceUploaded']);
+  });
+
+  it('provides English and Arabic reply-source copy naming the member', () => {
+    for (const catalog of [enCatalog, arCatalog]) {
+      const compare = catalog.rfq.compare as Record<string, string>;
+      expect(compare['sourceEmail']).toBeTruthy();
+      expect(compare['sourceUploaded']).toContain('{{name}}');
+      expect(compare['sourceUploadedUnnamed']).toBeTruthy();
+    }
+  });
+
   it('provides English and Arabic refused response copy', () => {
     for (const catalog of [enCatalog, arCatalog]) {
       const compare = catalog.rfq.compare as Record<string, string>;
@@ -961,6 +986,67 @@ describe('CompareComponent (RFQ)', () => {
     expect(resp2Actions?.textContent).not.toContain('Choose a delivery branch first');
   });
 
+  it('says how many suppliers the guardrail is waiting for, and until when (PPS-244)', () => {
+    const translate = TestBed.inject(TranslateService);
+    const format = TestBed.inject(FormatService);
+    const waiting = {
+      ...dummyResponses.items[0],
+      guardrail_evaluations: [{
+        guardrail_id: 'g-1', fired: false, reason: 'awaiting_replies', awaiting_reply_count: 1, recipient_count: 2,
+      }],
+    };
+    for (const [lang, catalog] of [['en', enCatalog], ['ar', arCatalog]] as const) {
+      translate.setTranslation(lang, catalog, true);
+      translate.use(lang);
+      component.responses.set([waiting]);
+      fixture.detectChanges();
+      const text = (fixture.nativeElement as HTMLElement).querySelector('.outcome-reason')?.textContent?.trim();
+      expect(text).toBe(translate.instant('rfq.guardrails.reasons.awaiting_replies', {
+        awaiting: format.formatNumber(1),
+        total: format.formatNumber(2),
+        date: format.formatDate('2026-10-20'),
+      }));
+      expect(text).toContain(format.formatDate('2026-10-20'));
+    }
+  });
+
+  it('says a guardrail is held because a split saves more, with the saving (PPS-148)', () => {
+    const translate = TestBed.inject(TranslateService);
+    const format = TestBed.inject(FormatService);
+    const held = {
+      ...dummyResponses.items[0],
+      guardrail_evaluations: [{
+        guardrail_id: 'g-1', fired: false, reason: 'split_cheaper',
+        split_saving_amount: '123.00', split_saving_currency: 'SAR', split_saving_pct: '0.7235',
+      }],
+    };
+    for (const [lang, catalog] of [['en', enCatalog], ['ar', arCatalog]] as const) {
+      translate.setTranslation(lang, catalog, true);
+      translate.use(lang);
+      component.responses.set([held]);
+      fixture.detectChanges();
+      const params = {
+        saving: format.formatMoney({ amount: '123.00', currency: 'SAR' }),
+        percent: format.formatNumber(72.35, { maximumFractionDigits: 1 }),
+      };
+      const compiled = fixture.nativeElement as HTMLElement;
+      const text = compiled.querySelector('.outcome-reason')?.textContent?.trim();
+      expect(text).toBe(translate.instant('rfq.guardrails.reasons.split_cheaper', params));
+      expect(text).toContain(format.formatMoney({ amount: '123.00', currency: 'SAR' }));
+      expect(compiled.querySelector('[data-testid="split-hold-note"]')?.textContent?.trim())
+        .toBe(translate.instant('rfq.compare.splitHoldNote', params));
+    }
+  });
+
+  it('shows no split note when no guardrail is held for a split', () => {
+    component.responses.set([{
+      ...dummyResponses.items[0],
+      guardrail_evaluations: [{ guardrail_id: 'g-1', fired: false, reason: 'not_lowest_price' }],
+    }]);
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).querySelector('[data-testid="split-hold-note"]')).toBeNull();
+  });
+
   it('renders non-fired guardrail reason in muted style and fired reason in red', () => {
     const respWithEvaluations = {
       ...dummyResponses.items[0],
@@ -1453,6 +1539,51 @@ describe('CompareComponent (RFQ)', () => {
       const wafraRiceRow = cards[1].querySelectorAll('tbody tr')[2];
       expect(dahabiRiceRow.querySelector('[data-testid="lowest-line-price"]')).toBeNull();
       expect(wafraRiceRow.querySelector('[data-testid="lowest-line-price"]')).toBeNull();
+    });
+
+    // PPS-241: a reply whose quote has expired loses its landed costs; say so on its card.
+    it('notes an expired quote with its expiry date, in English and Arabic', () => {
+      const translate = TestBed.inject(TranslateService);
+      const formatService = TestBed.inject(FormatService);
+      const { respDahabi, respWafra, rfqLines } = createD8f7fb0cFixtures();
+      applyD8f7fb0cDetail(rfqLines);
+      const expired = { ...respDahabi, rfq_landed_costs: [], quote_expired: true, quote_expiry_date: '2026-11-10' };
+      component.responses.set([expired, respWafra]);
+      const noteIn = (index: number) =>
+        (fixture.nativeElement as HTMLElement).querySelectorAll('.response-card')[index]
+          .querySelector('[data-testid="quote-expired-note"] span');
+
+      for (const [lang, catalog] of [['en', enCatalog], ['ar', arCatalog]] as const) {
+        translate.setTranslation(lang, catalog, true);
+        translate.use(lang);
+        fixture.detectChanges();
+        const compare = catalog.rfq.compare as Record<string, string>;
+        // With one reply unpriced no line can be marked, so the note says that too.
+        const expected = `${compare['quoteExpired'].replace('{{date}}', formatService.formatDate('2026-11-10'))} ${compare['quoteExpiredNoMarks']}`;
+        expect(noteIn(0)?.textContent?.trim()).toBe(expected);
+        expect(noteIn(1)).toBeNull();
+      }
+      expect((fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="lowest-line-price"]').length).toBe(0);
+    });
+
+    it('notes an expired quote without a printed expiry date, and says no reply is marked only when none is', () => {
+      const translate = TestBed.inject(TranslateService);
+      translate.setTranslation('en', enCatalog, true);
+      translate.use('en');
+      const { respDahabi, respWafra, rfqLines } = createD8f7fb0cFixtures();
+      applyD8f7fb0cDetail(rfqLines);
+      const noteText = () => (fixture.nativeElement as HTMLElement)
+        .querySelector('[data-testid="quote-expired-note"] span')?.textContent?.trim();
+
+      component.responses.set([{ ...respDahabi, quote_expired: true, quote_expiry_date: null, rfq_landed_costs: [] }, respWafra]);
+      fixture.detectChanges();
+      expect(noteText()).toBe(`${enCatalog.rfq.compare.quoteExpiredUndated} ${enCatalog.rfq.compare.quoteExpiredNoMarks}`);
+
+      // Marks still shown (the lapsed product was re-priced elsewhere): the note does not claim otherwise.
+      component.responses.set([{ ...respDahabi, quote_expired: true, quote_expiry_date: null }, respWafra]);
+      fixture.detectChanges();
+      expect((fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="lowest-line-price"]').length).toBeGreaterThan(0);
+      expect(noteText()).toBe(enCatalog.rfq.compare.quoteExpiredUndated);
     });
 
     it('per-line minima: quoted quantity differences do not block marks; a pending line still does', () => {

@@ -25,8 +25,8 @@ import pytest
 
 from procurepilot_api.config import get_settings
 from procurepilot_api.deps import CurrentMember
-from procurepilot_api.errors import NotFoundError
-from procurepilot_api.modules.analyst.intent import FakeIntentProvider
+from procurepilot_api.errors import NotFoundError, ServiceUnavailableError
+from procurepilot_api.modules.analyst.intent import FakeIntentProvider, IntentProviderError
 from procurepilot_api.modules.analyst.service import AnalystService, get_analyst_service
 from procurepilot_api.modules.auth.jwt import MemberRole
 
@@ -815,3 +815,41 @@ def test_get_conversation_access_control() -> None:
     
     # mem3 is another member same tenant, but viewer role
     assert service.get_conversation(member=mem3, conversation_id=c1.id) is None
+
+
+class _UnavailableModel:
+    """Bedrock refusing the call: missing credentials, model access off (PPS-275)."""
+
+    method = "bedrock"
+    model_version = "unavailable"
+
+    def classify(self, **_kwargs: object) -> object:
+        raise IntentProviderError("Bedrock converse failed: AccessDeniedException")
+
+
+def test_an_unavailable_analyst_model_answers_service_unavailable_and_saves_no_turn(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with psycopg.connect(TEST_DATABASE_URL or "", prepare_threshold=None) as conn:
+        with conn.cursor() as cur:
+            tenant_id, user_id, membership_id = _seed_workspace_with_spend(cur)
+        conn.commit()
+
+    service = AnalystService(settings=get_settings(), intent_provider=_UnavailableModel())
+    with pytest.raises(ServiceUnavailableError) as raised:
+        service.ask(
+            member=_member(tenant_id, user_id, membership_id),
+            question_text="How much have we spent this month?",
+            idempotency_key=uuid4(),
+            bearer_token="unused-in-this-path",
+        )
+    assert raised.value.details == {"dependency": "analyst_model"}
+    logged = [r for r in caplog.records if r.getMessage() == "analyst model unavailable"]
+    assert [getattr(r, "reason", None) for r in logged] == [
+        "Bedrock converse failed: AccessDeniedException"
+    ]
+
+    with psycopg.connect(TEST_DATABASE_URL or "", prepare_threshold=None) as conn:
+        assert conn.execute(
+            "select count(*) from analyst_turn where tenant_id = %s", (tenant_id,)
+        ).fetchone() == (0,)

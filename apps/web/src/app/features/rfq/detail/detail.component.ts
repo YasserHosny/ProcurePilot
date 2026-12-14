@@ -14,10 +14,12 @@ import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 
-import { formatRfqReference, RfqActionKeys, RfqApi, RfqDetail, RfqRecipient, RfqReminderPreview } from '../rfq-api';
+import { formatRfqReference, recipientDisplayStatus, RfqActionKeys, RfqApi, RfqDetail, RfqRecipient, RfqReminderPreview } from '../rfq-api';
 import { FormatService } from '../../../core/format/format.service';
 import { ApiService } from '../../../core/api/api.service';
 import { SessionService } from '../../../core/auth/session.service';
+import { REPLY_CAPTURE_OFF_WARNING, RfqReplyCapture } from '../reply-capture';
+import { rfqItemsLabel } from '../rfq-items';
 import { CatalogueConfirmDialogComponent, ConfirmDialogData } from '../../catalogue/confirm-dialog/confirm-dialog.component';
 import { CompareComponent } from '../compare/compare.component';
 import { isDateInPast } from '../history/history.component';
@@ -69,6 +71,7 @@ const TAB_NAMES = ['details', 'items', 'recipients', 'responses'] as const;
 })
 export class DetailComponent implements OnInit {
   readonly formatRfqReference = formatRfqReference;
+  readonly recipientDisplayStatus = recipientDisplayStatus;
   private readonly actionKeys = new RfqActionKeys();
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
@@ -76,6 +79,9 @@ export class DetailComponent implements OnInit {
   private readonly api = inject(ApiService);
   private readonly session = inject(SessionService);
   private readonly dialog = inject(MatDialog);
+  private readonly replyCapture = inject(RfqReplyCapture);
+  // Set while the email-settings check runs, so a second click can't open a second send dialog.
+  private openingSendConfirm = false;
   private readonly snackBar = inject(MatSnackBar);
   private readonly translate = inject(TranslateService);
   private readonly formatService = inject(FormatService);
@@ -254,19 +260,22 @@ export class DetailComponent implements OnInit {
     return sentDates[0] ?? null;
   }
 
+  /** Names the RFQ by its items, as RFQ History does (PPS-248), else «RFQ». */
   breadcrumbText(): string {
     const detail = this.rfqDetail();
     if (!detail) return '';
+    const rfq = rfqItemsLabel(detail.lines[0]?.product_name, detail.lines.length, this.translate, this.formatService)
+      || this.translate.instant('rfq.detail.breadcrumbRfq');
     const sentAt = this.latestSentAt();
     if (sentAt) {
       const datePart = this.formatDate(sentAt);
       const timePart = this.formatTime(sentAt);
-      return this.translate.instant('rfq.detail.breadcrumbRfqSent', { date: datePart, time: timePart });
+      return this.translate.instant('rfq.detail.breadcrumbRfqSent', { rfq, date: datePart, time: timePart });
     }
     if (detail.rfq.status === 'cancelled') {
-      return this.translate.instant('rfq.detail.breadcrumbRfqCancelled');
+      return this.translate.instant('rfq.detail.breadcrumbRfqCancelled', { rfq });
     }
-    return this.translate.instant('rfq.detail.breadcrumbRfqDraft');
+    return this.translate.instant('rfq.detail.breadcrumbRfqDraft', { rfq });
   }
 
   formatQuantity(value: string | number): string {
@@ -361,7 +370,7 @@ export class DetailComponent implements OnInit {
     const rfqStatus = rfq?.status;
     const neededByDate = rfq?.needed_by_date;
 
-    if (recipient.status === 'draft' || recipient.status === 'failed') {
+    if (recipient.status === 'draft' || recipient.status === 'failed' || (recipient.status === 'manual' && responseCount === 0)) {
       return {
         status: 'not_delivered',
         icon: 'block',
@@ -371,7 +380,8 @@ export class DetailComponent implements OnInit {
       };
     }
 
-    if (recipient.status === 'sent' && responseCount > 0) {
+    // A supplier added by linking their quote (spec 026) always has that reply.
+    if ((recipient.status === 'sent' || recipient.status === 'manual') && responseCount > 0) {
       const formatted = this.formatService.formatNumber(responseCount);
       const label =
         responseCount > 1
@@ -487,7 +497,7 @@ export class DetailComponent implements OnInit {
 
   reminderBlockedText(recipient: RfqRecipient): string | null {
     const reason = recipient.remind_blocked_reason;
-    if (reason !== 'too_early' && reason !== 'cooldown' && reason !== 'limit_reached') {
+    if (reason !== 'too_early' && reason !== 'cooldown' && reason !== 'limit_reached' && reason !== 'bounced') {
       return null;
     }
     return this.translate.instant(this.reminderBlockedKeyFor(reason));
@@ -519,6 +529,7 @@ export class DetailComponent implements OnInit {
   }
 
   private openReminderPreview(id: string, recipient: RfqRecipient, preview: RfqReminderPreview): void {
+    if (!preview.allowed) this.markReminderBlocked(recipient, preview.blocked_reason);
     const blockedKey = this.reminderBlockedKeyFor(preview.blocked_reason);
     const data: ConfirmDialogData = {
       titleKey: 'rfq.detail.reminderPreviewTitle',
@@ -553,9 +564,17 @@ export class DetailComponent implements OnInit {
       },
       error: (err: unknown) => {
         this.actionKeys.onError(action, err);
+        if (err instanceof HttpErrorResponse && err.status === 422 && err.error?.details?.reason) {
+          this.markReminderBlocked(recipient, err.error.details.reason);
+        }
         this.showReminderMessage(this.reminderErrorKey(err));
       },
     });
+  }
+
+  /** The server refused a reminder (for example the email bounced since the page loaded): show it. */
+  private markReminderBlocked(recipient: RfqRecipient, reason: string | null | undefined): void {
+    this.applyRecipientUpdate({ ...recipient, can_remind: false, remind_blocked_reason: reason ?? null });
   }
 
   private applyRecipientUpdate(updated: RfqRecipient): void {
@@ -664,6 +683,7 @@ export class DetailComponent implements OnInit {
     switch (reason) {
       case 'rfq_not_open': return 'rfq.detail.reminderBlockedRfqNotOpen';
       case 'not_delivered': return 'rfq.detail.reminderBlockedNotDelivered';
+      case 'bounced': return 'rfq.detail.reminderBlockedBounced';
       case 'replied': return 'rfq.detail.reminderBlockedReplied';
       case 'too_early': return 'rfq.detail.reminderBlockedTooEarly';
       case 'cooldown': return 'rfq.detail.reminderBlockedCooldown';
@@ -742,62 +762,72 @@ export class DetailComponent implements OnInit {
     const unsent = this.unsentRecipients();
     if (unsent.length === 0) return;
 
-    const dialogRef = this.dialog.open(CatalogueConfirmDialogComponent, {
-      width: '440px',
-      data: {
-        titleKey: 'rfq.detail.confirmRetryTitle',
-        messageKey: 'rfq.detail.confirmRetryMessage',
-        messageParams: { count: unsent.length },
-        count: unsent.length,
-        confirmKey: 'rfq.detail.confirmRetryButton',
-        cancelKey: 'rfq.detail.cancelRetryButton',
-        isDestructive: false,
-      },
-    });
-
-    dialogRef.afterClosed().subscribe((confirmed: boolean | undefined) => {
-      if (confirmed) {
-        if (this.retrying()) return;
-        this.retrying.set(true);
-        this.rfqApi.sendRfq(id, this.actionKeys.get(`send:${id}`)).subscribe({
-          next: (res) => {
-            this.actionKeys.clear(`send:${id}`);
-            this.retrying.set(false);
-            const total = res.recipients.length;
-            const sent = res.recipients.filter((recipient) => recipient.status === 'sent').length;
-            const key = sent === total && total > 0 ? 'rfq.history.sentSuccess' : sent > 0 ? 'rfq.create.sentPartial' : 'rfq.create.sentNone';
-            const params = sent === total && total > 0 ? { count: sent } : { sent, total, failed: total - sent };
-            this.snackBar.open(this.translate.instant(key, params), this.translate.instant('rfq.history.dismiss'), { duration: 5000 });
-            this.loadRfq(id);
-          },
-          error: (err: unknown) => {
-            this.actionKeys.onError(`send:${id}`, err);
-            this.retrying.set(false);
-            let key = 'rfq.history.sendError';
-            if (err instanceof HttpErrorResponse) {
-              if (err.status === 403) {
-                key = 'rfq.creatorOnly';
-              } else if (err.status === 422) {
-                const envelope = err.error as { details?: { reason?: string }; reason?: string } | null;
-                const reason = envelope?.details?.reason ?? envelope?.reason;
-                if (reason === 'needed_by_in_past') {
-                  key = 'rfq.create.neededByPastError';
-                } else if (reason === 'rfq_expired') {
-                  key = 'rfq.detail.rfqExpiredError';
-                } else if (reason === 'not_sendable') {
-                  key = 'rfq.detail.notSendableError';
-                }
-              }
-            }
-            this.snackBar.open(
-              this.translate.instant(key),
-              this.translate.instant('rfq.history.dismiss'),
-              { duration: 5000 },
-            );
+    if (this.openingSendConfirm) return;
+    this.openingSendConfirm = true;
+    this.replyCapture
+      .isOff()
+      .pipe(finalize(() => (this.openingSendConfirm = false)))
+      .subscribe((replyCaptureOff) => {
+        const dialogRef = this.dialog.open(CatalogueConfirmDialogComponent, {
+          width: '440px',
+          data: {
+            titleKey: 'rfq.detail.confirmRetryTitle',
+            messageKey: 'rfq.detail.confirmRetryMessage',
+            messageParams: { count: unsent.length },
+            count: unsent.length,
+            confirmKey: 'rfq.detail.confirmRetryButton',
+            cancelKey: 'rfq.detail.cancelRetryButton',
+            isDestructive: false,
+            warningKey: replyCaptureOff ? REPLY_CAPTURE_OFF_WARNING : undefined,
           },
         });
-      }
-    });
+
+        dialogRef.afterClosed().subscribe((confirmed: boolean | undefined) => {
+          if (confirmed) {
+            if (this.retrying()) return;
+            this.retrying.set(true);
+            this.rfqApi.sendRfq(id, this.actionKeys.get(`send:${id}`)).subscribe({
+              next: (res) => {
+                this.actionKeys.clear(`send:${id}`);
+                this.retrying.set(false);
+                // A supplier added by linking their quote (spec 026) is never emailed: not a send.
+                const emailed = res.recipients.filter((recipient) => recipient.status !== 'manual');
+                const total = emailed.length;
+                const sent = emailed.filter((recipient) => recipient.status === 'sent').length;
+                const key = sent === total && total > 0 ? 'rfq.history.sentSuccess' : sent > 0 ? 'rfq.create.sentPartial' : 'rfq.create.sentNone';
+                const params = sent === total && total > 0 ? { count: sent } : { sent, total, failed: total - sent };
+                this.snackBar.open(this.translate.instant(key, params), this.translate.instant('rfq.history.dismiss'), { duration: 5000 });
+                this.loadRfq(id);
+              },
+              error: (err: unknown) => {
+                this.actionKeys.onError(`send:${id}`, err);
+                this.retrying.set(false);
+                let key = 'rfq.history.sendError';
+                if (err instanceof HttpErrorResponse) {
+                  if (err.status === 403) {
+                    key = 'rfq.creatorOnly';
+                  } else if (err.status === 422) {
+                    const envelope = err.error as { details?: { reason?: string }; reason?: string } | null;
+                    const reason = envelope?.details?.reason ?? envelope?.reason;
+                    if (reason === 'needed_by_in_past') {
+                      key = 'rfq.create.neededByPastError';
+                    } else if (reason === 'rfq_expired') {
+                      key = 'rfq.detail.rfqExpiredError';
+                    } else if (reason === 'not_sendable') {
+                      key = 'rfq.detail.notSendableError';
+                    }
+                  }
+                }
+                this.snackBar.open(
+                  this.translate.instant(key),
+                  this.translate.instant('rfq.history.dismiss'),
+                  { duration: 5000 },
+                );
+              },
+            });
+          }
+        });
+      });
   }
 
   onEditDraft(): void {
@@ -815,61 +845,71 @@ export class DetailComponent implements OnInit {
     const recipientCount = detail?.recipients.length ?? 0;
     const formattedDate = this.formatService.formatDate(detail?.rfq.needed_by_date);
 
-    const dialogRef = this.dialog.open(CatalogueConfirmDialogComponent, {
-      width: '440px',
-      data: {
-        titleKey: 'rfq.history.confirmSendTitle',
-        messageKey: 'rfq.history.confirmSendMessage',
-        messageParams: { count: recipientCount, date: formattedDate },
-        date: formattedDate,
-        confirmKey: 'rfq.history.confirmSendButton',
-        cancelKey: 'rfq.history.cancelSendButton',
-        isDestructive: false,
-      },
-    });
-
-    dialogRef.afterClosed().subscribe((confirmed: boolean | undefined) => {
-      if (confirmed) {
-        if (this.retrying()) return;
-        this.retrying.set(true);
-        this.rfqApi.sendRfq(id, this.actionKeys.get(`send:${id}`)).subscribe({
-          next: (res) => {
-            this.actionKeys.clear(`send:${id}`);
-            this.retrying.set(false);
-            const total = res.recipients.length;
-            const sent = res.recipients.filter((recipient) => recipient.status === 'sent').length;
-            const key = sent === total && total > 0 ? 'rfq.history.sentSuccess' : sent > 0 ? 'rfq.create.sentPartial' : 'rfq.create.sentNone';
-            const params = sent === total && total > 0 ? { count: sent } : { sent, total, failed: total - sent };
-            this.snackBar.open(this.translate.instant(key, params), this.translate.instant('rfq.history.dismiss'), { duration: 5000 });
-            this.loadRfq(id);
-          },
-          error: (err: unknown) => {
-            this.actionKeys.onError(`send:${id}`, err);
-            this.retrying.set(false);
-            let key = 'rfq.history.sendError';
-            if (err instanceof HttpErrorResponse) {
-              if (err.status === 403) {
-                key = 'rfq.creatorOnly';
-              } else if (err.status === 422) {
-                const envelope = err.error as { details?: { reason?: string }; reason?: string } | null;
-                const reason = envelope?.details?.reason ?? envelope?.reason;
-                if (reason === 'needed_by_in_past') {
-                  key = 'rfq.create.neededByPastError';
-                } else if (reason === 'rfq_expired') {
-                  key = 'rfq.detail.rfqExpiredError';
-                } else if (reason === 'not_sendable') {
-                  key = 'rfq.detail.notSendableError';
-                }
-              }
-            }
-            this.snackBar.open(
-              this.translate.instant(key),
-              this.translate.instant('rfq.history.dismiss'),
-              { duration: 5000 },
-            );
+    if (this.openingSendConfirm) return;
+    this.openingSendConfirm = true;
+    this.replyCapture
+      .isOff()
+      .pipe(finalize(() => (this.openingSendConfirm = false)))
+      .subscribe((replyCaptureOff) => {
+        const dialogRef = this.dialog.open(CatalogueConfirmDialogComponent, {
+          width: '440px',
+          data: {
+            titleKey: 'rfq.history.confirmSendTitle',
+            messageKey: 'rfq.history.confirmSendMessage',
+            messageParams: { count: recipientCount, date: formattedDate },
+            date: formattedDate,
+            confirmKey: 'rfq.history.confirmSendButton',
+            cancelKey: 'rfq.history.cancelSendButton',
+            isDestructive: false,
+            warningKey: replyCaptureOff ? REPLY_CAPTURE_OFF_WARNING : undefined,
           },
         });
-      }
-    });
+
+        dialogRef.afterClosed().subscribe((confirmed: boolean | undefined) => {
+          if (confirmed) {
+            if (this.retrying()) return;
+            this.retrying.set(true);
+            this.rfqApi.sendRfq(id, this.actionKeys.get(`send:${id}`)).subscribe({
+              next: (res) => {
+                this.actionKeys.clear(`send:${id}`);
+                this.retrying.set(false);
+                // A supplier added by linking their quote (spec 026) is never emailed: not a send.
+                const emailed = res.recipients.filter((recipient) => recipient.status !== 'manual');
+                const total = emailed.length;
+                const sent = emailed.filter((recipient) => recipient.status === 'sent').length;
+                const key = sent === total && total > 0 ? 'rfq.history.sentSuccess' : sent > 0 ? 'rfq.create.sentPartial' : 'rfq.create.sentNone';
+                const params = sent === total && total > 0 ? { count: sent } : { sent, total, failed: total - sent };
+                this.snackBar.open(this.translate.instant(key, params), this.translate.instant('rfq.history.dismiss'), { duration: 5000 });
+                this.loadRfq(id);
+              },
+              error: (err: unknown) => {
+                this.actionKeys.onError(`send:${id}`, err);
+                this.retrying.set(false);
+                let key = 'rfq.history.sendError';
+                if (err instanceof HttpErrorResponse) {
+                  if (err.status === 403) {
+                    key = 'rfq.creatorOnly';
+                  } else if (err.status === 422) {
+                    const envelope = err.error as { details?: { reason?: string }; reason?: string } | null;
+                    const reason = envelope?.details?.reason ?? envelope?.reason;
+                    if (reason === 'needed_by_in_past') {
+                      key = 'rfq.create.neededByPastError';
+                    } else if (reason === 'rfq_expired') {
+                      key = 'rfq.detail.rfqExpiredError';
+                    } else if (reason === 'not_sendable') {
+                      key = 'rfq.detail.notSendableError';
+                    }
+                  }
+                }
+                this.snackBar.open(
+                  this.translate.instant(key),
+                  this.translate.instant('rfq.history.dismiss'),
+                  { duration: 5000 },
+                );
+              },
+            });
+          }
+        });
+      });
   }
 }

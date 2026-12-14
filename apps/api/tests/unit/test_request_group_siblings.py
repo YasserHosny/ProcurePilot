@@ -45,11 +45,14 @@ def test_request_group_sibling_sources_are_batched(count: int, supplier_visible:
     query.execute.side_effect = [
         SimpleNamespace(data=list(reversed(rows))),
         SimpleNamespace(data=[{"id": supplier, "name": "Supplier"}] if supplier_visible else []),
+        # The RFQ number, read once for the whole batch (PPS-297).
+        SimpleNamespace(data=[{"id": rfq, "reference_number": 7}]),
     ]
     summaries = RequestsService()._fetch_request_groups_batch(client, [rows[0]])
     for index, id_ in enumerate(ids):
         summary = summaries[str(id_)]
         assert summary.position == index + 1
+        assert summary.rfq_reference_number == 7
         assert summary.sibling_request_ids == [other for other in ids if other != id_]
         assert [s.model_dump() for s in summary.siblings] == [
             {
@@ -61,10 +64,11 @@ def test_request_group_sibling_sources_are_batched(count: int, supplier_visible:
             if other != id_
         ]
 
-    assert query.execute.call_count == 2
+    assert query.execute.call_count == 3
     assert [call.args[0] for call in client.table.call_args_list] == [
         "purchase_request",
         "supplier",
+        "rfq",
     ]
 
 

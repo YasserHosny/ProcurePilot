@@ -108,6 +108,10 @@ class Settings(BaseSettings):
     rate_limit_inbound_email_webhook: str = Field(
         default="60/minute", validation_alias="RATE_LIMIT_INBOUND_EMAIL_WEBHOOK"
     )
+    # PPS-242: Mailgun's delivery events, two or so per RFQ email, arrive in bursts after a send.
+    rate_limit_mail_events_webhook: str = Field(
+        default="300/minute", validation_alias="RATE_LIMIT_MAIL_EVENTS_WEBHOOK"
+    )
     # Business-rule caps (distinct from the request-rate limits above): each recurring schedule
     # or subscription is itself a standing worker cost, so the count of *active* rows per member
     # is capped independently of how fast they were created.
@@ -161,6 +165,11 @@ class Settings(BaseSettings):
     )
     ingestion_max_email_bytes: int = Field(
         default=52_428_800, validation_alias="INGESTION_MAX_EMAIL_BYTES", ge=1
+    )
+    # PPS-244: how often the email-ingestion worker looks for RFQs past their needed-by date whose
+    # guardrail was waiting for a supplier.
+    guardrail_due_sweep_interval_seconds: int = Field(
+        default=3600, validation_alias="GUARDRAIL_DUE_SWEEP_INTERVAL_SECONDS", ge=60
     )
     email_ingestion_stale_lock_seconds: int = Field(
         default=600, validation_alias="EMAIL_INGESTION_STALE_LOCK_SECONDS", ge=1

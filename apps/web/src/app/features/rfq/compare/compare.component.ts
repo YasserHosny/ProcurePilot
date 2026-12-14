@@ -18,7 +18,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 
 import { ApiService } from '../../../core/api/api.service';
-import { RfqActionKeys, RfqApi, RfqDetail, RfqGuardrail, RfqResponseComparison, RfqResponseLineComparison } from '../rfq-api';
+import { RfqActionKeys, RfqApi, RfqDetail, RfqGuardrail, RfqGuardrailEvaluation, RfqResponseComparison, RfqResponseLineComparison } from '../rfq-api';
 import { FormatService } from '../../../core/format/format.service';
 import { FormatMoneyPipe } from '../../../core/format/money.pipe';
 import { FormatDatePipe } from '../../../core/format/date.pipe';
@@ -256,6 +256,33 @@ export class CompareComponent implements OnInit, OnChanges {
 
   formatQuantity(value: string | number): string { return this.formatService.formatExactQuantity(value); }
 
+  /** «Waiting for 1 of 2 suppliers to reply (needed by …)» (PPS-244); other reasons take no values. */
+  /** PPS-148: the first guardrail held because a split saves more than its threshold. */
+  readonly splitHold = computed(() => this.responses()
+    .flatMap((response) => response.guardrail_evaluations ?? [])
+    .find((evaluation) => evaluation.reason === 'split_cheaper' && evaluation.split_saving_amount) ?? null);
+
+  guardrailReasonParams(evaluation: RfqGuardrailEvaluation): Record<string, string> {
+    if (evaluation.reason === 'split_cheaper') {
+      return {
+        saving: this.formatService.formatMoney({
+          amount: evaluation.split_saving_amount ?? '0',
+          currency: evaluation.split_saving_currency ?? '',
+        }),
+        percent: this.formatService.formatNumber(Number(evaluation.split_saving_pct ?? 0) * 100, {
+          maximumFractionDigits: 1,
+        }),
+      };
+    }
+    if (evaluation.reason !== 'awaiting_replies') return {};
+    const neededBy = this.rfqDetail()?.rfq.needed_by_date;
+    return {
+      awaiting: this.formatService.formatNumber(evaluation.awaiting_reply_count ?? 0),
+      total: this.formatService.formatNumber(evaluation.recipient_count ?? 0),
+      date: neededBy ? this.formatService.formatDate(neededBy) : '',
+    };
+  }
+
   hasMixedCurrencies(response: RfqResponseComparison): boolean {
     const currencies = new Set(
       response.lines
@@ -385,6 +412,32 @@ export class CompareComponent implements OnInit, OnChanges {
       covered: this.formatService.formatNumber(covered),
       total: this.formatService.formatNumber(products.size),
     }) : null;
+  }
+
+  /** Spec 026: how the reply arrived — by email, or uploaded and linked by a member. */
+  responseSource(response: RfqResponseComparison): string {
+    if (response.source !== 'member_link') {
+      return this.translate.instant('rfq.compare.sourceEmail');
+    }
+    return response.linked_by_name
+      ? this.translate.instant('rfq.compare.sourceUploaded', { name: response.linked_by_name })
+      : this.translate.instant('rfq.compare.sourceUploadedUnnamed');
+  }
+
+  /** Why an expired reply has no landed-cost marks: its quote lapsed, so its costs are left out (PPS-241). */
+  quoteExpiredNote(response: RfqResponseComparison): string | null {
+    if (!response.quote_expired || response.quotation_status === 'refused') {
+      return null;
+    }
+    const note = response.quote_expiry_date
+      ? this.translate.instant('rfq.compare.quoteExpired', {
+        date: this.formatService.formatDate(response.quote_expiry_date),
+      })
+      : this.translate.instant('rfq.compare.quoteExpiredUndated');
+    // One unpriced reply hides the Lowest landed cost marks on every card; say so where it happens.
+    return this.lowestLinePriceKeys().size === 0
+      ? `${note} ${this.translate.instant('rfq.compare.quoteExpiredNoMarks')}`
+      : note;
   }
 
   /** Which replies are cheapest, and on which figure: landed totals, or the printed ones as a fallback. */

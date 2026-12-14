@@ -166,14 +166,16 @@ left open on purpose (below). For what shipped when, read `git log` and the PRs.
 - Feedback (`025`): platform operators read and triage feedback across workspaces through narrow RLS
   policies, never `service_role` (ADR-027). Grant them with
   `python -m procurepilot_api.workers.platform_operator_cli`; the token claim is a UI hint only.
+- A new business gets in by platform invitation: `python -m procurepilot_api.workers.platform_invitation_cli`
+  (create, list, revoke; runbook §7.11, PPS-310). The link is shown once; only its hash is stored.
 
 - Some `tasks.md` boxes stay open on purpose: `specs/018-forecasting-reorder/tasks.md` T011, T016,
   T019, T020, T024 (tests never written). Tick them only with that evidence. In `023`, T027 (recorded
   Azure DI fixtures), T030, T033 and T034 are open; in `024`, T002 is.
 - Match decisions are corrected by supersession, never updated: read `current_match_decision` for "the
   line's match" and `current_landed_cost` for a decision's cost (ADR-022, ADR-021). An RFQ split is one
-  request group approved as one (ADR-023). The split is unreachable on a workspace whose guardrail
-  is enabled (W2, PPS-148).
+  request group approved as one (ADR-023). A guardrail holds instead of firing when a split saves
+  more than its `split_hold_threshold_pct` (PPS-148).
 - `main` requires «Regenerate and diff» (docs screenshots drift) as well as the other checks; demo-video
   media is in Git LFS (`docs/gtm/video`), so pulls there need `--exclude=""`.
 - Landed cost is on rule `landed-cost-v2` (ADR-021: VAT-inclusive quotes). Earlier rows stay v1;

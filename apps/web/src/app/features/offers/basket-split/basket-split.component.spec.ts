@@ -780,6 +780,7 @@ describe('BasketSplitComponent (US3, T045)', () => {
       expect(headerLine).not.toBeNull();
       const text = headerLine?.textContent ?? '';
       expect(text).toContain('From RFQ rfq-abcd');
+      expect(text).not.toContain('From RFQ RFQ');
       expect(text).toContain('sent');
 
       const link = headerLine?.querySelector<HTMLAnchorElement>('a');

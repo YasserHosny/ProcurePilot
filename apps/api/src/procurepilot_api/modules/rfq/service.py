@@ -36,6 +36,10 @@ from procurepilot_api.modules.rfq.email import (
 )
 from procurepilot_api.modules.rfq.guardrail_evaluation import compute_guardrail_evaluation
 from procurepilot_api.modules.rfq.guardrails import explain_guardrail_evaluations
+from procurepilot_api.modules.rfq.landed_costs import (
+    rfq_expired_response_ids,
+    rfq_landed_costs,
+)
 from procurepilot_api.modules.rfq.schemas import (
     AutoPreparationGuardrail,
     GuardrailCreateInput,
@@ -46,7 +50,6 @@ from procurepilot_api.modules.rfq.schemas import (
     RfqLine,
     RfqList,
     RfqPrepareRequestResponse,
-    RfqProductLandedCost,
     RfqRecipient,
     RfqReminderPreview,
     RfqResponseComparison,
@@ -63,6 +66,37 @@ _EFFECTIVE_STATUS_SQL = (
     "case when r.status = 'sent' and r.needed_by_date < current_date "
     "then 'expired' else r.status end"
 )
+
+# PPS-249: a converted RFQ stays converted (ADR-023); this says every request it became, for a
+# split the whole group, has since been withdrawn. NULL when the caller can see none of them: a
+# buyer scoped to another branch reads the RFQ but not its request, so can't be told either way.
+# Visibility is all or nothing, since every request of a split shares one branch and requester.
+_REQUEST_WITHDRAWN_SQL = """(
+    CASE WHEN r.status <> 'converted' THEN false ELSE (
+        SELECT CASE WHEN count(*) = 0 THEN NULL ELSE bool_and(pr.status = 'withdrawn') END
+        FROM purchase_request pr
+        JOIN rfq_response resp ON resp.id = pr.source_rfq_response_id
+        JOIN rfq_recipient rec ON rec.id = resp.rfq_recipient_id
+        WHERE rec.tenant_id = r.tenant_id AND rec.rfq_id = r.id
+    ) END
+)"""
+
+# PPS-242: a recipient's delivery status, the latest event for its current email with a bounce
+# before a delivery. Shared by RFQ Details and the reminder response, so a reminder keeps it.
+_RECIPIENT_DELIVERY_COLUMNS = (
+    "delivery.event as delivery_status, delivery.occurred_at as delivery_status_at"
+)
+_RECIPIENT_DELIVERY_JOIN = """
+    left join lateral (
+      select e.event, e.occurred_at
+      from rfq_recipient_delivery_event e
+      where e.tenant_id = r.tenant_id
+        and e.rfq_recipient_id = r.id
+        and e.message_id = btrim(r.outbound_message_id, '<> ')
+      order by e.event = 'bounced' desc, e.occurred_at desc
+      limit 1
+    ) delivery on true
+"""
 
 _LIST_SORT_SQL = {
     "created_desc": "r.created_at DESC, r.id DESC",
@@ -285,7 +319,7 @@ class RfqService:
                     f"select r.id, r.tenant_id, r.created_by_membership_id, "
                     f"{_EFFECTIVE_STATUS_SQL} as status, r.needed_by_date, "
                     "r.tenant_terms, r.idempotency_key, r.created_at, r.cancelled_at, "
-                    "r.reference_number "
+                    f"r.reference_number, {_REQUEST_WITHDRAWN_SQL} as request_withdrawn "
                     "from rfq r where r.id = %s",
                     (rfq_id,),
                 )
@@ -308,9 +342,15 @@ class RfqService:
                               s.contact_email as supplier_contact_email,
                               (select count(*) from rfq_response resp
                                where resp.tenant_id = r.tenant_id
-                                 and resp.rfq_recipient_id = r.id) as response_count
+                                 and resp.rfq_recipient_id = r.id) as response_count,
+                              """
+                    + _RECIPIENT_DELIVERY_COLUMNS
+                    + """
                        from rfq_recipient r
                        left join supplier s on s.id = r.supplier_id and s.tenant_id = r.tenant_id
+                       """
+                    + _RECIPIENT_DELIVERY_JOIN
+                    + """
                        where r.rfq_id = %s
                        order by r.created_at, r.id""",
                     (rfq_id,),
@@ -344,7 +384,14 @@ class RfqService:
                 conversion = cur.fetchone()
                 if row["status"] != "converted":
                     conversion = {"converted_purchase_request_ids": [], "request_group_id": None}
-                return RfqDetail(rfq=Rfq(**row), lines=lines, recipients=recipients, **conversion)
+                request_withdrawn = row.pop("request_withdrawn")
+                return RfqDetail(
+                    rfq=Rfq(**row),
+                    lines=lines,
+                    recipients=recipients,
+                    request_withdrawn=request_withdrawn,
+                    **conversion,
+                )
 
     def cancel(self, *, member: CurrentMember, rfq_id: uuid.UUID) -> Rfq:
         with _authenticated_db(self.settings, member) as conn:
@@ -506,7 +553,7 @@ class RfqService:
                 # Supplier emails use each supplier's preferred language, falling back
                 # to the workspace default, independently of the sender's UI language.
                 cur.execute(
-                    "select t.name, t.default_locale from tenant t where t.id = %s",
+                    "select t.name, t.slug, t.default_locale from tenant t where t.id = %s",
                     (member.tenant_id,),
                 )
                 tenant_row = cur.fetchone()
@@ -561,6 +608,12 @@ class RfqService:
                 reply_to = None
                 if email_config_row and email_config_row["enabled"]:
                     reply_to = email_config_row["forwarding_address"]
+                from_address = _workspace_sender(
+                    reply_to,
+                    tenant_slug=tenant_row["slug"],
+                    ingestion_domain=self.settings.ingestion_email_domain,
+                    sending_domain=self.settings.mailgun_sending_domain,
+                )
 
                 any_sent = False
 
@@ -607,9 +660,14 @@ class RfqService:
                         "body": rendered.text,
                         "html": rendered.html,
                         "from_name": rendered.from_name,
+                        # PPS-242: echoed in Mailgun's events, which the delivery webhook
+                        # matches to this recipient (modules/rfq/delivery.py).
+                        "variables": {"rfq_recipient_id": str(recipient.id)},
                     }
                     if reply_to:
                         send_kwargs["headers"] = {"Reply-To": reply_to}
+                    if from_address:
+                        send_kwargs["from_address"] = from_address
 
                     try:
                         res = mailer.send(**send_kwargs)
@@ -777,6 +835,15 @@ class RfqService:
                     "from_name": rendered.from_name,
                     "headers": headers,
                 }
+                cur.execute("select slug from tenant where id = %s", (member.tenant_id,))
+                from_address = _workspace_sender(
+                    reply_to,
+                    tenant_slug=cur.fetchone()["slug"],
+                    ingestion_domain=self.settings.ingestion_email_domain,
+                    sending_domain=self.settings.mailgun_sending_domain,
+                )
+                if from_address:
+                    send_kwargs["from_address"] = from_address
                 try:
                     mailer.send(**send_kwargs)
                 except (httpx.HTTPError, RuntimeError) as exc:
@@ -847,8 +914,12 @@ class RfqService:
                         rec.supplier_id,
                         s.name as supplier_name,
                         r.created_at as submitted_at,
+                        r.source,
+                        coalesce(nullif(linker.display_name, ''), split_part(linker.email, '@', 1))
+                          as linked_by_name,
                         q.id as quotation_id,
                         q.status as quotation_status,
+                        q.expiry_date as quote_expiry_date,
                         ql.id as ql_id,
                         ql.original_text,
                         ql.quantity,
@@ -862,6 +933,8 @@ class RfqService:
                     left join supplier s
                       on s.id = rec.supplier_id and s.tenant_id = rec.tenant_id
                     join quotation q on r.quotation_id = q.id
+                    left join membership linker
+                      on linker.tenant_id = r.tenant_id and linker.id = r.linked_by_membership_id
                     left join quotation_line ql on r.quotation_id = ql.quotation_id
                     left join current_match_decision md on ql.id = md.quotation_line_id
                     left join workspace_product wp
@@ -916,6 +989,8 @@ class RfqService:
                             response_id=response_id,
                             responses_pending=snapshot.responses_pending,
                             fired_guardrail_ids=fired_by_response.get(response_id, set()),
+                            awaiting_replies=snapshot.awaiting_replies,
+                            split_holds=snapshot.split_holds,
                         )
                         evaluation_by_response[response_id] = [
                             RfqGuardrailEvaluation(
@@ -926,6 +1001,28 @@ class RfqService:
                                     request_by_fired_guardrail.get((response_id, item.guardrail_id))
                                     if item.fired
                                     else None
+                                ),
+                                **(
+                                    {
+                                        "awaiting_reply_count": snapshot.awaiting_reply_count,
+                                        "recipient_count": snapshot.recipient_count,
+                                    }
+                                    if item.reason == "awaiting_replies"
+                                    else {}
+                                ),
+                                **(
+                                    {
+                                        "split_saving_amount": hold.saving.quantize(
+                                            Decimal("0.01"), rounding=ROUND_HALF_UP
+                                        ),
+                                        "split_saving_currency": hold.currency,
+                                        "split_saving_pct": hold.saving_pct.quantize(
+                                            Decimal("0.0001"), rounding=ROUND_HALF_UP
+                                        ),
+                                    }
+                                    if item.reason == "split_cheaper"
+                                    and (hold := snapshot.split_holds.get(item.guardrail_id))
+                                    else {}
                                 ),
                             )
                             for item in explanations
@@ -942,7 +1039,10 @@ class RfqService:
                             "supplier_name": row["supplier_name"],
                             "quotation_id": row["quotation_id"],
                             "submitted_at": row["submitted_at"],
+                            "source": row["source"],
+                            "linked_by_name": row["linked_by_name"],
                             "quotation_status": row["quotation_status"],
+                            "quote_expiry_date": row["quote_expiry_date"],
                             "lines": [],
                             "guardrail_evaluations": evaluation_by_response.get(resp_id, []),
                         }
@@ -962,12 +1062,16 @@ class RfqService:
                             }
                         )
 
-                landed_by_response, terms_by_response = _rfq_landed_costs(
+                landed_by_response, terms_by_response = rfq_landed_costs(
+                    cur, tenant_id=member.tenant_id, rfq_id=rfq_id
+                )
+                expired_response_ids = rfq_expired_response_ids(
                     cur, tenant_id=member.tenant_id, rfq_id=rfq_id
                 )
                 for resp_id, data in responses_by_id.items():
                     data["rfq_landed_costs"] = landed_by_response.get(resp_id, [])
                     data["supplier_terms_apply"] = terms_by_response.get(resp_id, False)
+                    data["quote_expired"] = resp_id in expired_response_ids
 
                 comparisons = [RfqResponseComparison(**data) for data in responses_by_id.values()]
                 return RfqResponseComparisonList(items=comparisons)
@@ -1127,7 +1231,10 @@ class RfqService:
                 request_payload = PurchaseRequestCreate(
                     branch_id=branch_id,
                     cost_centre_id=cost_centre_id,
-                    required_by_date=resp_row["needed_by_date"],
+                    # The RFQ's needed-by date, or today once it has passed: a «responded» RFQ
+                    # stays open, and the guardrail fires after the date when a supplier never
+                    # replied (PPS-244), but a request can't be required by a past date.
+                    required_by_date=max(resp_row["needed_by_date"], datetime.now(UTC).date()),
                     lines=pr_lines,
                 )
 
@@ -1290,8 +1397,8 @@ class RfqService:
                     (tenant_id, created_by_membership_id, max_order_value_amount,
                      max_order_value_currency, supplier_allowlist, category_allowlist,
                      min_response_count, max_price_variance_pct, enabled, default_branch_id,
-                     default_cost_centre_id)
-                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                     default_cost_centre_id, split_hold_threshold_pct)
+                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     returning *
                     """,
                     (
@@ -1306,6 +1413,7 @@ class RfqService:
                         payload.enabled,
                         payload.default_branch_id,
                         payload.default_cost_centre_id,
+                        payload.split_hold_threshold_pct,
                     ),
                 )
                 row = cur.fetchone()
@@ -1505,7 +1613,22 @@ class RfqService:
                 (
                     SELECT g.id FROM purchase_request_group g
                     WHERE g.tenant_id = r.tenant_id AND g.rfq_id = r.id
-                ) as request_group_id
+                ) as request_group_id,
+                array(
+                    SELECT coalesce(wp.tenant_name, cp.name)
+                    FROM rfq_line l
+                    JOIN workspace_product wp
+                        ON wp.tenant_id = l.tenant_id AND wp.id = l.workspace_product_id
+                    LEFT JOIN canonical_product cp ON cp.id = wp.canonical_product_id
+                    WHERE l.tenant_id = r.tenant_id AND l.rfq_id = r.id
+                    ORDER BY l.position, l.created_at, l.id
+                    LIMIT 1
+                ) as first_items,
+                (
+                    SELECT count(*) FROM rfq_line l
+                    WHERE l.tenant_id = r.tenant_id AND l.rfq_id = r.id
+                ) as item_count,
+                {_REQUEST_WITHDRAWN_SQL} as request_withdrawn
             FROM rfq r
             WHERE {" AND ".join(query_filters)}
             ORDER BY {_LIST_SORT_SQL[sort]}
@@ -1524,106 +1647,24 @@ class RfqService:
         else:
             next_cursor = None
 
-        items = [RfqSummary.model_validate(row) for row in rows]
+        items = [
+            RfqSummary.model_validate(
+                {
+                    **row,
+                    "item_summary": {
+                        "first_items": row["first_items"],
+                        "item_count": row["item_count"],
+                    },
+                }
+            )
+            for row in rows
+        ]
         total = rows[0]["total"] if rows else (0 if offset == 0 else None)
         return RfqList(items=items, next_cursor=next_cursor, total=total)
 
 
-# Prices each reply the way the RFQ split does (services/optimiser repository.py
-# read_current_advanced_offers): the reply's latest valid landed cost per product, scaled from its
-# normalised base quantity to the RFQ's requested quantity (packs × the latest pack definition's
-# base quantity, as build_rfq_split_request sizes the basket).
-RFQ_LANDED_COSTS_SQL = """
-with responses as (
-  select r.id as response_id, r.quotation_id, rec.supplier_id
-  from rfq_response r
-  join rfq_recipient rec on rec.id = r.rfq_recipient_id and rec.tenant_id = r.tenant_id
-  where r.tenant_id = %(tenant_id)s and rec.rfq_id = %(rfq_id)s
-),
-rfq_products as (
-  select rl.workspace_product_id, sum(rl.quantity) as packs, pd.base_quantity
-  from rfq_line rl
-  left join lateral (
-    select base_quantity from pack_definition
-    where workspace_product_id = rl.workspace_product_id and tenant_id = rl.tenant_id
-    order by created_at desc, id desc limit 1
-  ) pd on true
-  where rl.rfq_id = %(rfq_id)s and rl.tenant_id = %(tenant_id)s
-  group by rl.workspace_product_id, pd.base_quantity
-),
-ranked as (
-  select
-    resp.response_id,
-    md.matched_workspace_product_id as workspace_product_id,
-    lc.total_amount / lc.normalised_base_quantity * (rp.packs * rp.base_quantity)
-      as projected_total,
-    lc.total_currency,
-    row_number() over (
-      partition by resp.response_id, md.matched_workspace_product_id
-      order by lc.recorded_at desc, lc.id desc
-    ) as rn
-  from responses resp
-  join quotation q on q.id = resp.quotation_id and q.tenant_id = %(tenant_id)s
-  join quotation_line ql on ql.quotation_id = q.id and ql.tenant_id = q.tenant_id
-  join current_match_decision md on md.quotation_line_id = ql.id
-  join rfq_products rp on rp.workspace_product_id = md.matched_workspace_product_id
-  join landed_cost lc
-    on lc.match_decision_id = md.id and lc.quotation_line_id = ql.id
-   and lc.tenant_id = q.tenant_id
-  where q.status = 'reviewed'
-    and rp.base_quantity is not null
-    and lc.normalised_base_quantity > 0
-    and (lc.valid_to is null or lc.valid_to >= now())
-),
-terms as (
-  select distinct on (supplier_id)
-    supplier_id,
-    (delivery_fee_amount is not null
-      or minimum_order_value_amount is not null
-      or jsonb_array_length(quantity_tiers) > 0) as applies
-  from supplier_commercial_term
-  where tenant_id = %(tenant_id)s
-    and supplier_id in (select supplier_id from responses)
-    and effective_from <= now()
-    and (effective_to is null or effective_to > now())
-  order by supplier_id, effective_from desc, created_at desc, id desc
-)
-select resp.response_id, coalesce(t.applies, false) as terms_apply,
-       rk.workspace_product_id, rk.projected_total, rk.total_currency,
-       wp.tenant_name as product_name
-from responses resp
-left join terms t on t.supplier_id = resp.supplier_id
-left join ranked rk on rk.response_id = resp.response_id and rk.rn = 1
-left join workspace_product wp
-  on wp.id = rk.workspace_product_id and wp.tenant_id = %(tenant_id)s
-"""
-
-_MONEY_QUANT = Decimal("0.0001")
-
-
-def _rfq_landed_costs(
-    cur: psycopg.Cursor, *, tenant_id: uuid.UUID, rfq_id: uuid.UUID
-) -> tuple[dict[uuid.UUID, list[RfqProductLandedCost]], dict[uuid.UUID, bool]]:
-    cur.execute(RFQ_LANDED_COSTS_SQL, {"tenant_id": tenant_id, "rfq_id": rfq_id})
-    landed: dict[uuid.UUID, list[RfqProductLandedCost]] = {}
-    terms: dict[uuid.UUID, bool] = {}
-    for row in cur.fetchall():
-        terms[row["response_id"]] = bool(row["terms_apply"])
-        if row["workspace_product_id"] is None:
-            continue
-        landed.setdefault(row["response_id"], []).append(
-            RfqProductLandedCost(
-                workspace_product_id=row["workspace_product_id"],
-                product_name=row["product_name"],
-                total_amount=Decimal(row["projected_total"]).quantize(
-                    _MONEY_QUANT, rounding=ROUND_HALF_UP
-                ),
-                total_currency=row["total_currency"],
-            )
-        )
-    return landed, terms
-
-
+# Replies with an RFQ product whose landed costs have all lapsed: RFQ_LANDED_COSTS_SQL leaves
+# that product out, so the reply cannot be compared on landed cost (PPS-241).
 def _validate_guardrail_destination(
     cur: psycopg.Cursor,
     *,
@@ -1724,9 +1765,15 @@ def _fetch_reminder_recipient(
                   s.contact_email as supplier_contact_email,
                   (select count(*) from rfq_response resp
                    where resp.tenant_id = r.tenant_id
-                     and resp.rfq_recipient_id = r.id) as response_count
+                     and resp.rfq_recipient_id = r.id) as response_count,
+                  """
+        + _RECIPIENT_DELIVERY_COLUMNS
+        + """
            from rfq_recipient r
            left join supplier s on s.id = r.supplier_id and s.tenant_id = r.tenant_id
+           """
+        + _RECIPIENT_DELIVERY_JOIN
+        + """
            where r.rfq_id = %s and r.id = %s""",
         (rfq_id, recipient_id),
     )
@@ -1749,6 +1796,10 @@ def _reminder_block_reason(
         return "not_delivered"
     if recipient.response_count > 0:
         return "replied"
+    # PPS-285: Mailgun refuses an address that bounced before, so a reminder would be wasted. A
+    # reply (a quote linked from another channel) still outranks the bounce.
+    if recipient.delivery_status == "bounced":
+        return "bounced"
     if recipient.sent_at is None or now - recipient.sent_at < timedelta(hours=24):
         return "too_early"
     if recipient.last_reminder_at is not None and now - recipient.last_reminder_at < timedelta(
@@ -1796,6 +1847,37 @@ def _reminder_recipient_response(
     recipient.can_remind = reason is None
     recipient.remind_blocked_reason = reason
     return recipient
+
+
+def _workspace_sender(
+    reply_to: str | None,
+    *,
+    tenant_slug: str,
+    ingestion_domain: str,
+    sending_domain: str | None,
+) -> str | None:
+    """The address an RFQ email goes out from, or None to keep the mailer's `noreply@` default.
+
+    `reply_to` is the workspace's stored inbound address, set only when email ingestion is
+    enabled. A supplier's reply to it is captured, so it is the address they should see as the
+    sender: some mail tools ignore `Reply-To` and answer the sender, and a reply to `noreply@`
+    matches no workspace and is dropped.
+
+    Two conditions, or the mail keeps `noreply@` and relies on `Reply-To`:
+
+    - The stored address is the one the API mints for this workspace, `{slug}@` the inbound
+      domain. A workspace owner can write `tenant_email_config.forwarding_address` through the
+      Data API but not `tenant.slug`, so the stored value alone must not choose a sender identity
+      on the shared domain.
+    - The inbound domain is the sending domain, because Mailgun sends only from that domain.
+    """
+    if not reply_to or not sending_domain:
+        return None
+    if reply_to != f"{tenant_slug}@{ingestion_domain}":
+        return None
+    if ingestion_domain.strip().lower() != sending_domain.strip().lower():
+        return None
+    return reply_to
 
 
 def _render_reminder(

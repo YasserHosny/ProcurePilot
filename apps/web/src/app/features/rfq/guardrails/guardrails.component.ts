@@ -78,6 +78,7 @@ export class GuardrailsComponent implements OnInit {
   currency = this.session.homeCurrency() ?? 'USD';
   minResponseCount = 1;
   maxPriceVariancePercent = '';
+  splitHoldPercent = '1';
   supplierAllowlist: string[] = [];
   defaultBranchId = '';
   defaultCostCentreId: string | null = null;
@@ -136,6 +137,8 @@ export class GuardrailsComponent implements OnInit {
     this.currency = guardrail.max_order_value_currency;
     this.minResponseCount = guardrail.min_response_count;
     this.maxPriceVariancePercent = String(Number(guardrail.max_price_variance_pct) * 100);
+    this.splitHoldPercent = guardrail.split_hold_threshold_pct == null
+      ? '' : String(Number(guardrail.split_hold_threshold_pct) * 100);
     this.supplierAllowlist = [...(guardrail.supplier_allowlist ?? [])];
     this.defaultBranchId = guardrail.default_branch_id;
     this.defaultCostCentreId = guardrail.default_cost_centre_id ?? null;
@@ -172,6 +175,8 @@ export class GuardrailsComponent implements OnInit {
     this.errorMessage.set(null);
     const maxValue = Number(this.maxOrderValue);
     const variance = Number(this.maxPriceVariancePercent);
+    const splitHoldText = String(this.splitHoldPercent ?? '').trim();
+    const splitHold = splitHoldText === '' ? null : Number(splitHoldText);
     if (!Number.isFinite(maxValue) || maxValue <= 0) {
       this.errorMessage.set(this.translate.instant('rfq.guardrails.validation.maxOrderValue'));
       return;
@@ -182,6 +187,10 @@ export class GuardrailsComponent implements OnInit {
     }
     if (!Number.isFinite(variance) || variance < 0 || variance > 100) {
       this.errorMessage.set(this.translate.instant('rfq.guardrails.validation.priceVariance'));
+      return;
+    }
+    if (splitHold !== null && (!Number.isFinite(splitHold) || splitHold < 0 || splitHold > 100)) {
+      this.errorMessage.set(this.translate.instant('rfq.guardrails.validation.splitHold'));
       return;
     }
     if (!this.defaultBranchId) {
@@ -195,6 +204,7 @@ export class GuardrailsComponent implements OnInit {
       supplier_allowlist: this.supplierAllowlist,
       min_response_count: this.minResponseCount,
       max_price_variance_pct: String(variance / 100),
+      split_hold_threshold_pct: splitHold === null ? null : String(splitHold / 100),
       default_branch_id: this.defaultBranchId,
       default_cost_centre_id: this.defaultCostCentreId,
       enabled: this.enabled,
@@ -221,6 +231,7 @@ export class GuardrailsComponent implements OnInit {
     this.currency = this.session.homeCurrency() ?? 'USD';
     this.minResponseCount = 1;
     this.maxPriceVariancePercent = '';
+    this.splitHoldPercent = '1';
     this.supplierAllowlist = [];
     this.defaultBranchId = '';
     this.defaultCostCentreId = null;
@@ -240,6 +251,10 @@ export class GuardrailsComponent implements OnInit {
       }
       if (body?.details?.['default_cost_centre_id'] || body?.details?.['resource'] === 'cost_centre') {
         this.errorMessage.set(this.translate.instant('rfq.guardrails.validation.costCentre'));
+        return;
+      }
+      if (body?.details?.['split_hold_threshold_pct']) {
+        this.errorMessage.set(this.translate.instant('rfq.guardrails.validation.splitHold'));
         return;
       }
       if (body?.details?.['max_price_variance_pct']) {

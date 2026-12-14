@@ -35,6 +35,9 @@ class PurchaseOutcomeCreate(BaseModel):
     # Set when the outcome is recorded from a purchase order line (finding 22); the baseline then
     # excludes that purchase order.
     purchase_order_line_id: UUID | None = None
+    # The line's automatic pending saving this outcome replaces (PPS-250), as the prefill showed
+    # it; refused with 409 saving_changed when the line's saving is no longer that one.
+    corrects_saving_id: UUID | None = None
     quantity: Decimal = Field(gt=0, decimal_places=6)
     base_unit: str
     unit_price: Money
@@ -68,6 +71,8 @@ class PurchaseRecord(BaseModel):
     recorded_by: UUID
     recorded_at: datetime
     notes: str | None = None
+    # order_submitted: recorded automatically when its order was submitted (ADR-029).
+    recording_source: Literal["manual", "order_submitted"] = "manual"
 
 
 class SavingRecord(BaseModel):
@@ -94,11 +99,28 @@ class SavingRecord(BaseModel):
 class PurchaseOutcomeCreated(BaseModel):
     purchase_record: PurchaseRecord
     saving_record: SavingRecord
+    # The automatic pending saving this outcome corrected and reversed (PPS-250).
+    reversed_saving_id: UUID | None = None
+    # False when a replayed outcome's saving has since been reversed (its order was cancelled):
+    # it was recorded, but no longer counts (PPS-267).
+    saving_current: bool = True
 
 
 class SavingList(BaseModel):
     items: list[SavingRecord]
     next_cursor: str | None
+
+
+class SavingReversal(BaseModel):
+    """Why a saving no longer counts (ADR-029): its order was cancelled or withdrawn, or «Record
+    outcome» corrected it, in which case `replaced_by_saving_id` is the line's saving now."""
+
+    reason: Literal["order_cancelled", "order_withdrawn", "corrected"]
+    purchase_order_id: UUID
+    order_number: str
+    reversed_by: UUID
+    reversed_at: datetime
+    replaced_by_saving_id: UUID | None = None
 
 
 class SavingEvidence(BaseModel):
@@ -108,6 +130,8 @@ class SavingEvidence(BaseModel):
     match_decision: dict[str, Any] | None = None
     competing_offers: list[dict[str, Any]]
     calculation: dict[str, Any]
+    # Set when the saving is reversed: the page shows it instead of Verify (PPS-254).
+    reversal: SavingReversal | None = None
 
 
 class PurchaseOutcomePrefillLine(BaseModel):
@@ -125,8 +149,13 @@ class PurchaseOutcomePrefillLine(BaseModel):
     total_paid: Money
     tax: Money
     recordable: bool
-    reason: Literal["no_product", "zero_quantity", "already_recorded"] | None = None
+    reason: (
+        Literal["no_product", "zero_quantity", "quantity_out_of_range", "already_recorded"] | None
+    ) = None
     recorded_saving_id: UUID | None = None
+    # The line's current saving was recorded automatically on submit and is still pending:
+    # recording this line replaces it (PPS-250).
+    correction: bool = False
 
 
 class PurchaseOutcomePrefill(BaseModel):

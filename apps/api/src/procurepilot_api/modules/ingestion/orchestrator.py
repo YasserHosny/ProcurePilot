@@ -399,7 +399,12 @@ def _evaluate_guardrails_for_rfq(
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute("set local role service_role")
             snapshot = compute_guardrail_evaluation(cur, tenant_id=tenant_id, rfq_id=rfq_id)
-            if snapshot is None or snapshot.rfq_status == "converted" or snapshot.responses_pending:
+            if (
+                snapshot is None
+                or snapshot.rfq_status == "converted"
+                or snapshot.responses_pending
+                or snapshot.awaiting_replies
+            ):
                 return
             fires = [
                 (g, snapshot.decisions[g.id])

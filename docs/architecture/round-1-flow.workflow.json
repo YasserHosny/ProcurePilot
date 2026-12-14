@@ -24,6 +24,11 @@
         }
       }
     },
+    "repository": {
+      "url": "https://github.com/YasserHosny/ProcurePilot.git",
+      "provider": "github",
+      "revision": "6b176fba16b2b63f90797cac2ace5491f41d6d89"
+    },
     "output": "docs/architecture/round-1-flow.html"
   },
   "lanes": [
@@ -129,12 +134,35 @@
       "tag": "SAR, 15% VAT incl."
     },
     {
+      "id": "upload",
+      "lane": "buyer",
+      "col": 1,
+      "type": "frontend",
+      "label": "Upload + link to RFQ",
+      "sublabel": "WhatsApp photo, forwarded PDF",
+      "tag": "spec 026 · ADR-028",
+      "sources": [
+        {
+          "path": "apps/api/src/procurepilot_api/modules/quotations/router.py",
+          "line": 75,
+          "end_line": 92,
+          "label": "PUT rfq-link"
+        },
+        {
+          "path": "apps/api/src/procurepilot_api/modules/rfq/link_service.py",
+          "line": 155,
+          "end_line": 177,
+          "label": "link_quotation_to_rfq"
+        }
+      ]
+    },
+    {
       "id": "ingest",
       "lane": "system",
       "col": 1,
       "type": "backend",
       "label": "Ingest + extract",
-      "sublabel": "reply tied to its RFQ",
+      "sublabel": "tied to its RFQ: thread or link",
       "tag": "keeps the pack column"
     },
     {
@@ -161,8 +189,28 @@
       "col": 3,
       "type": "security",
       "label": "Guardrail check",
-      "sublabel": "all replies matched?",
-      "tag": "ADR-019"
+      "sublabel": "every reply settled?",
+      "tag": "ADR-019",
+      "sources": [
+        {
+          "path": "apps/api/src/procurepilot_api/modules/rfq/guardrail_evaluation.py",
+          "line": 123,
+          "end_line": 128,
+          "label": "settled reply set"
+        },
+        {
+          "path": "apps/api/src/procurepilot_api/modules/rfq/guardrail_evaluation.py",
+          "line": 272,
+          "end_line": 283,
+          "label": "evaluate once none pending"
+        },
+        {
+          "path": "apps/api/src/procurepilot_api/modules/rfq/guardrails.py",
+          "line": 98,
+          "end_line": 108,
+          "label": "min_response_count"
+        }
+      ]
     },
     {
       "id": "compare",
@@ -214,16 +262,44 @@
       "type": "database",
       "label": "Purchase order",
       "sublabel": "draft · net + tax",
-      "tag": "never sent by the app"
+      "tag": "never sent by the app",
+      "sources": [
+        {
+          "path": "apps/api/src/procurepilot_api/modules/orders/service.py",
+          "line": 1008,
+          "end_line": 1046,
+          "label": "submit records savings"
+        }
+      ]
     },
     {
       "id": "outcome",
       "lane": "savings",
       "col": 5,
       "type": "database",
-      "label": "Record outcome",
-      "sublabel": "Savings Ledger · pending",
-      "tag": "baseline: last PO price"
+      "label": "Pending saving per line",
+      "sublabel": "recorded on submit · ADR-029",
+      "tag": "counts once a person verifies",
+      "sources": [
+        {
+          "path": "apps/api/src/procurepilot_api/modules/savings/service.py",
+          "line": 305,
+          "end_line": 312,
+          "label": "record_submitted_order"
+        },
+        {
+          "path": "apps/api/src/procurepilot_api/modules/orders/service.py",
+          "line": 554,
+          "end_line": 564,
+          "label": "cancel reverses"
+        },
+        {
+          "path": "apps/api/src/procurepilot_api/modules/orders/service.py",
+          "line": 598,
+          "end_line": 644,
+          "label": "withdraw reverses"
+        }
+      ]
     }
   ],
   "edges": [
@@ -240,6 +316,21 @@
       "to": "ingest",
       "label": "reply + PDF",
       "variant": "emphasis"
+    },
+    {
+      "id": "reply-upload",
+      "from": "reply",
+      "to": "upload",
+      "label": "outside the thread",
+      "variant": "dashed",
+      "role": "branch"
+    },
+    {
+      "id": "upload-ingest",
+      "from": "upload",
+      "to": "ingest",
+      "label": "extract",
+      "variant": "dashed"
     },
     {
       "id": "ingest-review",
@@ -326,7 +417,7 @@
       "id": "po-outcome",
       "from": "po",
       "to": "outcome",
-      "label": "submit order",
+      "label": "submit records it",
       "variant": "emphasis"
     }
   ],
@@ -341,6 +432,14 @@
       ]
     },
     {
+      "dot": "violet",
+      "title": "Quotes outside the thread (spec 026)",
+      "items": [
+        "A WhatsApp photo or forwarded PDF is uploaded and linked to its RFQ (ADR-028)",
+        "A linked quote counts as a reply for matching, the guardrail and the split"
+      ]
+    },
+    {
       "dot": "amber",
       "title": "Split (spec 024)",
       "items": [
@@ -350,10 +449,11 @@
     },
     {
       "dot": "rose",
-      "title": "Known gap W2 (PPS-148)",
+      "title": "W2 decided 2026-12-03, not built (PPS-148)",
       "items": [
-        "An enabled guardrail drafts one request and converts the RFQ",
-        "A split can then no longer be prepared on that RFQ"
+        "Today an enabled guardrail drafts one request and converts the RFQ, so no split can follow",
+        "Decided: it holds when a split beats the best single reply by more than a per-guardrail %",
+        "With min_response_count 1 it fires on the first settled reply; waiting for every recipient is decided, not built (PPS-244)"
       ]
     },
     {
@@ -361,7 +461,16 @@
       "title": "Money rules",
       "items": [
         "VAT-inclusive quotes keep printed prices; orders and savings are net + tax (ADR-021)",
-        "Savings stay pending until verified; no autonomous purchasing"
+        "A saving counts once a person verifies it; no autonomous purchasing"
+      ]
+    },
+    {
+      "dot": "slate",
+      "title": "Savings on submit (ADR-029)",
+      "items": [
+        "Submitting the order records a pending saving per line, in the same transaction",
+        "Cancelling or withdrawing the order reverses it (append-only reversal)",
+        "«Record outcome» is no longer the normal step; corrections come later (PPS-250)"
       ]
     }
   ]

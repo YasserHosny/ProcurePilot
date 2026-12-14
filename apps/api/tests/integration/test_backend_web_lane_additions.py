@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -301,6 +301,8 @@ def test_prepare_request_uses_rfq_needed_by_date_and_returns_draft_id(
         branch_id = uuid4()
         rfq_id, recipient_id, response_id = uuid4(), uuid4(), uuid4()
         quote_id = uuid4()
+        # Relative to today: a request cannot be prepared for a required-by date that has passed.
+        needed_by = date.today() + timedelta(days=30)
         with pytest.importorskip("psycopg").connect(TEST_DATABASE_URL) as conn:
             with conn.cursor() as cur:
                 ensure_quotation_reference_data(cur)
@@ -320,8 +322,14 @@ def test_prepare_request_uses_rfq_needed_by_date_and_returns_draft_id(
                 )
                 line_id = make_line(cur, context.workspace, quote_id)
                 cur.execute(
-                    "insert into rfq (id,tenant_id,created_by_membership_id,status,needed_by_date,idempotency_key) values (%s,%s,%s,'sent','2026-12-19',%s)",  # noqa: E501
-                    (rfq_id, context.workspace.tenant_id, context.workspace.membership_id, uuid4()),
+                    "insert into rfq (id,tenant_id,created_by_membership_id,status,needed_by_date,idempotency_key) values (%s,%s,%s,'sent',%s,%s)",  # noqa: E501
+                    (
+                        rfq_id,
+                        context.workspace.tenant_id,
+                        context.workspace.membership_id,
+                        needed_by,
+                        uuid4(),
+                    ),
                 )
                 cur.execute(
                     "insert into rfq_line (tenant_id,rfq_id,workspace_product_id,quantity) values (%s,%s,%s,2)",  # noqa: E501
@@ -393,7 +401,7 @@ def test_prepare_request_uses_rfq_needed_by_date_and_returns_draft_id(
                     "select required_by_date from purchase_request where id=%s",
                     (response.purchase_request_id,),
                 )
-                assert cur.fetchone()[0] == date(2026, 12, 19)
+                assert cur.fetchone()[0] == needed_by
 
 
 def test_orders_next_number_supplier_prefill_and_duplicate_number_conflict(
@@ -496,7 +504,7 @@ def test_orders_next_number_supplier_prefill_and_duplicate_number_conflict(
                         context.workspace.membership_id,
                     ),
                 )
-                cur.execute("set local role authenticated")
+                cur.execute("set local role ledger_app")
                 cur.execute(
                     "insert into purchase_order (tenant_id,order_number,supplier_id,status,order_date,total_amount,total_currency,tax_amount,tax_currency,source_kind,source_reference,created_by,create_idempotency_key) values (%s,'PO-000009',%s,'draft',current_date,1,'GBP',0,'GBP','manual','fixture',%s,%s)",  # noqa: E501
                     (

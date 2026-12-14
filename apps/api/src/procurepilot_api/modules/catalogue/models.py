@@ -212,6 +212,8 @@ class ImportResult(BaseModel):
     created: int
     skipped: int
     updated: int
+    # Lines of new products not added because the workspace's plan was full (PPS-299).
+    refused_plan_limit: list[int] = Field(default_factory=list)
 
 
 def _validate_gtin(value: str | None) -> str | None:

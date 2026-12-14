@@ -1,6 +1,7 @@
 import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { provideHttpClient, withXhr } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { MatDialog } from '@angular/material/dialog';
 import { DomSanitizer } from '@angular/platform-browser';
 import { TranslateService, provideTranslateService } from '@ngx-translate/core';
 
@@ -9,6 +10,7 @@ import enCatalog from '../../../../../../../packages/i18n/en.json';
 import type { FieldExtraction, QuotationDetail } from '../../../core/api/models';
 import { FormatService } from '../../../core/format/format.service';
 import { QuotationDocPreviewComponent } from './quotation-doc-preview.component';
+import { QuotationImageViewerComponent } from './quotation-image-viewer.component';
 
 describe('QuotationDocPreviewComponent provenance', () => {
   let fixture: ComponentFixture<QuotationDocPreviewComponent>;
@@ -64,14 +66,85 @@ describe('QuotationDocPreviewComponent provenance', () => {
     });
   }
 
-  for (const mime of ['application/pdf', 'image/png', 'image/jpeg', 'text/plain']) {
+  for (const mime of ['application/pdf', 'text/plain']) {
     it(`renders an iframe for ${mime}`, () => {
       fixture.componentRef.setInput('quotation', { document: { mime_type: mime } } as QuotationDetail);
       fixture.componentRef.setInput('safePreviewUrl', TestBed.inject(DomSanitizer).bypassSecurityTrustResourceUrl('about:blank'));
       fixture.detectChanges();
       expect(fixture.nativeElement.querySelector('iframe')).not.toBeNull();
+      expect(fixture.nativeElement.querySelector('img.image-preview')).toBeNull();
     });
   }
+
+  // PPS-257: in an iframe, the browser's own image document has an <img> with no alt (axe image-alt).
+  for (const mime of ['image/png', 'image/jpeg']) {
+    it(`renders ${mime} as an image named for the quote, in English and Arabic`, () => {
+      const translate = TestBed.inject(TranslateService);
+      translate.setTranslation('en', enCatalog, true);
+      translate.setTranslation('ar', arCatalog, true);
+      translate.use('en');
+      fixture.componentRef.setInput('quotation', { document: { mime_type: mime } } as QuotationDetail);
+      fixture.componentRef.setInput('documentFileName', 'IMG-20261203-WA0031.jpg');
+      fixture.componentRef.setInput(
+        'safePreviewUrl',
+        TestBed.inject(DomSanitizer).bypassSecurityTrustResourceUrl('https://storage.example.test/quote.jpg'),
+      );
+      fixture.detectChanges();
+
+      const root = fixture.nativeElement as HTMLElement;
+      expect(root.querySelector('iframe')).toBeNull();
+      const img = root.querySelector<HTMLImageElement>('img.image-preview')!;
+      expect(img.getAttribute('src')).toBe('https://storage.example.test/quote.jpg');
+      expect(img.getAttribute('alt')).toBe(
+        enCatalog.quotations.review.preview.imageAlt.replace('{{name}}', 'IMG-20261203-WA0031.jpg'),
+      );
+      expect(img.hasAttribute('data-preview-loaded')).toBeFalse();
+      img.dispatchEvent(new Event('load'));
+      fixture.detectChanges();
+      expect(img.getAttribute('data-preview-loaded')).toBe('true');
+
+      translate.use('ar');
+      fixture.detectChanges();
+      expect(img.getAttribute('alt')).toBe(
+        arCatalog.quotations.review.preview.imageAlt.replace('{{name}}', 'IMG-20261203-WA0031.jpg'),
+      );
+    });
+  }
+
+  // PPS-264: the fitted photo is too small to read; it opens full size.
+  it('opens a photo quote full size from a labelled button around the preview', () => {
+    const translate = TestBed.inject(TranslateService);
+    translate.setTranslation('en', enCatalog, true);
+    translate.use('en');
+    const src = TestBed.inject(DomSanitizer).bypassSecurityTrustResourceUrl('https://storage.example.test/quote.jpg');
+    fixture.componentRef.setInput('quotation', { document: { mime_type: 'image/jpeg' } } as QuotationDetail);
+    fixture.componentRef.setInput('documentFileName', 'IMG-20261203-WA0031.jpg');
+    fixture.componentRef.setInput('safePreviewUrl', src);
+    fixture.detectChanges();
+
+    const open = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button.image-open')!;
+    expect(open.querySelector('img.image-preview')).not.toBeNull();
+    const visible = enCatalog.quotations.review.preview.openFullSize;
+    expect(open.textContent).toContain(visible);
+    expect(open.getAttribute('aria-label')).toBe(
+      enCatalog.quotations.review.preview.openFullSizeLabel.replace('{{name}}', 'IMG-20261203-WA0031.jpg'),
+    );
+    expect(open.getAttribute('aria-label')).toContain(visible);
+
+    const dialog = TestBed.inject(MatDialog);
+    const opened = spyOn(dialog, 'open');
+    open.click();
+    expect(opened).toHaveBeenCalledOnceWith(
+      QuotationImageViewerComponent,
+      jasmine.objectContaining({ data: { src, name: 'IMG-20261203-WA0031.jpg' } }),
+    );
+  });
+
+  it('has no full-size button for a PDF', () => {
+    fixture.componentRef.setInput('safePreviewUrl', TestBed.inject(DomSanitizer).bypassSecurityTrustResourceUrl('about:blank'));
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).querySelector('button.image-open')).toBeNull();
+  });
 
   it('renders Arabic string provenance as plain auto-direction text without JSON quotes', () => {
     const values = Array.from(fixture.nativeElement.querySelectorAll('.prov-val[dir="auto"]')) as HTMLElement[];

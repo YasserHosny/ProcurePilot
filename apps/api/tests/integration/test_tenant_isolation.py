@@ -1669,7 +1669,7 @@ def test_verified_saving_record_is_immutable_to_every_role(
     `bypassrls`, so RLS plays no part in this second check) is used to prove directly."""
     conn, alpha, _beta = workspaces
     with conn.cursor() as cur:
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         cur.execute(
             "update saving_record set status='verified', verified_at=now(), verified_by=%s "
             "where id = %s",
@@ -1691,6 +1691,423 @@ def test_verified_saving_record_is_immutable_to_every_role(
                 (alpha.saving_record_id,),
             )
         conn.rollback()
+
+
+# The ledger tables (purchase_order, purchase_order_line, purchase_record, saving_record,
+# saving_reversal) are written only by the API, as `ledger_app`, a role no client can become
+# (PPS-252, the 20261120000100 pattern; 20261203170000, 20261203180000). A token used directly
+# against PostgREST gets `authenticated`, which can read them and nothing else, so it can't change
+# an order's status without the savings, request and audit effects the API applies with it.
+
+
+def act_as_ledger_app(cur: psycopg.Cursor, workspace: Workspace) -> None:
+    """Become a member of `workspace` as the API does to write orders and savings."""
+    cur.execute("set local role ledger_app")
+    cur.execute("select set_config('request.jwt.claims', %s, true)", (workspace.claims(),))
+
+
+def _order_with_saving(
+    cur: psycopg.Cursor,
+    workspace: Workspace,
+    *,
+    status: str,
+    recording_source: str = "order_submitted",
+    with_saving: bool = True,
+) -> tuple[UUID, UUID]:
+    """A purchase order in `status` whose one line carries a pending saving (ADR-029).
+
+    Written as the table owner, as a fixture; returns (order id, saving id), or (order id, line id)
+    without a saving."""
+    order_id, line_id, purchase_id, saving_id = uuid4(), uuid4(), uuid4(), uuid4()
+    cur.execute("reset role")
+    cur.execute(
+        "insert into purchase_order (id,tenant_id,order_number,supplier_id,status,"
+        "order_date,total_amount,total_currency,tax_amount,tax_currency,"
+        "source_reference,created_by) "
+        "values (%s,%s,%s,%s,'submitted',current_date,10,'GBP',0,'GBP','pps-247',%s)",
+        (
+            order_id,
+            workspace.tenant_id,
+            f"PO-247-{uuid4().hex[:8]}",
+            workspace.supplier_id,
+            workspace.membership_id,
+        ),
+    )
+    cur.execute(
+        "insert into purchase_order_line (id,tenant_id,purchase_order_id,line_number,"
+        "workspace_product_id,description,ordered_quantity,base_unit,unit_price_amount,"
+        "unit_price_currency,tax_amount,tax_currency,line_total_amount,line_total_currency) "
+        "values (%s,%s,%s,1,%s,'line',1,'each',10,'GBP',0,'GBP',10,'GBP')",
+        (line_id, workspace.tenant_id, order_id, workspace.workspace_product_id),
+    )
+    if not with_saving:
+        cur.execute("update purchase_order set status = %s where id = %s", (status, order_id))
+        return order_id, line_id
+    cur.execute(
+        "insert into purchase_record (id,tenant_id,workspace_product_id,recorded_by,quantity,"
+        "base_unit,unit_price_amount,unit_price_currency,total_paid_amount,total_paid_currency,"
+        "delivery_result,purchase_order_line_id,recording_source) "
+        "values (%s,%s,%s,%s,1,'each',10,'GBP',10,'GBP','ordered',%s,%s)",
+        (
+            purchase_id,
+            workspace.tenant_id,
+            workspace.workspace_product_id,
+            workspace.membership_id,
+            line_id,
+            recording_source,
+        ),
+    )
+    cur.execute(
+        "insert into saving_record (id,tenant_id,purchase_record_id,workspace_product_id,"
+        "baseline_policy,actual_value_amount,actual_value_currency,calculation_version,"
+        "calculation_inputs,recorded_by) "
+        "values (%s,%s,%s,%s,'none_available',10,'GBP','test-fixture-v1','{}'::jsonb,%s)",
+        (
+            saving_id,
+            workspace.tenant_id,
+            purchase_id,
+            workspace.workspace_product_id,
+            workspace.membership_id,
+        ),
+    )
+    if status != "submitted":
+        # A fixture state, not a transition under test: skip the lifecycle guard for this write.
+        cur.execute("set local session_replication_role = replica")
+        cur.execute("update purchase_order set status = %s where id = %s", (status, order_id))
+        cur.execute("set local session_replication_role = default")
+    return order_id, saving_id
+
+
+def _reverse(
+    cur: psycopg.Cursor,
+    workspace: Workspace,
+    order_id: UUID,
+    saving_id: UUID,
+    reason: str = "order_cancelled",
+) -> None:
+    cur.execute(
+        "insert into saving_reversal (tenant_id,saving_record_id,purchase_order_id,reason,"
+        "reversed_by) values (%s,%s,%s,%s,%s)",
+        (workspace.tenant_id, saving_id, order_id, reason, workspace.membership_id),
+    )
+
+
+_LEDGER_WRITES = {
+    "order status": "update purchase_order set status = 'cancelled' where id = %(order)s",
+    "order insert": (
+        "insert into purchase_order (tenant_id,order_number,supplier_id,status,order_date,"
+        "total_amount,total_currency,tax_amount,tax_currency,source_reference,created_by) "
+        "values (%(tenant)s,'PO-DIRECT',%(supplier)s,'draft',current_date,1,'GBP',0,'GBP',"
+        "'direct',%(member)s)"
+    ),
+    "order line insert": (
+        "insert into purchase_order_line (tenant_id,purchase_order_id,line_number,"
+        "description,ordered_quantity,base_unit,unit_price_amount,unit_price_currency,"
+        "tax_amount,tax_currency,line_total_amount,line_total_currency) "
+        "values (%(tenant)s,%(draft)s,2,'direct',1,'each',1,'GBP',0,'GBP',1,'GBP')"
+    ),
+    "order line update": (
+        "update purchase_order_line set description = 'direct' where purchase_order_id = %(draft)s"
+    ),
+    "order line delete": "delete from purchase_order_line where purchase_order_id = %(draft)s",
+    "purchase record insert": (
+        "insert into purchase_record (tenant_id,workspace_product_id,recorded_by,quantity,"
+        "base_unit,unit_price_amount,unit_price_currency,total_paid_amount,total_paid_currency,"
+        "delivery_result) values (%(tenant)s,%(product)s,%(member)s,1,'each',1,'GBP',1,'GBP',"
+        "'delivered')"
+    ),
+    "saving insert": (
+        "insert into saving_record (tenant_id,purchase_record_id,workspace_product_id,"
+        "baseline_policy,actual_value_amount,actual_value_currency,calculation_version,"
+        "calculation_inputs,recorded_by) values (%(tenant)s,%(purchase)s,%(product)s,"
+        "'none_available',1,'GBP','direct','{}'::jsonb,%(member)s)"
+    ),
+    "saving verify": (
+        "update saving_record set status='verified', verified_at=now(), verified_by=%(member)s "
+        "where id = %(saving)s"
+    ),
+    "reversal insert": (
+        "insert into saving_reversal (tenant_id,saving_record_id,purchase_order_id,reason,"
+        "reversed_by) values (%(tenant)s,%(saving)s,%(order)s,'order_cancelled',%(member)s)"
+    ),
+}
+
+
+@pytest.mark.parametrize("write", sorted(_LEDGER_WRITES))
+def test_a_member_token_cannot_write_the_ledger_tables(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace], write: str
+) -> None:
+    """PostgREST with an owner's own token: reads work, every write is refused (PPS-252)."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        order_id, saving_id = _order_with_saving(cur, alpha, status="submitted")
+        draft_id, _line = _order_with_saving(cur, alpha, status="draft", with_saving=False)
+        params = {
+            "tenant": alpha.tenant_id,
+            "member": alpha.membership_id,
+            "supplier": alpha.supplier_id,
+            "product": alpha.workspace_product_id,
+            # A purchase record with no saving yet, written as the table owner.
+            "purchase": _insert_extra_purchase_record(cur, alpha),
+            "order": order_id,
+            "draft": draft_id,
+            "saving": saving_id,
+        }
+        act_as(cur, alpha)
+        cur.execute("select count(*) from purchase_order where id = %s", (order_id,))
+        assert cur.fetchone()[0] == 1
+
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(_LEDGER_WRITES[write], params)
+
+
+def test_no_client_role_can_become_the_ledger_role(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, _alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        # `authenticator` is PostgREST's login role on Supabase; CI's stand-in has no such role.
+        cur.execute(
+            "select r.rolname from pg_roles r "
+            "where r.rolname in ('anon', 'authenticated', 'service_role', 'authenticator') "
+            "and pg_has_role(r.oid, 'ledger_app', 'MEMBER')"
+        )
+        assert cur.fetchall() == []
+
+
+def test_the_ledger_role_still_obeys_tenant_and_role_policies(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, beta = workspaces
+    with conn.cursor() as cur:
+        beta_order, _ = _order_with_saving(cur, beta, status="submitted")
+        viewer_user_id, _ = _insert_second_member(cur, alpha, role="viewer", label="viewer252")
+
+        act_as_ledger_app(cur, alpha)
+        cur.execute("update purchase_order set status = 'cancelled' where id = %s", (beta_order,))
+        assert cur.rowcount == 0
+
+        cur.execute("set local role ledger_app")
+        cur.execute(
+            "select set_config('request.jwt.claims', %s, true)",
+            (
+                json.dumps(
+                    {
+                        "sub": str(viewer_user_id),
+                        "tenant_id": str(alpha.tenant_id),
+                        "role": "authenticated",
+                        "member_role": "viewer",
+                    }
+                ),
+            ),
+        )
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(
+                "insert into purchase_record (tenant_id,workspace_product_id,recorded_by,"
+                "quantity,base_unit,unit_price_amount,unit_price_currency,total_paid_amount,"
+                "total_paid_currency,delivery_result) values (%s,%s,%s,1,'each',1,'GBP',1,'GBP',"
+                "'delivered')",
+                (alpha.tenant_id, alpha.workspace_product_id, alpha.membership_id),
+            )
+
+
+def test_saving_reversals_are_append_only_to_every_role(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """ADR-029: a reversal is outcome history (Constitution II): no role may change or remove it."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        order_id, saving_id = _order_with_saving(cur, alpha, status="cancelled")
+        act_as_ledger_app(cur, alpha)
+        _reverse(cur, alpha, order_id, saving_id)
+        cur.execute("select count(*) from current_saving_record where id = %s", (saving_id,))
+        assert cur.fetchone()[0] == 0
+
+        for statement in (
+            "update saving_reversal set reason = 'order_withdrawn' where saving_record_id = %s",
+            "delete from saving_reversal where saving_record_id = %s",
+        ):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
+                act_as_ledger_app(cur, alpha)
+                cur.execute(statement, (saving_id,))
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
+                cur.execute("set local role service_role")
+                cur.execute(statement, (saving_id,))
+            # The table owner holds every privilege; the trigger still refuses it.
+            with pytest.raises(psycopg.errors.RestrictViolation, match="append-only"):
+                with conn.transaction():
+                    cur.execute("reset role")
+                    cur.execute(statement, (saving_id,))
+        with pytest.raises(psycopg.errors.RestrictViolation, match="append-only"):
+            with conn.transaction():
+                cur.execute("reset role")
+                cur.execute("truncate saving_reversal")
+
+        # A reversed saving is final: not even its verification may change it.
+        with pytest.raises(psycopg.errors.RestrictViolation, match="reversed"):
+            with conn.transaction():
+                cur.execute("set local role service_role")
+                cur.execute(
+                    "update saving_record set status='verified', verified_at=now(), "
+                    "verified_by=%s where id = %s",
+                    (alpha.membership_id, saving_id),
+                )
+
+
+def test_a_saving_is_reversed_only_by_its_orders_cancellation_or_withdrawal(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """A member can't take a saving off the ledger without the order transition that does it."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        submitted, submitted_saving = _order_with_saving(cur, alpha, status="submitted")
+        manual_draft, manual_saving = _order_with_saving(
+            cur, alpha, status="draft", recording_source="manual"
+        )
+        cancelled, cancelled_saving = _order_with_saving(cur, alpha, status="cancelled")
+        refused = (
+            # The fixture's standalone saving: no order at all.
+            (submitted, alpha.saving_record_id, "order_cancelled"),
+            (submitted, submitted_saving, "order_cancelled"),
+            (manual_draft, manual_saving, "order_withdrawn"),
+            # The right saving, but naming another order.
+            (submitted, cancelled_saving, "order_cancelled"),
+            (cancelled, cancelled_saving, "order_withdrawn"),
+        )
+        for order_id, saving_id, reason in refused:
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
+                act_as_ledger_app(cur, alpha)
+                _reverse(cur, alpha, order_id, saving_id, reason)
+
+        act_as_ledger_app(cur, alpha)
+        _reverse(cur, alpha, cancelled, cancelled_saving)
+
+
+def test_a_correction_reverses_only_an_automatic_pending_saving_on_a_live_order(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """«Record outcome» replaces an automatic saving while it is pending (PPS-250). A manual or
+    verified saving, or one whose order is a draft or cancelled, can't be taken off this way."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        submitted, submitted_saving = _order_with_saving(cur, alpha, status="submitted")
+        received, received_saving = _order_with_saving(cur, alpha, status="received")
+        manual, manual_saving = _order_with_saving(
+            cur, alpha, status="submitted", recording_source="manual"
+        )
+        verified, verified_saving = _order_with_saving(cur, alpha, status="submitted")
+        cur.execute(
+            "update saving_record set status = 'verified', verified_at = now(), verified_by = %s "
+            "where id = %s",
+            (alpha.membership_id, verified_saving),
+        )
+        draft, draft_saving = _order_with_saving(cur, alpha, status="draft")
+        cancelled, cancelled_saving = _order_with_saving(cur, alpha, status="cancelled")
+        refused = (
+            (manual, manual_saving),
+            (verified, verified_saving),
+            (draft, draft_saving),
+            (cancelled, cancelled_saving),
+            # The right saving, but naming another order.
+            (submitted, received_saving),
+        )
+        for order_id, saving_id in refused:
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
+                act_as_ledger_app(cur, alpha)
+                _reverse(cur, alpha, order_id, saving_id, "corrected")
+
+        act_as_ledger_app(cur, alpha)
+        _reverse(cur, alpha, submitted, submitted_saving, "corrected")
+        _reverse(cur, alpha, received, received_saving, "corrected")
+
+
+def test_cancelling_or_withdrawing_an_order_reverses_its_savings_on_any_write_path(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """The reversal is part of the status change itself (ADR-029), so an order cancelled or
+    withdrawn through the database API, not the app, can't leave its savings counting."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        withdrawn, withdrawn_saving = _order_with_saving(cur, alpha, status="submitted")
+        cancelled, cancelled_saving = _order_with_saving(cur, alpha, status="submitted")
+        act_as_ledger_app(cur, alpha)
+        cur.execute("update purchase_order set status = 'draft' where id = %s", (withdrawn,))
+        cur.execute("update purchase_order set status = 'cancelled' where id = %s", (cancelled,))
+
+        cur.execute(
+            "select saving_record_id, purchase_order_id, reason, reversed_by from saving_reversal "
+            "where saving_record_id in (%s, %s) order by reason",
+            (withdrawn_saving, cancelled_saving),
+        )
+        assert cur.fetchall() == [
+            (cancelled_saving, cancelled, "order_cancelled", alpha.membership_id),
+            (withdrawn_saving, withdrawn, "order_withdrawn", alpha.membership_id),
+        ]
+
+
+def test_another_workspaces_saving_reversals_are_invisible_and_unwritable(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, beta = workspaces
+    with conn.cursor() as cur:
+        beta_order, beta_saving = _order_with_saving(cur, beta, status="cancelled")
+        cur.execute("reset role")
+        _reverse(cur, beta, beta_order, beta_saving)
+
+        act_as(cur, alpha)
+        cur.execute(
+            "select count(*) from saving_reversal where saving_record_id = %s", (beta_saving,)
+        )
+        assert cur.fetchone()[0] == 0
+
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
+            act_as(cur, alpha)
+            _reverse(cur, beta, beta_order, beta_saving)
+        # Alpha's own tenant with Beta's saving and order: refused before any key is checked, so
+        # the error says nothing about whether they exist.
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
+            act_as(cur, alpha)
+            cur.execute(
+                "insert into saving_reversal (tenant_id,saving_record_id,purchase_order_id,"
+                "reason,reversed_by) values (%s,%s,%s,'order_cancelled',%s)",
+                (alpha.tenant_id, beta_saving, beta_order, alpha.membership_id),
+            )
+
+
+def test_purchase_records_are_written_only_by_owner_or_buyer_for_submitted_orders(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """Nothing may sit on a draft's line and block its submission, and a written record is never
+    changed or removed by a client (ADR-029)."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _draft_order, draft_line = _order_with_saving(cur, alpha, status="draft", with_saving=False)
+        viewer_user_id, _ = _insert_second_member(cur, alpha, role="viewer", label="viewer247")
+        record = (
+            "insert into purchase_record (tenant_id,workspace_product_id,recorded_by,quantity,"
+            "base_unit,unit_price_amount,unit_price_currency,total_paid_amount,"
+            "total_paid_currency,delivery_result,purchase_order_line_id) "
+            "values (%s,%s,%s,1,'each',1,'GBP',1,'GBP','ordered',%s)"
+        )
+
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
+            act_as(cur, alpha)
+            cur.execute(
+                record,
+                (alpha.tenant_id, alpha.workspace_product_id, alpha.membership_id, draft_line),
+            )
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
+            _act_as_role(cur, alpha, viewer_user_id, "viewer")
+            cur.execute(
+                record, (alpha.tenant_id, alpha.workspace_product_id, alpha.membership_id, None)
+            )
+        for statement in (
+            "update purchase_record set total_paid_amount = 1 where id = %s",
+            "delete from purchase_record where id = %s",
+        ):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
+                act_as(cur, alpha)
+                cur.execute(statement, (alpha.purchase_record_id,))
 
 
 def test_platform_invitations_are_unreadable_by_members(
@@ -2145,6 +2562,233 @@ def test_a_member_cannot_write_tenant_email_config_into_another_workspace(
                     f"hijack-{uuid4().hex[:8]}@ingest.procurepilot.test",
                     alpha.membership_id,
                 ),
+            )
+
+
+# tenant_email_config.forwarding_address is server-managed (migration 20261203120000): the API
+# mints it from the workspace slug and inserts the row as `ingestion_app`, a role no client can
+# become. `authenticated` (what a token used directly against PostgREST gets) can neither insert
+# the row nor change the address afterwards.
+
+
+def act_as_ingestion_app(cur: psycopg.Cursor, workspace: Workspace) -> None:
+    """Become a member of `workspace` as the API does to insert into tenant_email_config."""
+    cur.execute("set local role ingestion_app")
+    cur.execute("select set_config('request.jwt.claims', %s, true)", (workspace.claims(),))
+
+
+_API_EMAIL_CONFIG_INSERT = (
+    # The exact statement the API runs (modules/ingestion/service.py, _upsert).
+    "insert into tenant_email_config "
+    "(tenant_id,forwarding_address,enabled,domain_allowlist,daily_limit,"
+    "spf_dkim_required,created_by) "
+    "values (%s,%s,true,null,100,false,%s) returning forwarding_address"
+)
+
+
+def _without_email_config(cur: psycopg.Cursor, workspace: Workspace) -> str:
+    """Remove the workspace's config row (as the database owner) and return its minted address."""
+    cur.execute("delete from tenant_email_config where tenant_id = %s", (workspace.tenant_id,))
+    cur.execute("select slug from tenant where id = %s", (workspace.tenant_id,))
+    return f"{cur.fetchone()[0]}@ingest.procurepilot.test"
+
+
+def _add_colleague(cur: psycopg.Cursor, workspace: Workspace, *, role: str) -> UUID:
+    """Add a second active member to the workspace (as the database owner)."""
+    user_id, membership_id = uuid4(), uuid4()
+    email = f"colleague-{user_id.hex[:8]}@example.test"
+    cur.execute("insert into auth.users (id,email) values (%s,%s)", (user_id, email))
+    cur.execute(
+        "insert into membership (id,tenant_id,user_id,email,role) values (%s,%s,%s,%s,%s)",
+        (membership_id, workspace.tenant_id, user_id, email, role),
+    )
+    return membership_id
+
+
+@pytest.mark.parametrize(
+    "assignment",
+    [
+        "forwarding_address = 'changed-' || forwarding_address",
+        "forwarding_address = upper(forwarding_address)",
+        "tenant_id = tenant_id",
+        "created_by = created_by",
+        "daily_count = 0",
+        "daily_count_date = current_date - 1",
+        "created_at = now()",
+    ],
+)
+@pytest.mark.parametrize("role", ["authenticated", "ingestion_app"])
+def test_an_owner_cannot_update_server_managed_email_config_columns(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+    role: str,
+    assignment: str,
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        if role == "authenticated":
+            act_as(cur, alpha)
+        else:
+            act_as_ingestion_app(cur, alpha)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(
+                f"update tenant_email_config set {assignment} where id = %s",
+                (alpha.tenant_email_config_id,),
+            )
+
+
+def test_an_owner_can_still_update_their_email_config_settings(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        act_as(cur, alpha)
+        cur.execute(
+            "update tenant_email_config set enabled = false, "
+            "domain_allowlist = array['supplier.example'], daily_limit = 250, "
+            "spf_dkim_required = true, updated_at = now() where id = %s "
+            "returning forwarding_address",
+            (alpha.tenant_email_config_id,),
+        )
+        assert cur.rowcount == 1
+
+
+def test_a_client_role_cannot_insert_email_config_even_with_its_own_address(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        minted = _without_email_config(cur, alpha)
+        act_as(cur, alpha)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(_API_EMAIL_CONFIG_INSERT, (alpha.tenant_id, minted, alpha.membership_id))
+
+
+def test_no_client_role_can_become_the_email_config_insert_role(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, _alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        # `authenticator` is PostgREST's login role on Supabase; CI's stand-in has no such role.
+        cur.execute(
+            "select r.rolname from pg_roles r "
+            "where r.rolname in ('anon', 'authenticated', 'service_role', 'authenticator') "
+            "and pg_has_role(r.oid, 'ingestion_app', 'MEMBER')"
+        )
+        assert cur.fetchall() == []
+
+
+def test_the_api_role_can_insert_the_workspaces_own_forwarding_address(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        minted = _without_email_config(cur, alpha)
+        act_as_ingestion_app(cur, alpha)
+        cur.execute(_API_EMAIL_CONFIG_INSERT, (alpha.tenant_id, minted, alpha.membership_id))
+        assert cur.fetchone() == (minted,)
+
+
+@pytest.mark.parametrize("address", ["another", "another_workspaces", "own_upper_case"])
+def test_the_api_role_cannot_insert_a_forwarding_address_that_is_not_the_workspaces(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+    address: str,
+) -> None:
+    conn, alpha, beta = workspaces
+    with conn.cursor() as cur:
+        minted = _without_email_config(cur, alpha)
+        cur.execute(
+            "select forwarding_address from tenant_email_config where tenant_id = %s",
+            (beta.tenant_id,),
+        )
+        betas_address = str(cur.fetchone()[0])
+        forwarding_address = {
+            "another": f"other-{uuid4().hex[:8]}@ingest.procurepilot.test",
+            "another_workspaces": betas_address.upper(),
+            "own_upper_case": minted.upper(),
+        }[address]
+        act_as_ingestion_app(cur, alpha)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(
+                _API_EMAIL_CONFIG_INSERT,
+                (alpha.tenant_id, forwarding_address, alpha.membership_id),
+            )
+
+
+def test_the_api_role_cannot_insert_email_config_into_another_workspace(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, beta = workspaces
+    with conn.cursor() as cur:
+        betas_minted = _without_email_config(cur, beta)
+        act_as_ingestion_app(cur, alpha)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(
+                _API_EMAIL_CONFIG_INSERT, (beta.tenant_id, betas_minted, beta.membership_id)
+            )
+
+
+def test_the_api_role_cannot_insert_email_config_for_a_member_who_is_no_longer_owner(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        minted = _without_email_config(cur, alpha)
+        # The token still says owner; the live membership no longer does. (A workspace must
+        # keep one owner, so a colleague takes over first.)
+        _add_colleague(cur, alpha, role="owner")
+        cur.execute("update membership set role = 'buyer' where id = %s", (alpha.membership_id,))
+        act_as_ingestion_app(cur, alpha)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(_API_EMAIL_CONFIG_INSERT, (alpha.tenant_id, minted, alpha.membership_id))
+
+
+def test_the_api_role_cannot_insert_email_config_created_by_another_member(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        minted = _without_email_config(cur, alpha)
+        colleague_membership_id = _add_colleague(cur, alpha, role="buyer")
+        act_as_ingestion_app(cur, alpha)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(
+                _API_EMAIL_CONFIG_INSERT, (alpha.tenant_id, minted, colleague_membership_id)
+            )
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [("daily_count", "0"), ("daily_count_date", "current_date"), ("created_at", "now()")],
+)
+def test_the_api_role_cannot_insert_server_managed_email_config_columns(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+    column: str,
+    value: str,
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        minted = _without_email_config(cur, alpha)
+        act_as_ingestion_app(cur, alpha)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(
+                "insert into tenant_email_config "
+                f"(tenant_id,forwarding_address,created_by,{column}) values (%s,%s,%s,{value})",
+                (alpha.tenant_id, minted, alpha.membership_id),
+            )
+
+
+def test_forwarding_addresses_are_unique_whatever_their_case(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, beta = workspaces
+    with conn.cursor() as cur:
+        # As the database owner: this is the table's own rule, not a client-role restriction.
+        with pytest.raises(psycopg.errors.UniqueViolation):
+            cur.execute(
+                "update tenant_email_config set forwarding_address = "
+                "(select upper(forwarding_address) from tenant_email_config where tenant_id = %s) "
+                "where tenant_id = %s",
+                (beta.tenant_id, alpha.tenant_id),
             )
 
 
@@ -2714,8 +3358,15 @@ def _insert_second_member(
     return user_id, membership_id
 
 
-def _act_as_role(cur: psycopg.Cursor, workspace: Workspace, user_id: UUID, role: str) -> None:
-    cur.execute("set local role authenticated")
+def _act_as_role(
+    cur: psycopg.Cursor,
+    workspace: Workspace,
+    user_id: UUID,
+    role: str,
+    *,
+    db_role: str = "authenticated",
+) -> None:
+    cur.execute(f"set local role {db_role}")
     cur.execute(
         "select set_config('request.jwt.claims', %s, true)",
         (
@@ -2773,7 +3424,7 @@ def test_a_demoted_member_cannot_insert_a_saving_record_on_a_stale_token(
     current_membership_role() (a live lookup, not a claim read) is what makes that true."""
     conn, alpha, _beta = workspaces
     with conn.cursor() as cur:
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         purchase_record_id = _insert_extra_purchase_record(cur, alpha)
 
         # The owner-guard trigger refuses to demote a tenant's last active owner -- mint a second
@@ -2785,7 +3436,7 @@ def test_a_demoted_member_cannot_insert_a_saving_record_on_a_stale_token(
 
         # alpha's own claims() still says "owner" -- a stale, unrefreshed token, exactly as a real
         # demoted member's existing session would present until they next sign in.
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         sql, params = _pending_saving_record_payload(alpha, purchase_record_id)
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             cur.execute(sql, params)
@@ -2799,7 +3450,7 @@ def test_a_verification_update_cannot_also_smuggle_in_evidence_changes(
     single statement that verifies AND rewrites the evidence it is meant to freeze."""
     conn, alpha, _beta = workspaces
     with conn.cursor() as cur:
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         purchase_record_id = _insert_extra_purchase_record(cur, alpha)
         sql, params = _pending_saving_record_payload(alpha, purchase_record_id)
         saving_id = params[0]
@@ -2819,13 +3470,13 @@ def test_a_viewer_cannot_insert_a_saving_record(
 ) -> None:
     conn, alpha, _beta = workspaces
     with conn.cursor() as cur:
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         purchase_record_id = _insert_extra_purchase_record(cur, alpha)
 
         viewer_user_id, _viewer_membership_id = _insert_second_member(
             cur, alpha, role="viewer", label="viewer5"
         )
-        _act_as_role(cur, alpha, viewer_user_id, "viewer")
+        _act_as_role(cur, alpha, viewer_user_id, "viewer", db_role="ledger_app")
         sql, params = _pending_saving_record_payload(alpha, purchase_record_id)
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             cur.execute(sql, params)
@@ -2865,7 +3516,7 @@ def test_an_owner_can_record_and_then_verify_a_saving(
     """The legitimate two-step flow still works after the RLS hardening."""
     conn, alpha, _beta = workspaces
     with conn.cursor() as cur:
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         second_purchase_id = _insert_extra_purchase_record(cur, alpha)
         sql, params = _pending_saving_record_payload(alpha, second_purchase_id)
         saving_id = params[0]
@@ -2884,14 +3535,14 @@ def test_a_viewer_cannot_verify_a_pending_saving_record(
 ) -> None:
     conn, alpha, _beta = workspaces
     with conn.cursor() as cur:
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         purchase_record_id = _insert_extra_purchase_record(cur, alpha)
         sql, params = _pending_saving_record_payload(alpha, purchase_record_id)
         saving_id = params[0]
         cur.execute(sql, params)
 
         viewer_user_id, _ = _insert_second_member(cur, alpha, role="viewer", label="viewer5b")
-        _act_as_role(cur, alpha, viewer_user_id, "viewer")
+        _act_as_role(cur, alpha, viewer_user_id, "viewer", db_role="ledger_app")
         cur.execute(
             "update saving_record set status='verified', verified_at=now(), "
             "verified_by=%s where id=%s and status='pending'",
@@ -2997,7 +3648,7 @@ def test_a_member_cannot_link_purchase_order_to_cross_tenant_request_or_line(
     order_id = uuid4()
     beta_order_id = uuid4()
     with conn.cursor() as cur:
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         cur.execute("savepoint cross_tenant_order_header")
         with pytest.raises(psycopg.errors.ForeignKeyViolation):
             cur.execute(
@@ -3048,7 +3699,7 @@ def test_a_member_cannot_link_purchase_order_to_cross_tenant_request_or_line(
                 ),
             )
         cur.execute("rollback to savepoint cross_tenant_order_line")
-        act_as(cur, beta)
+        act_as_ledger_app(cur, beta)
         cur.execute(
             "insert into purchase_order (id,tenant_id,order_number,supplier_id,order_date,"
             "total_amount,total_currency,tax_amount,tax_currency,source_reference,"
@@ -3130,7 +3781,7 @@ def test_purchase_order_line_direct_delete_requires_draft_parent(
                 ),
             )
 
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         cur.execute("delete from purchase_order_line where id = %s", (submitted_line_id,))
         assert cur.rowcount == 0
         cur.execute("select count(*) from purchase_order_line where id = %s", (submitted_line_id,))
@@ -3406,7 +4057,7 @@ def test_an_order_cannot_take_a_status_the_lifecycle_does_not_allow(
 ) -> None:
     conn, alpha, _beta = workspaces
     with conn.cursor() as cur:
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         order_id = _insert_order(cur, alpha, status=start)
         with pytest.raises(psycopg.errors.RestrictViolation, match="status"):
             cur.execute(
@@ -3435,7 +4086,7 @@ def test_an_order_follows_the_lifecycle_the_api_uses(
 ) -> None:
     conn, alpha, _beta = workspaces
     with conn.cursor() as cur:
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         order_id = _insert_order(cur, alpha, status=start)
         cur.execute(
             "update purchase_order set status = %s::purchase_order_status where id = %s",
@@ -3449,7 +4100,7 @@ def test_a_submitted_order_header_and_lines_are_frozen(
 ) -> None:
     conn, alpha, _beta = workspaces
     with conn.cursor() as cur:
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         order_id = _insert_order(cur, alpha, status="submitted")
         cur.execute("savepoint header_edit")
         with pytest.raises(psycopg.errors.RestrictViolation, match="draft"):
@@ -3476,7 +4127,7 @@ def test_a_draft_order_header_and_lines_stay_editable(
 ) -> None:
     conn, alpha, _beta = workspaces
     with conn.cursor() as cur:
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         order_id = _insert_order(cur, alpha)
         cur.execute("update purchase_order set total_amount = 2 where id = %s", (order_id,))
         assert cur.rowcount == 1
@@ -3492,7 +4143,7 @@ def test_a_line_cannot_be_moved_into_an_order_that_is_no_longer_a_draft(
 ) -> None:
     conn, alpha, _beta = workspaces
     with conn.cursor() as cur:
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         draft_id = _insert_order(cur, alpha)
         submitted_id = _insert_order(cur, alpha, status="submitted")
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
@@ -3530,7 +4181,7 @@ def test_a_submitted_order_with_evidence_cannot_go_back_to_draft(
 ) -> None:
     conn, alpha, _beta = workspaces
     with conn.cursor() as cur:
-        act_as(cur, alpha)
+        act_as_ledger_app(cur, alpha)
         order_id = _insert_order(cur, alpha, status="submitted")
         if evidence == "receipt":
             cur.execute(
@@ -3562,4 +4213,943 @@ def test_a_submitted_order_with_evidence_cannot_go_back_to_draft(
             )
         with pytest.raises(psycopg.errors.RestrictViolation, match="evidence"):
             cur.execute("update purchase_order set status = 'draft' where id = %s", (order_id,))
+        conn.rollback()
+
+
+# Supplier confirmations and delivery receipts are written only by the API, as ledger_app
+# (PPS-265): it moves the order's status and runs the three-way match and the audit with them, and
+# a direct one would block a withdraw or an edit of the draft's lines with none of that.
+_EVIDENCE_INSERTS = {
+    "supplier_confirmation": (
+        "insert into supplier_confirmation (tenant_id,purchase_order_id,supplier_reference,"
+        "confirmed_at,recorded_by,source_reference) values (%(tenant)s,%(order)s,'SO-1',now(),"
+        "%(member)s,'t') returning id"
+    ),
+    "supplier_confirmation_line": (
+        "insert into supplier_confirmation_line (tenant_id,supplier_confirmation_id,"
+        "purchase_order_id,purchase_order_line_id,confirmed_quantity,"
+        "confirmed_unit_price_amount,confirmed_unit_price_currency) "
+        "select %(tenant)s,%(parent)s,%(order)s,id,1,10,'GBP' "
+        "from purchase_order_line where purchase_order_id = %(order)s"
+    ),
+    "delivery_receipt": (
+        "insert into delivery_receipt (tenant_id,purchase_order_id,receipt_reference,"
+        "receipt_date,received_by,source_reference) values (%(tenant)s,%(order)s,'GRN-1',"
+        "current_date,%(member)s,'t') returning id"
+    ),
+    "delivery_receipt_line": (
+        "insert into delivery_receipt_line (tenant_id,delivery_receipt_id,purchase_order_id,"
+        "purchase_order_line_id,received_quantity) select %(tenant)s,%(parent)s,%(order)s,id,1 "
+        "from purchase_order_line where purchase_order_id = %(order)s"
+    ),
+}
+
+
+@pytest.mark.parametrize("table", list(_EVIDENCE_INSERTS))
+def test_a_members_token_cannot_write_order_evidence_directly(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace], table: str
+) -> None:
+    """An owner's own token, as PostgREST would use it, is refused on every evidence table."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        act_as_ledger_app(cur, alpha)
+        order_id = _insert_order(cur, alpha, status="submitted")
+        params = {"tenant": alpha.tenant_id, "order": order_id, "member": alpha.membership_id}
+        if table.endswith("_line"):
+            # The parent row, as the API writes it.
+            cur.execute(_EVIDENCE_INSERTS[table.removesuffix("_line")], params)
+            params["parent"] = cur.fetchone()[0]
+
+        act_as(cur, alpha)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
+            cur.execute(_EVIDENCE_INSERTS[table], params)
+        conn.rollback()
+
+
+@pytest.mark.parametrize("table", list(_EVIDENCE_INSERTS))
+def test_the_api_role_still_writes_order_evidence(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace], table: str
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        act_as_ledger_app(cur, alpha)
+        order_id = _insert_order(cur, alpha, status="submitted")
+        params = {"tenant": alpha.tenant_id, "order": order_id, "member": alpha.membership_id}
+        if table.endswith("_line"):
+            cur.execute(_EVIDENCE_INSERTS[table.removesuffix("_line")], params)
+            params["parent"] = cur.fetchone()[0]
+
+        cur.execute(_EVIDENCE_INSERTS[table], params)
+
+        assert cur.rowcount == 1
+        conn.rollback()
+
+
+_CROSS_TENANT_INSERTS = {
+    "supplier_confirmation": (
+        "insert into supplier_confirmation (tenant_id,purchase_order_id,supplier_reference,"
+        "confirmed_at,recorded_by,source_reference) values (%(tenant)s,%(order)s,'SO-X',now(),"
+        "%(member)s,'t')"
+    ),
+    "supplier_confirmation_line": (
+        "insert into supplier_confirmation_line (tenant_id,supplier_confirmation_id,"
+        "purchase_order_id,purchase_order_line_id,confirmed_quantity) "
+        "values (%(tenant)s,%(parent)s,%(order)s,%(line)s,1)"
+    ),
+    "delivery_receipt": (
+        "insert into delivery_receipt (tenant_id,purchase_order_id,receipt_reference,"
+        "receipt_date,received_by,source_reference) values (%(tenant)s,%(order)s,'GRN-X',"
+        "current_date,%(member)s,'t')"
+    ),
+    "delivery_receipt_line": (
+        "insert into delivery_receipt_line (tenant_id,delivery_receipt_id,purchase_order_id,"
+        "purchase_order_line_id,received_quantity) "
+        "values (%(tenant)s,%(parent)s,%(order)s,%(line)s,1)"
+    ),
+}
+
+
+@pytest.mark.parametrize("table", list(_EVIDENCE_INSERTS))
+def test_the_api_role_cannot_write_or_see_another_workspaces_order_evidence(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace], table: str
+) -> None:
+    """ledger_app is tenant-scoped like any member: with beta's claims, alpha's evidence is
+    invisible and an insert under alpha's tenant fails its INSERT policy."""
+    conn, alpha, beta = workspaces
+    with conn.cursor() as cur:
+        act_as_ledger_app(cur, alpha)
+        order_id = _insert_order(cur, alpha, status="submitted")
+        params = {"tenant": alpha.tenant_id, "order": order_id, "member": alpha.membership_id}
+        parent = table.removesuffix("_line")
+        cur.execute(_EVIDENCE_INSERTS[parent], params)
+        params["parent"] = cur.fetchone()[0]
+        cur.execute("select id from purchase_order_line where purchase_order_id = %s", (order_id,))
+        params["line"] = cur.fetchone()[0]
+
+        act_as_ledger_app(cur, beta)
+        cur.execute(f"select count(*) from {parent} where purchase_order_id = %s", (order_id,))  # noqa: S608
+        assert cur.fetchone()[0] == 0
+        # Explicit values under alpha's tenant, with alpha's real keys: only the policy stops it.
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="row-level security"):
+            cur.execute(_CROSS_TENANT_INSERTS[table], params)
+        conn.rollback()
+
+
+# member_invitation is written only by a live owner of the workspace (PPS-258). The API's
+# invitation routes are owner-only, but they write through PostgREST with the caller's own token,
+# so the database must hold the same line for a token used directly. Acceptance re-checks that
+# the invitation's issuer is still an active owner.
+
+
+def _member(cur: psycopg.Cursor, workspace: Workspace, *, role: str) -> tuple[UUID, UUID, str]:
+    """Add an active member (as the database owner); return (user_id, membership_id, claims)."""
+    user_id, membership_id = uuid4(), uuid4()
+    email = f"member-{user_id.hex[:8]}@example.test"
+    cur.execute("insert into auth.users (id,email) values (%s,%s)", (user_id, email))
+    cur.execute(
+        "insert into membership (id,tenant_id,user_id,email,role) values (%s,%s,%s,%s,%s)",
+        (membership_id, workspace.tenant_id, user_id, email, role),
+    )
+    claims = json.dumps(
+        {
+            "sub": str(user_id),
+            "tenant_id": str(workspace.tenant_id),
+            "role": "authenticated",
+            "member_role": role,
+        }
+    )
+    return user_id, membership_id, claims
+
+
+def _act_with_claims(cur: psycopg.Cursor, claims: str) -> None:
+    cur.execute("set local role authenticated")
+    cur.execute("select set_config('request.jwt.claims', %s, true)", (claims,))
+
+
+_API_INVITATION_INSERT = (
+    # The columns the API sends (modules/members/invitations.py, issue).
+    "insert into member_invitation "
+    "(tenant_id,email,display_name,role,token_hash,invited_by,expires_at,status) "
+    "values (%s,%s,null,%s,%s,%s,now() + interval '7 days','pending') returning id"
+)
+
+
+def _pending_invitation(cur: psycopg.Cursor, workspace: Workspace, *, invited_by: UUID) -> UUID:
+    """Seed a pending buyer invitation (as the database owner)."""
+    cur.execute(
+        _API_INVITATION_INSERT,
+        (
+            workspace.tenant_id,
+            f"invitee-{uuid4().hex[:8]}@example.test",
+            "buyer",
+            uuid4().hex,
+            invited_by,
+        ),
+    )
+    return cur.fetchone()[0]
+
+
+@pytest.mark.parametrize("role", ["buyer", "approver", "viewer"])
+def test_a_non_owner_cannot_issue_an_invitation(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+    role: str,
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _user, membership_id, claims = _member(cur, alpha, role=role)
+        _act_with_claims(cur, claims)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(
+                _API_INVITATION_INSERT,
+                (
+                    alpha.tenant_id,
+                    "second-account@example.test",
+                    "owner",
+                    uuid4().hex,
+                    membership_id,
+                ),
+            )
+
+
+@pytest.mark.parametrize("role", ["buyer", "approver", "viewer"])
+def test_a_non_owner_cannot_see_or_change_invitations(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+    role: str,
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        invitation_id = _pending_invitation(cur, alpha, invited_by=alpha.membership_id)
+        _user, _membership, claims = _member(cur, alpha, role=role)
+        _act_with_claims(cur, claims)
+        cur.execute("select count(*) from member_invitation where id = %s", (invitation_id,))
+        assert cur.fetchone()[0] == 0
+        cur.execute(
+            "update member_invitation set token_hash = %s, expires_at = now() + interval '30 days' "
+            "where id = %s",
+            (uuid4().hex, invitation_id),
+        )
+        assert cur.rowcount == 0
+        cur.execute(
+            "update member_invitation set status = 'revoked' where id = %s", (invitation_id,)
+        )
+        assert cur.rowcount == 0
+
+
+@pytest.mark.parametrize(
+    "assignment",
+    [
+        "role = 'owner'",
+        "email = 'someone-else@example.test'",
+        "tenant_id = tenant_id",
+        "invited_by = invited_by",
+    ],
+)
+def test_an_owner_cannot_rewrite_who_or_what_an_invitation_is_for(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+    assignment: str,
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        invitation_id = _pending_invitation(cur, alpha, invited_by=alpha.membership_id)
+        act_as(cur, alpha)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(
+                f"update member_invitation set {assignment} where id = %s", (invitation_id,)
+            )
+
+
+def test_no_client_role_can_delete_an_invitation(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        invitation_id = _pending_invitation(cur, alpha, invited_by=alpha.membership_id)
+        act_as(cur, alpha)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute("delete from member_invitation where id = %s", (invitation_id,))
+
+
+def test_an_owner_cannot_record_someone_else_as_the_inviter(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _user, colleague_id, _claims = _member(cur, alpha, role="owner")
+        act_as(cur, alpha)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(
+                _API_INVITATION_INSERT,
+                (alpha.tenant_id, "invitee@example.test", "buyer", uuid4().hex, colleague_id),
+            )
+
+
+def test_a_demoted_owner_with_an_owner_token_cannot_issue_an_invitation(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """The role comes from the live membership, not the token's member_role claim."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _user, membership_id, claims = _member(cur, alpha, role="owner")
+        cur.execute("update membership set role = 'buyer' where id = %s", (membership_id,))
+        _act_with_claims(cur, claims)  # the token still says owner
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(
+                _API_INVITATION_INSERT,
+                (
+                    alpha.tenant_id,
+                    "second-account@example.test",
+                    "owner",
+                    uuid4().hex,
+                    membership_id,
+                ),
+            )
+
+
+def test_an_owner_can_still_issue_list_rotate_and_revoke_invitations(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        act_as(cur, alpha)
+        cur.execute(
+            _API_INVITATION_INSERT,
+            (alpha.tenant_id, "new-buyer@example.test", "buyer", uuid4().hex, alpha.membership_id),
+        )
+        invitation_id = cur.fetchone()[0]
+        cur.execute(
+            "select id from member_invitation where status = 'pending' and id = %s",
+            (invitation_id,),
+        )
+        assert cur.fetchone() is not None
+        cur.execute(
+            "update member_invitation set token_hash = %s, expires_at = now() + interval '7 days' "
+            "where id = %s and status = 'pending'",
+            (uuid4().hex, invitation_id),
+        )
+        assert cur.rowcount == 1
+        cur.execute(
+            "update member_invitation set status = 'revoked' where id = %s and status = 'pending'",
+            (invitation_id,),
+        )
+        assert cur.rowcount == 1
+
+
+def test_accepting_an_invitation_whose_inviter_is_not_an_active_owner_is_refused(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _user, buyer_id, _claims = _member(cur, alpha, role="buyer")
+        token_hash = uuid4().hex
+        email = f"escalation-{uuid4().hex[:8]}@example.test"
+        cur.execute(_API_INVITATION_INSERT, (alpha.tenant_id, email, "owner", token_hash, buyer_id))
+        invitee = uuid4()
+        cur.execute("insert into auth.users (id,email) values (%s,%s)", (invitee, email))
+        cur.execute("select accept_member_invitation(%s, %s, %s)", (token_hash, invitee, email))
+        assert cur.fetchone()[0] is None
+        cur.execute(
+            "select count(*) from membership where tenant_id = %s and user_id = %s",
+            (alpha.tenant_id, invitee),
+        )
+        assert cur.fetchone()[0] == 0
+
+
+def test_accepting_an_owner_issued_invitation_still_works(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        token_hash = uuid4().hex
+        email = f"welcome-{uuid4().hex[:8]}@example.test"
+        cur.execute(
+            _API_INVITATION_INSERT,
+            (alpha.tenant_id, email, "buyer", token_hash, alpha.membership_id),
+        )
+        invitee = uuid4()
+        cur.execute("insert into auth.users (id,email) values (%s,%s)", (invitee, email))
+        cur.execute("select accept_member_invitation(%s, %s, %s)", (token_hash, invitee, email))
+        assert cur.fetchone()[0] is not None
+
+
+@pytest.mark.parametrize("change", ["role = 'buyer'", "status = 'removed'"])
+def test_an_owner_who_stops_being_an_owner_has_their_pending_invitations_revoked(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+    change: str,
+) -> None:
+    """Acceptance refuses an invitation whose issuer is no longer an active owner, so it must not
+    stay pending: a co-owner would re-send a link that cannot work."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _user, issuer_id, _claims = _member(cur, alpha, role="owner")
+        theirs = _pending_invitation(cur, alpha, invited_by=issuer_id)
+        others = _pending_invitation(cur, alpha, invited_by=alpha.membership_id)
+        act_as(cur, alpha)  # the remaining owner makes the change, as the API does
+        cur.execute(f"update membership set {change} where id = %s", (issuer_id,))
+        cur.execute("reset role")
+        cur.execute(
+            "select id, status from member_invitation where id = any(%s)", ([theirs, others],)
+        )
+        statuses = dict(cur.fetchall())
+        assert statuses[theirs] == "revoked"
+        assert statuses[others] == "pending"
+
+
+# Authorization follows the live membership, never the token's member_role claim (PPS-260): when an
+# owner demotes a member, the old role's database powers go at once, not when the token expires.
+
+
+def _demoted(cur: psycopg.Cursor, workspace: Workspace, *, was: str, now: str) -> tuple[UUID, str]:
+    """A member whose token still says `was` while their membership is now `now`."""
+    _user, membership_id, claims = _member(cur, workspace, role=was)
+    cur.execute("update membership set role = %s where id = %s", (now, membership_id))
+    return membership_id, claims
+
+
+_WEBHOOK_INSERT = (
+    "insert into webhook_subscription (tenant_id,endpoint_url,secret_encrypted,created_by) "
+    "values (%s,'https://example.test/hook','x',%s)"
+)
+
+
+@pytest.mark.parametrize(
+    ("was", "now", "allowed"), [("owner", "buyer", False), ("owner", "owner", True)]
+)
+def test_adding_a_webhook_follows_the_live_role_not_the_token(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace], was: str, now: str, allowed: bool
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        membership_id, claims = _demoted(cur, alpha, was=was, now=now)
+        _act_with_claims(cur, claims)
+        if allowed:
+            cur.execute(_WEBHOOK_INSERT, (alpha.tenant_id, membership_id))
+            assert cur.rowcount == 1
+        else:
+            with pytest.raises(psycopg.errors.InsufficientPrivilege, match="row-level security"):
+                cur.execute(_WEBHOOK_INSERT, (alpha.tenant_id, membership_id))
+        conn.rollback()
+
+
+@pytest.mark.parametrize(("now", "visible"), [("buyer", 0), ("owner", 1)])
+def test_seeing_other_members_digests_follows_the_live_role_not_the_token(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace], now: str, visible: int
+) -> None:
+    """Owners see every member's digest subscription; a demoted owner's token must not."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _other_user, other, _other_claims = _member(cur, alpha, role="buyer")
+        cur.execute(
+            "insert into digest_subscription (tenant_id,membership_id,filters_digest,next_run_at) "
+            "values (%s,%s,'d',now())",
+            (alpha.tenant_id, other),
+        )
+        _membership, claims = _demoted(cur, alpha, was="owner", now=now)
+        _act_with_claims(cur, claims)
+        cur.execute("select count(*) from digest_subscription where membership_id = %s", (other,))
+        assert cur.fetchone()[0] == visible
+        conn.rollback()
+
+
+# An audit event's actor is the caller (PPS-259): a member's session cannot record an event under
+# another member's name, and audit_event is written only through record_audit_event.
+_RECORD = (
+    "select record_audit_event('test.probe', 'success'::audit_outcome, %s, %s, %s, null, null)"
+)
+
+
+def _actor_of(cur: psycopg.Cursor, event_id: int) -> tuple[object, object]:
+    cur.execute(
+        "select actor_membership_id, actor_email from audit_event where id = %s", (event_id,)
+    )
+    return cur.fetchone()
+
+
+def test_a_member_cannot_record_an_event_as_another_member(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _other_user, other, _other_claims = _member(cur, alpha, role="buyer")
+        _user, _membership, claims = _member(cur, alpha, role="buyer")
+        _act_with_claims(cur, claims)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="actor"):
+            cur.execute(_RECORD, (alpha.tenant_id, other, None))
+        conn.rollback()
+
+
+def test_an_events_actor_email_is_the_members_own_whatever_is_passed(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        user_id, membership_id, claims = _member(cur, alpha, role="buyer")
+        _act_with_claims(cur, claims)
+        cur.execute(_RECORD, (alpha.tenant_id, membership_id, "someone-else@example.test"))
+        event_id = cur.fetchone()[0]
+        cur.execute("reset role")
+        assert _actor_of(cur, event_id) == (membership_id, f"member-{user_id.hex[:8]}@example.test")
+        conn.rollback()
+
+
+def test_a_removed_member_records_no_event_in_the_workspace(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """A removed member's token has no workspace (PPS-278); the API audits a self-removal
+    server-side."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _user, membership_id, claims = _member(cur, alpha, role="buyer")
+        cur.execute("update membership set status = 'removed' where id = %s", (membership_id,))
+        _act_with_claims(cur, claims)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="without its claim"):
+            cur.execute(_RECORD, (alpha.tenant_id, membership_id, None))
+        conn.rollback()
+
+
+def test_a_session_with_empty_claims_records_as_a_server(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """A pooled connection can carry an empty claims setting; that isn't a member session."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        cur.execute("select set_config('request.jwt.claims', '', true)")
+        cur.execute(_RECORD, (alpha.tenant_id, None, "signup@procurepilot.local"))
+        event_id = cur.fetchone()[0]
+        assert _actor_of(cur, event_id) == (None, "signup@procurepilot.local")
+        conn.rollback()
+
+
+def test_an_event_a_member_records_without_an_actor_is_theirs(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        user_id, membership_id, claims = _member(cur, alpha, role="buyer")
+        _act_with_claims(cur, claims)
+        cur.execute(_RECORD, (alpha.tenant_id, None, None))
+        event_id = cur.fetchone()[0]
+        cur.execute("reset role")
+        assert _actor_of(cur, event_id) == (membership_id, f"member-{user_id.hex[:8]}@example.test")
+        conn.rollback()
+
+
+def test_a_member_cannot_insert_an_audit_event_directly(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        act_as(cur, alpha)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
+            cur.execute(
+                "insert into audit_event (tenant_id, action, outcome) "
+                "values (%s, 'test.direct', 'success')",
+                (alpha.tenant_id,),
+            )
+        conn.rollback()
+
+
+def test_a_worker_session_still_records_events_without_an_actor(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """A worker's session carries the tenant claim and no member (no `sub`)."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _act_with_claims(
+            cur, json.dumps({"tenant_id": str(alpha.tenant_id), "role": "authenticated"})
+        )
+        cur.execute(_RECORD, (alpha.tenant_id, None, "accounting-sync@procurepilot.local"))
+        event_id = cur.fetchone()[0]
+        cur.execute("reset role")
+        assert _actor_of(cur, event_id) == (None, "accounting-sync@procurepilot.local")
+        conn.rollback()
+
+
+# A tenant claim counts only while the caller is an active member of that workspace (PPS-278): a
+# removed member's token, still valid until it expires, reads and writes nothing there. A worker
+# session (no `sub`) keeps its tenant claim.
+_WORKSPACE_ROWS = (
+    "select (select count(*) from tenant where id = %(t)s)"
+    " + (select count(*) from membership where tenant_id = %(t)s)"
+    " + (select count(*) from supplier where tenant_id = %(t)s)"
+    " + (select count(*) from workspace_product where tenant_id = %(t)s)"
+    " + (select count(*) from audit_event where tenant_id = %(t)s)"
+)
+
+
+def _removed_member(cur: psycopg.Cursor, workspace: Workspace, *, role: str) -> str:
+    _user, membership_id, claims = _member(cur, workspace, role=role)
+    cur.execute("update membership set status = 'removed' where id = %s", (membership_id,))
+    return claims
+
+
+def test_a_removed_members_token_reads_nothing_in_the_workspace(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        claims = _removed_member(cur, alpha, role="owner")
+        _act_with_claims(cur, claims)
+        cur.execute(_WORKSPACE_ROWS, {"t": alpha.tenant_id})
+        assert cur.fetchone()[0] == 0
+        conn.rollback()
+
+
+def test_a_removed_members_token_writes_nothing_in_the_workspace(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        claims = _removed_member(cur, alpha, role="owner")
+        _act_with_claims(cur, claims)
+        cur.execute("update supplier set name = 'renamed' where id = %s", (alpha.supplier_id,))
+        assert cur.rowcount == 0
+        cur.execute("delete from supplier where id = %s", (alpha.supplier_id,))
+        assert cur.rowcount == 0
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(
+                "insert into supplier (tenant_id,name) values (%s,'after removal co')",
+                (alpha.tenant_id,),
+            )
+        conn.rollback()
+
+
+def test_a_token_for_someone_who_never_joined_the_workspace_reads_nothing(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """A user with no membership there, whatever tenant claim their token carries."""
+    conn, alpha, beta = workspaces
+    with conn.cursor() as cur:
+        _act_with_claims(
+            cur,
+            json.dumps(
+                {
+                    "sub": str(beta.user_id),
+                    "tenant_id": str(alpha.tenant_id),
+                    "role": "authenticated",
+                    "member_role": "owner",
+                }
+            ),
+        )
+        cur.execute(_WORKSPACE_ROWS, {"t": alpha.tenant_id})
+        assert cur.fetchone()[0] == 0
+        conn.rollback()
+
+
+def test_an_active_members_token_still_reads_the_workspace(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _user, _membership, claims = _member(cur, alpha, role="viewer")
+        _act_with_claims(cur, claims)
+        cur.execute("select name from supplier where id = %s", (alpha.supplier_id,))
+        assert cur.fetchone() == ("alpha Supplier Co",)
+        conn.rollback()
+
+
+def test_a_worker_session_still_reads_and_writes_the_workspace(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """Sync, ingestion, digest and export workers carry a tenant claim and no member."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _act_as_tenant_sync(cur, alpha.tenant_id)
+        cur.execute("select current_tenant_id()")
+        assert cur.fetchone()[0] == alpha.tenant_id
+        cur.execute("select count(*) from supplier where id = %s", (alpha.supplier_id,))
+        assert cur.fetchone()[0] == 1
+        cur.execute(
+            "insert into synced_vendor "
+            "(tenant_id,connection_id,provider_vendor_id,display_name) "
+            "values (%s,%s,'vendor-own','Own Vendor') returning tenant_id",
+            (alpha.tenant_id, alpha.accounting_connection_id),
+        )
+        assert cur.fetchone()[0] == alpha.tenant_id
+        conn.rollback()
+
+
+def test_a_tenant_pinned_call_with_a_removed_members_claims_is_refused_in_any_role(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """assert_caller_tenant pins any session holding a tenant claim, not only client roles."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        claims = _removed_member(cur, alpha, role="owner")
+        cur.execute("set local role ledger_app")
+        cur.execute("select set_config('request.jwt.claims', %s, true)", (claims,))
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="tenant-pinned"):
+            cur.execute("select assert_caller_tenant(%s)", (alpha.tenant_id,))
+        conn.rollback()
+
+
+def _cost_centre_owned_by(cur: psycopg.Cursor, workspace: Workspace, membership_id: UUID) -> UUID:
+    cost_centre_id = uuid4()
+    cur.execute(
+        "insert into cost_centre (id,tenant_id,name,code,budget_owner_membership_id) "
+        "values (%s,%s,'Kitchen',%s,%s)",
+        (cost_centre_id, workspace.tenant_id, f"CC-{cost_centre_id.hex[:6]}", membership_id),
+    )
+    return cost_centre_id
+
+
+def _is_orphaned(cur: psycopg.Cursor, cost_centre_id: UUID) -> bool:
+    cur.execute("reset role")
+    cur.execute("select is_orphaned from cost_centre where id = %s", (cost_centre_id,))
+    return cur.fetchone()[0]
+
+
+def test_an_owner_removing_themselves_orphans_their_cost_centres(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """Flagged in the removal's own statement: afterwards their token reaches nothing."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _user, co_owner, claims = _member(cur, alpha, role="owner")
+        cost_centre_id = _cost_centre_owned_by(cur, alpha, co_owner)
+        _act_with_claims(cur, claims)
+        cur.execute("update membership set status = 'removed' where id = %s", (co_owner,))
+        assert cur.rowcount == 1
+        assert _is_orphaned(cur, cost_centre_id) is True
+        conn.rollback()
+
+
+def test_removing_a_member_orphans_only_their_cost_centres(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _user, buyer, _claims = _member(cur, alpha, role="buyer")
+        theirs = _cost_centre_owned_by(cur, alpha, buyer)
+        others = _cost_centre_owned_by(cur, alpha, alpha.membership_id)
+        act_as(cur, alpha)
+        cur.execute("update membership set status = 'removed' where id = %s", (buyer,))
+        assert _is_orphaned(cur, theirs) is True
+        assert _is_orphaned(cur, others) is False
+        conn.rollback()
+
+
+def test_retrying_a_removal_orphans_cost_centres_left_unflagged(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """A removal from before the trigger may have left them unflagged; a retry repairs it."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _user, buyer, _claims = _member(cur, alpha, role="buyer")
+        cost_centre_id = _cost_centre_owned_by(cur, alpha, buyer)
+        trigger = "membership_removal_orphans_cost_centres"
+        cur.execute(f"alter table membership disable trigger {trigger}")
+        cur.execute("update membership set status = 'removed' where id = %s", (buyer,))
+        cur.execute(f"alter table membership enable trigger {trigger}")
+        assert _is_orphaned(cur, cost_centre_id) is False
+        act_as(cur, alpha)
+        cur.execute("update membership set status = 'removed' where id = %s", (buyer,))
+        assert _is_orphaned(cur, cost_centre_id) is True
+        conn.rollback()
+
+
+# A removed member's pending approvals go to the longest-standing active owner in the removal's own
+# statement (PPS-281): after an owner removes themselves, their token reaches nothing, so a later
+# step on it found nothing to re-route.
+def _pending_step_for(
+    cur: psycopg.Cursor,
+    workspace: Workspace,
+    assignee: UUID,
+    *,
+    request_status: str = "submitted",
+    requester: UUID | None = None,
+) -> UUID:
+    request_id, step_id = uuid4(), uuid4()
+    cur.execute(
+        "insert into purchase_request "
+        "(id,tenant_id,branch_id,requested_by_membership_id,required_by_date,status) "
+        "values (%s,%s,%s,%s, current_date + interval '7 days', %s)",
+        (
+            request_id,
+            workspace.tenant_id,
+            workspace.branch_id,
+            requester or workspace.membership_id,
+            request_status,
+        ),
+    )
+    cur.execute(
+        "insert into approval_step "
+        "(id,tenant_id,purchase_request_id,assigned_membership_id,source,status) "
+        "values (%s,%s,%s,%s,'threshold_match','pending')",
+        (step_id, workspace.tenant_id, request_id, assignee),
+    )
+    return step_id
+
+
+def _step(cur: psycopg.Cursor, step_id: UUID) -> tuple[object, object, object]:
+    cur.execute("reset role")
+    cur.execute(
+        "select assigned_membership_id, source::text, status::text from approval_step "
+        "where id = %s",
+        (step_id,),
+    )
+    return cur.fetchone()
+
+
+def _escalations(cur: psycopg.Cursor, step_id: UUID) -> list[tuple[object, object]]:
+    cur.execute("reset role")
+    cur.execute(
+        "select actor_membership_id, target ->> 'assigned_membership_id' from audit_event "
+        "where action = 'requests.approval_step_escalated' "
+        "and target ->> 'approval_step_id' = %s",
+        (str(step_id),),
+    )
+    return cur.fetchall()
+
+
+def test_an_owner_removing_themselves_hands_their_pending_approvals_to_an_owner(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _user, co_owner, claims = _member(cur, alpha, role="owner")
+        step_id = _pending_step_for(cur, alpha, co_owner)
+        _act_with_claims(cur, claims)
+        cur.execute("update membership set status = 'removed' where id = %s", (co_owner,))
+        assert _step(cur, step_id) == (alpha.membership_id, "owner_fallback", "pending")
+        assert _escalations(cur, step_id) == [(co_owner, str(alpha.membership_id))]
+        conn.rollback()
+
+
+def test_a_removed_members_approvals_go_to_the_longest_standing_owner(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """Not to whoever removed them, and not to an arbitrary owner."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        cur.execute(
+            "update membership set created_at = now() - interval '1 year' where id = %s",
+            (alpha.membership_id,),
+        )
+        _user, newer_owner, newer_claims = _member(cur, alpha, role="owner")
+        _user, buyer, _claims = _member(cur, alpha, role="buyer")
+        _user, requester, _claims = _member(cur, alpha, role="buyer")
+        step_id = _pending_step_for(cur, alpha, buyer, requester=requester)
+        _act_with_claims(cur, newer_claims)
+        cur.execute("update membership set status = 'removed' where id = %s", (buyer,))
+        assert _step(cur, step_id) == (alpha.membership_id, "owner_fallback", "pending")
+        assert _escalations(cur, step_id) == [(newer_owner, str(alpha.membership_id))]
+        conn.rollback()
+
+
+def test_a_removal_leaves_closed_requests_and_other_members_approvals_alone(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _user, buyer, _claims = _member(cur, alpha, role="buyer")
+        _user, other, _claims = _member(cur, alpha, role="buyer")
+        withdrawn = _pending_step_for(cur, alpha, buyer, request_status="withdrawn")
+        others = _pending_step_for(cur, alpha, other)
+        act_as(cur, alpha)
+        cur.execute("update membership set status = 'removed' where id = %s", (buyer,))
+        assert _step(cur, withdrawn) == (buyer, "threshold_match", "pending")
+        assert _step(cur, others) == (other, "threshold_match", "pending")
+        assert _escalations(cur, withdrawn) == [] and _escalations(cur, others) == []
+        conn.rollback()
+
+
+def test_a_re_routed_approval_skips_the_requester_while_another_owner_remains(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """ADR-024: a request is not routed to the member who submitted it."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        cur.execute(
+            "update membership set created_at = now() - interval '1 year' where id = %s",
+            (alpha.membership_id,),
+        )
+        _user, newer_owner, _claims = _member(cur, alpha, role="owner")
+        _user, buyer, _claims = _member(cur, alpha, role="buyer")
+        step_id = _pending_step_for(cur, alpha, buyer)  # requested by alpha's (oldest) owner
+        act_as(cur, alpha)
+        cur.execute("update membership set status = 'removed' where id = %s", (buyer,))
+        assert _step(cur, step_id) == (newer_owner, "owner_fallback", "pending")
+        conn.rollback()
+
+
+def test_a_re_routed_approval_goes_to_the_requester_when_they_are_the_only_owner(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _user, buyer, _claims = _member(cur, alpha, role="buyer")
+        step_id = _pending_step_for(cur, alpha, buyer)  # alpha's owner is the only owner
+        act_as(cur, alpha)
+        cur.execute("update membership set status = 'removed' where id = %s", (buyer,))
+        assert _step(cur, step_id) == (alpha.membership_id, "owner_fallback", "pending")
+        conn.rollback()
+
+
+# A workspace's audit events are recorded by the API, never directly through the Data API (PPS-279):
+# several API paths read events back as receipts or state, so a member's token must not be able to
+# write one. Database functions and triggers that record a fixed action still can.
+def _through_the_data_api(cur: psycopg.Cursor, claims: str | None) -> None:
+    """Become a PostgREST request: session user `authenticator`, then the token's role."""
+    cur.execute(
+        "do $$ begin create role authenticator noinherit login; "
+        "exception when duplicate_object then null; end $$"
+    )
+    cur.execute("grant anon, authenticated to authenticator")
+    cur.execute("set local session authorization authenticator")
+    cur.execute("set local role " + ("authenticated" if claims else "anon"))
+    cur.execute("select set_config('request.jwt.claims', %s, true)", (claims or "",))
+
+
+@pytest.mark.parametrize("names_the_workspace", [True, False])
+def test_a_workspace_event_cannot_be_recorded_through_the_data_api(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace], names_the_workspace: bool
+) -> None:
+    """Whether the call names the workspace or leaves it to the token's claim."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _through_the_data_api(cur, alpha.claims())
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="Data API"):
+            cur.execute(
+                "select record_audit_event('requests.group_approved', 'success'::audit_outcome, "
+                "%s, %s, null, %s::jsonb, null)",
+                (
+                    alpha.tenant_id if names_the_workspace else None,
+                    alpha.membership_id,
+                    '{"idempotency_key": "k"}',
+                ),
+            )
+        conn.rollback()
+
+
+def test_an_event_naming_no_workspace_is_still_recorded_through_the_data_api(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """Pre-sign-in events (a failed sign-in) come through the anon key."""
+    conn, _alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _through_the_data_api(cur, None)
+        cur.execute(
+            "select record_audit_event('auth.sign_in_failed', 'refused'::audit_outcome, "
+            "null, null, 'someone@example.test', null, null)"
+        )
+        assert cur.fetchone()[0] is not None
+        conn.rollback()
+
+
+def test_a_workspace_setting_changed_through_the_data_api_is_still_audited(
+    workspaces: tuple[psycopg.Connection, Workspace, Workspace],
+) -> None:
+    """The settings functions record a fixed action themselves; that call is allowed."""
+    conn, alpha, _beta = workspaces
+    with conn.cursor() as cur:
+        _through_the_data_api(cur, alpha.claims())
+        cur.execute("select set_tenant_default_locale('ar')")
+        cur.execute("reset role")
+        cur.execute("reset session authorization")
+        cur.execute(
+            "select count(*) from audit_event where tenant_id = %s "
+            "and action = 'tenant.default_locale_changed'",
+            (alpha.tenant_id,),
+        )
+        assert cur.fetchone()[0] == 1
         conn.rollback()

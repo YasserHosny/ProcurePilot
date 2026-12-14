@@ -286,7 +286,7 @@
                   id="supplier-select"
                   [value]="selectedSupplierId()"
                   (selectionChange)="selectedSupplierId.set($event.value); loadPriorQuotations()"
-                  [disabled]="!isWriter() || q.status === 'reviewed' || q.status === 'refused'"
+                  [disabled]="!isWriter() || q.status === 'reviewed' || q.status === 'refused' || q.rfq_link?.source === 'email_thread'"
                   (openedChange)="onSupplierSelectOpened($event)"
                   required
                 >
@@ -337,6 +337,18 @@
                   </mat-hint>
                 }
               </mat-form-field>
+              <!-- Spec 026: the RFQ this quote answers -->
+              @if (q.rfq_link || isWriter()) {
+                <div class="form-col-full">
+                  <app-quotation-rfq-link
+                    [quotationId]="q.id"
+                    [supplierId]="q.supplier_id ?? null"
+                    [link]="q.rfq_link ?? null"
+                    [canEdit]="isWriter() && q.status !== 'reviewed' && q.status !== 'refused'"
+                    (linkChange)="onRfqLinkChange($event)"
+                  />
+                </div>
+              }
               @if (suppliersLoadError()) {
                 <div class="supplier-error-state" role="alert" data-testid="supplier-load-error">
                   <mat-icon class="supplier-error-icon" aria-hidden="true">error_outline</mat-icon>

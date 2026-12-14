@@ -40,6 +40,9 @@ export class QuotationAuditTrailComponent {
       'matching.resolved': 'quotations.audit.actions.matchingResolved',
       'quotation.refused': 'quotations.audit.actions.refused',
       'quotation.reviewed': 'quotations.audit.actions.reviewed',
+      'rfq.response_linked': 'quotations.audit.actions.rfqLinked',
+      'rfq.response_unlinked': 'quotations.audit.actions.rfqUnlinked',
+      'rfq.recipient_added_manually': 'quotations.audit.actions.rfqRecipientAdded',
     };
     return this.translate.instant(actionKeys[action] ?? 'quotations.audit.actions.unknown');
   }

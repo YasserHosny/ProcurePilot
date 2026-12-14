@@ -16,7 +16,28 @@ while CI stays green. The checks mirror the schema-wide privilege tests in
 4. no client role can SELECT or UPDATE integration access/refresh tokens;
 5. the default privileges of role postgres grant nothing to anon or authenticated;
 6. every other table a client role can access has row-level security enabled and forced;
-7. no client role can UPDATE, DELETE or TRUNCATE audit_event (it is append-only).
+7. no client role can UPDATE, DELETE or TRUNCATE audit_event (it is append-only), nor INSERT
+   into it: it is written only through record_audit_event, which binds the actor to the caller
+   (PPS-259);
+8. no client role can INSERT into tenant_email_config or UPDATE its server-managed columns (the
+   workspace's inbound address, its tenant and creator, and the daily counter), and none is a
+   member of ingestion_app, the role the API inserts that row as;
+9. no stored inbound address sits under another workspace's slug. (An address that is merely not
+   the one the API would mint is a warning.)
+10. no client role can change an invitation's tenant, address, role or issuer, or delete one, and
+    anon cannot write invitations at all (migration 20261203150000);
+11. no client role can INSERT, UPDATE or DELETE the ledger tables (purchase_order,
+    purchase_order_line, purchase_record, saving_record, saving_reversal) or the order evidence
+    (supplier_confirmation, delivery_receipt and their lines), and none is a member of ledger_app,
+    the role the API writes them as (PPS-252, PPS-265);
+12. no policy authorizes with the token's member_role claim (`current_member_role()`): only worker
+    policies may read it, as `current_member_role() IS NULL`; authorization uses the live
+    `current_membership_role()` (PPS-260);
+13. every policy calls `current_tenant_id()` as `(select current_tenant_id())`, once per statement
+    (it looks the caller's membership up), and none reads `claimed_tenant_id()`, the raw claim that
+    ignores removal (PPS-278);
+14. no client role can EXECUTE record_rfq_delivery_event or write rfq_recipient_delivery_event:
+    RFQ delivery events come only from the mail provider's signed webhook (PPS-242).
 
 Checks 2, 3, 6 and 7 use effective privileges (``has_table_privilege``), so a right reaching a
 client role through PUBLIC or through an inherited role counts the same as a direct grant.
@@ -55,6 +76,21 @@ REFERENCE_TABLES = (
 
 TABLE_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
 
+# tenant_email_config columns only the server writes (migration 20261203120000).
+EMAIL_CONFIG_SERVER_COLUMNS = (
+    "id",
+    "tenant_id",
+    "forwarding_address",
+    "daily_count",
+    "daily_count_date",
+    "created_at",
+    "created_by",
+)
+
+
+# member_invitation columns fixed once an invitation is written (migration 20261203150000).
+INVITATION_FIXED_COLUMNS = ("id", "tenant_id", "email", "role", "invited_by", "created_at")
+
 
 def migration_versions(directory: Path) -> set[str]:
     return {path.stem.split("_", maxsplit=1)[0] for path in directory.glob("*.sql")}
@@ -67,6 +103,20 @@ def unapplied_migrations(local: Iterable[str], applied: Iterable[str]) -> list[s
 def _rows(cur: psycopg.Cursor[Any], sql: str) -> list[tuple[Any, ...]]:
     cur.execute(sql)
     return [tuple(row) for row in cur.fetchall()]
+
+
+# The policies a worker session (tenant claim, no member_role) writes through; they test the token
+# role for absence only (PPS-260, check 12).
+_WORKER_POLICIES = (
+    ("accounting_connection", "accounting_connection_worker_update"),
+    ("pos_connection", "pos_connection_worker_update"),
+    ("purchase_bill_match", "purchase_bill_match_automatic_delete"),
+    ("purchase_bill_match", "purchase_bill_match_automatic_insert"),
+    ("reconciliation_discrepancy", "reconciliation_discrepancy_worker_insert"),
+    ("reconciliation_discrepancy", "reconciliation_discrepancy_worker_update"),
+    ("three_way_match", "three_way_match_worker_insert"),
+    ("three_way_match", "three_way_match_worker_update"),
+)
 
 
 def run(conn: psycopg.Connection[Any], migrations_dir: Path | None) -> tuple[list[str], list[str]]:
@@ -130,6 +180,23 @@ def run(conn: psycopg.Connection[Any], migrations_dir: Path | None) -> tuple[lis
             if name == "audit_event" and privilege in ("UPDATE", "DELETE"):
                 failures.append(f"{role} holds {privilege} on audit_event, which is append-only")
 
+        # audit_event is written only through record_audit_event, which binds the actor (PPS-259):
+        # no client INSERT on the table or on any of its columns.
+        for (role,) in _rows(
+            cur,
+            """
+            select r
+            from unnest(array['anon', 'authenticated']) r
+            where has_table_privilege(r, 'audit_event', 'INSERT')
+               or has_any_column_privilege(r, 'audit_event', 'INSERT')
+            order by 1
+            """,
+        ):
+            failures.append(
+                f"{role} holds INSERT on audit_event, which is written only through "
+                "record_audit_event"
+            )
+
         for table, column, privilege, role, granted in _rows(
             cur,
             """
@@ -143,6 +210,228 @@ def run(conn: psycopg.Connection[Any], migrations_dir: Path | None) -> tuple[lis
         ):
             if granted:
                 failures.append(f"{role} can {privilege} {table}.{column}")
+
+        for column, role, granted in _rows(
+            cur,
+            f"""
+            select col, r, has_column_privilege(r, 'tenant_email_config', col, 'UPDATE')
+            from unnest(array[{", ".join(f"'{c}'" for c in EMAIL_CONFIG_SERVER_COLUMNS)}]) col
+            cross join unnest(array['anon', 'authenticated']) r
+            order by 1, 2
+            """,
+        ):
+            if granted:
+                failures.append(f"{role} can UPDATE tenant_email_config.{column}")
+
+        for (role,) in _rows(
+            cur,
+            """
+            select r
+            from unnest(array['anon', 'authenticated']) r
+            where has_table_privilege(r, 'tenant_email_config', 'INSERT')
+               or has_any_column_privilege(r, 'tenant_email_config', 'INSERT')
+            order by 1
+            """,
+        ):
+            failures.append(f"{role} can INSERT into tenant_email_config")
+
+        for (role,) in _rows(
+            cur,
+            """
+            select r.rolname
+            from pg_roles r
+            join pg_roles api on api.rolname = 'ingestion_app'
+            where r.rolname in ('anon', 'authenticated', 'service_role', 'authenticator')
+              and pg_has_role(r.oid, api.oid, 'MEMBER')
+            order by 1
+            """,
+        ):
+            failures.append(f"{role} is a member of ingestion_app, the API's own role")
+
+        for column, role, granted in _rows(
+            cur,
+            f"""
+            select col, r, has_column_privilege(r, 'member_invitation', col, 'UPDATE')
+            from unnest(array[{", ".join(f"'{c}'" for c in INVITATION_FIXED_COLUMNS)}]) col
+            cross join unnest(array['anon', 'authenticated']) r
+            order by 1, 2
+            """,
+        ):
+            if granted:
+                failures.append(f"{role} can UPDATE member_invitation.{column}")
+
+        for (role,) in _rows(
+            cur,
+            """
+            select r from unnest(array['anon', 'authenticated']) r
+            where has_table_privilege(r, 'member_invitation', 'DELETE')
+            order by 1
+            """,
+        ):
+            failures.append(f"{role} can DELETE member_invitation")
+
+        for (role,) in _rows(
+            cur,
+            """
+            select 'anon' where has_table_privilege('anon', 'member_invitation', 'INSERT')
+               or has_any_column_privilege('anon', 'member_invitation', 'INSERT')
+            """,
+        ):
+            failures.append(f"{role} can INSERT into member_invitation")
+
+        # The ledger tables and the order evidence are written only by the API, as ledger_app
+        # (PPS-252, PPS-265).
+        for role, table, privilege in _rows(
+            cur,
+            """
+            select r, t, p
+            from unnest(array['anon', 'authenticated']) r,
+                 unnest(array['purchase_order', 'purchase_order_line', 'purchase_record',
+                              'saving_record', 'saving_reversal', 'supplier_confirmation',
+                              'supplier_confirmation_line', 'delivery_receipt',
+                              'delivery_receipt_line']) t,
+                 unnest(array['INSERT', 'UPDATE', 'DELETE']) p
+            where has_table_privilege(r, t, p)
+               or (p <> 'DELETE' and has_any_column_privilege(r, t, p))
+            order by 1, 2, 3
+            """,
+        ):
+            failures.append(f"{role} can {privilege} {table}; only ledger_app writes it")
+
+        for (role,) in _rows(
+            cur,
+            """
+            select r.rolname
+            from pg_roles r
+            join pg_roles api on api.rolname = 'ledger_app'
+            where r.rolname in ('anon', 'authenticated', 'service_role', 'authenticator')
+              and pg_has_role(r.oid, api.oid, 'MEMBER')
+            order by 1
+            """,
+        ):
+            failures.append(f"{role} is a member of ledger_app, the API's own role")
+
+        # RFQ delivery events come only from the mail provider's signed webhook, which records them
+        # through record_rfq_delivery_event as service_role (PPS-242).
+        for (role,) in _rows(
+            cur,
+            """
+            select r
+            from unnest(array['anon', 'authenticated']) r
+            where exists (
+              select 1 from pg_proc f
+              where f.proname = 'record_rfq_delivery_event'
+                and f.pronamespace = 'public'::regnamespace
+                and has_function_privilege(r, f.oid, 'EXECUTE')
+            )
+            order by 1
+            """,
+        ):
+            failures.append(
+                f"{role} can EXECUTE record_rfq_delivery_event; only the API's webhook calls it"
+            )
+        for role, privilege in _rows(
+            cur,
+            """
+            select r, p
+            from unnest(array['anon', 'authenticated']) r,
+                 unnest(array['INSERT', 'UPDATE', 'DELETE']) p
+            where to_regclass('public.rfq_recipient_delivery_event') is not null
+              and (has_table_privilege(r, 'rfq_recipient_delivery_event', p)
+                   or (p <> 'DELETE'
+                       and has_any_column_privilege(r, 'rfq_recipient_delivery_event', p)))
+            order by 1, 2
+            """,
+        ):
+            failures.append(
+                f"{role} can {privilege} rfq_recipient_delivery_event; "
+                "only record_rfq_delivery_event writes it"
+            )
+
+        # Policies authorize with the live membership, never the token's claim (PPS-260). Only the
+        # worker policies may read it, and only to test for its absence: a worker session carries
+        # no member_role, a member's token always does.
+        worker_policies = [f"{table}.{policy}" for table, policy in _WORKER_POLICIES]
+        cur.execute(
+            """
+            select policyname, tablename
+            from pg_policies
+            where coalesce(qual, '') || coalesce(with_check, '') like '%%current_member_role()%%'
+              and not (
+                tablename || '.' || policyname = any(%s)
+                and regexp_count(coalesce(qual, '') || coalesce(with_check, ''),
+                                 'current_member_role\\(\\)')
+                  = regexp_count(coalesce(qual, '') || coalesce(with_check, ''),
+                                 '\\(current_member_role\\(\\) IS NULL\\)')
+              )
+            order by 2, 1
+            """,
+            (worker_policies,),
+        )
+        for policy, table in cur.fetchall():
+            failures.append(f"policy {policy} on {table} authorizes with the token's member_role")
+
+        # current_tenant_id() looks the caller's membership up (PPS-278): a policy calls it once per
+        # statement, as (select current_tenant_id()), never per row. claimed_tenant_id() is the raw
+        # claim, which ignores removal: never in a policy.
+        for policy, table in _rows(
+            cur,
+            r"""
+            select policyname, tablename
+            from pg_policies
+            where regexp_count(coalesce(qual, '') || coalesce(with_check, ''),
+                               'current_tenant_id\(\)')
+                > regexp_count(coalesce(qual, '') || coalesce(with_check, ''),
+                               '\( SELECT current_tenant_id\(\) AS current_tenant_id\)')
+            order by 2, 1
+            """,
+        ):
+            failures.append(
+                f"policy {policy} on {table} calls current_tenant_id() without (select ...)"
+            )
+        for policy, table in _rows(
+            cur,
+            """
+            select policyname, tablename
+            from pg_policies
+            where coalesce(qual, '') || coalesce(with_check, '') like '%claimed_tenant_id()%'
+            order by 2, 1
+            """,
+        ):
+            failures.append(f"policy {policy} on {table} reads claimed_tenant_id()")
+
+        # Stored addresses. One whose local part is another workspace's slug would take that
+        # workspace's inbound mail: a failure. Any other address the API would not have minted
+        # is only reported, since it cannot reach another workspace.
+        for (tenant_id,) in _rows(
+            cur,
+            """
+            select c.tenant_id
+            from tenant_email_config c
+            join tenant other
+              on other.slug = lower(split_part(c.forwarding_address, '@', 1))
+             and other.id <> c.tenant_id
+            order by 1
+            """,
+        ):
+            failures.append(
+                f"tenant_email_config for workspace {tenant_id} holds an address under another "
+                "workspace's slug"
+            )
+        cur.execute(
+            """
+            select count(*)
+            from tenant_email_config c
+            join tenant t on t.id = c.tenant_id
+            where split_part(c.forwarding_address, '@', 1) <> t.slug
+            """
+        )
+        row = cur.fetchone()
+        if row is not None and row[0]:
+            warnings.append(
+                f"{row[0]} tenant_email_config row(s) hold an address whose local part is not "
+                "the workspace's slug; the API never writes one, so review them by hand"
+            )
 
         default_acl = """
             select d.defaclobjtype, a.grantee::regrole::text, a.privilege_type

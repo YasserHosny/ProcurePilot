@@ -1,0 +1,24 @@
+// PPS-301: shown only when reloading after a failed chunk load has given up.
+.chunk-load-failed {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--pp-space-3);
+  flex-wrap: wrap;
+  padding-block: var(--pp-space-3);
+  padding-inline: var(--pp-space-4);
+  color: var(--pp-warning);
+  background: var(--pp-warning-container);
+  font-size: 0.875rem;
+
+  button {
+    padding-block: var(--pp-space-1);
+    padding-inline: var(--pp-space-3);
+    border: 1px solid currentColor;
+    border-radius: var(--pp-radius-control);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+}

@@ -1,4 +1,5 @@
 import uuid
+from datetime import date, timedelta
 
 import psycopg
 import pytest
@@ -7,6 +8,11 @@ from httpx import ASGITransport, AsyncClient
 from procurepilot_api.config import get_settings
 from procurepilot_api.main import app
 from procurepilot_api.shared.mailer import FakeMailer, SendResult
+
+
+def _needed_by(days_ahead: int = 7) -> str:
+    """The service refuses a needed-by date earlier than today, so tests never post a fixed one."""
+    return str(date.today() + timedelta(days=days_ahead))
 
 
 def _seed_tenant(cur: psycopg.Cursor) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID]:
@@ -114,7 +120,7 @@ async def test_create_rfq_rejects_missing_email_supplier(
     payload = {
         "lines": [{"workspace_product_id": str(product_id), "quantity": "100.5"}],
         "recipient_supplier_ids": [str(supplier_with_email), str(supplier_no_email)],
-        "needed_by_date": "2026-12-01",
+        "needed_by_date": _needed_by(),
         "tenant_terms": "x" * 4001,
     }
 
@@ -181,7 +187,7 @@ async def test_create_rfq_replays_on_idempotency_key_not_duplicates(
     payload = {
         "lines": [{"workspace_product_id": str(product_id), "quantity": "5"}],
         "recipient_supplier_ids": [str(supplier_id)],
-        "needed_by_date": "2026-12-01",
+        "needed_by_date": _needed_by(),
     }
     idempotency_key = str(uuid.uuid4())
     headers = {
@@ -238,7 +244,7 @@ async def test_send_rfq_partial_failure_marks_recipient_failed(
     create_payload = {
         "lines": [{"workspace_product_id": str(product_id), "quantity": "100"}],
         "recipient_supplier_ids": [str(supplier_1), str(supplier_2)],
-        "needed_by_date": "2026-12-01",
+        "needed_by_date": _needed_by(),
         "tenant_terms": "Deliver before noon",
     }
 
@@ -322,7 +328,7 @@ async def test_get_and_update_rfq_draft(monkeypatch: pytest.MonkeyPatch) -> None
     payload = {
         "lines": [{"workspace_product_id": str(product_id), "quantity": "2"}],
         "recipient_supplier_ids": [str(supplier_id)],
-        "needed_by_date": "2026-12-01",
+        "needed_by_date": _needed_by(),
         "tenant_terms": "First terms",
     }
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -336,7 +342,8 @@ async def test_get_and_update_rfq_draft(monkeypatch: pytest.MonkeyPatch) -> None
         assert detail.json()["rfq"]["tenant_terms"] == "First terms"
         assert len(detail.json()["lines"]) == len(detail.json()["recipients"]) == 1
 
-        replacement = {**payload, "needed_by_date": "2026-12-15", "tenant_terms": "Updated"}
+        later_needed_by = _needed_by(21)
+        replacement = {**payload, "needed_by_date": later_needed_by, "tenant_terms": "Updated"}
         replacement["lines"] = [{"workspace_product_id": str(product_id), "quantity": "5"}]
         replacement["recipient_supplier_ids"] = [str(supplier_id), str(uuid.uuid4())]
         updated = await client.put(
@@ -346,7 +353,7 @@ async def test_get_and_update_rfq_draft(monkeypatch: pytest.MonkeyPatch) -> None
         )
         assert updated.status_code == 200, updated.text
         result = updated.json()
-        assert result["rfq"]["needed_by_date"] == "2026-12-15"
+        assert result["rfq"]["needed_by_date"] == later_needed_by
         assert result["rfq"]["tenant_terms"] == "Updated"
         assert result["lines"][0]["quantity"] == "5.000000"
         assert len(result["recipients"]) == 1
@@ -419,7 +426,7 @@ async def test_rfq_creator_permissions_update_replay_and_summary() -> None:
     original = {
         "lines": [{"workspace_product_id": str(product_id), "quantity": "2"}],
         "recipient_supplier_ids": [str(supplier_id)],
-        "needed_by_date": "2026-12-01",
+        "needed_by_date": _needed_by(),
         "tenant_terms": "Original",
     }
     edit = {

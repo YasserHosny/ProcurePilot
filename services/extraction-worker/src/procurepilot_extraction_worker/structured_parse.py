@@ -62,7 +62,8 @@ def _parse_rows(rows: Iterable[dict[str, object]]) -> ExtractionResult:
     document_text = " ".join(
         str(value) for row in rows for value in row.values() if value is not None
     )
-    detected_currency = detect_currency(document_text)
+    # Cell text is flattened, so a product description must not read as a "Currency:" label.
+    detected_currency = detect_currency(document_text, labels=False)
 
     for index, row in enumerate(rows, start=1):
         normalised = {str(key).strip().lower(): value for key, value in row.items()}

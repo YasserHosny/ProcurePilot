@@ -34,7 +34,29 @@
   } @else {
     @if (savingEvidence(); as evidence) {
       <!-- Status & Immutability / Verification Banner -->
-    @if (isVerified()) {
+    @if (evidence.reversal; as reversal) {
+      <div class="reversal-banner" role="status" data-testid="reversal-banner">
+        <mat-icon class="banner-icon" aria-hidden="true">undo</mat-icon>
+        <div class="banner-text">
+          <span class="banner-title">{{ 'savings.evidence.reversal.' + reversal.reason | translate }}</span>
+          <span class="banner-desc">
+            {{ 'savings.evidence.reversal.on' | translate: { date: (reversal.reversed_at | formatDate) } }}
+            ·
+            @if (isWriter()) {
+              <a [routerLink]="['/orders', reversal.purchase_order_id]" data-testid="reversal-order">{{ reversal.order_number }}</a>
+            } @else {
+              <span>{{ reversal.order_number }}</span>
+            }
+          </span>
+          <span class="banner-desc">{{ 'savings.evidence.reversal.notCounted' | translate }}</span>
+          @if (reversal.replaced_by_saving_id; as replacement) {
+            <a class="banner-desc" [routerLink]="['/savings', replacement, 'evidence']" data-testid="reversal-replacement">
+              {{ 'savings.evidence.reversal.viewReplacement' | translate }}
+            </a>
+          }
+        </div>
+      </div>
+    } @else if (isVerified()) {
       <div class="immutable-banner" role="status">
         <mat-icon class="banner-icon" aria-hidden="true">lock</mat-icon>
         <div class="banner-text">
@@ -136,12 +158,19 @@
 
           <div class="detail-row">
             <span class="detail-label">{{ 'savings.evidence.statusLabel' | translate }}</span>
-            <span class="status-pill" [ngClass]="getStatusClass(evidence.saving_record.status)">
-              <mat-icon aria-hidden="true" class="mini-icon">
-                {{ evidence.saving_record.status === 'verified' ? 'verified' : 'hourglass_empty' }}
-              </mat-icon>
-              {{ (evidence.saving_record.status === 'verified' ? 'savings.evidence.statusVerified' : 'savings.evidence.statusPending') | translate }}
-            </span>
+            @if (evidence.reversal) {
+              <span class="status-pill status-reversed" data-testid="evidence-status">
+                <mat-icon aria-hidden="true" class="mini-icon">undo</mat-icon>
+                {{ 'savings.evidence.statusReversed' | translate }}
+              </span>
+            } @else {
+              <span class="status-pill" [ngClass]="getStatusClass(evidence.saving_record.status)" data-testid="evidence-status">
+                <mat-icon aria-hidden="true" class="mini-icon">
+                  {{ evidence.saving_record.status === 'verified' ? 'verified' : 'hourglass_empty' }}
+                </mat-icon>
+                {{ (evidence.saving_record.status === 'verified' ? 'savings.evidence.statusVerified' : 'savings.evidence.statusPending') | translate }}
+              </span>
+            }
           </div>
 
           <div class="detail-row">

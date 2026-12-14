@@ -8,6 +8,7 @@ from integration.quotation_helpers import (
     make_extracted_quotation,
     make_field,
     make_review_task,
+    record_audit_on,
 )
 from procurepilot_api.deps import CurrentMember
 from procurepilot_api.errors import ConflictError
@@ -34,6 +35,7 @@ def test_correction_is_distinct_from_original_extracted_value(
 ) -> None:
     with conn.cursor() as cur:
         workspace = make_workspace(cur, "field-correction")
+        record_audit_on(conn, monkeypatch)
         fixture = make_extracted_quotation(cur, workspace)
         act_as(cur, workspace)
         monkeypatch.setattr(

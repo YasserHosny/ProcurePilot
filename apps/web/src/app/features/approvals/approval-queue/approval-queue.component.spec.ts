@@ -1473,6 +1473,7 @@ describe('ApprovalQueueComponent', () => {
         request_group: {
           id: 'grp-001',
           rfq_id: 'rfq-split-001',
+          rfq_reference_number: 2,
           position: 1,
           size: 2,
           combined_total: { amount: '4063.00', currency: 'SAR' },
@@ -1519,6 +1520,7 @@ describe('ApprovalQueueComponent', () => {
         request_group: {
           id: 'grp-001',
           rfq_id: 'rfq-split-001',
+          rfq_reference_number: 2,
           position: 2,
           size: 2,
           combined_total: { amount: '4063.00', currency: 'SAR' },
@@ -1561,7 +1563,8 @@ describe('ApprovalQueueComponent', () => {
       const rowText = rows[0].textContent;
       expect(rowText).toContain('4,063');
       expect(rowText).toContain('74');
-      expect(rowText).toContain('Split from RFQ');
+      expect(rowText).toContain('Split from RFQ-000002');
+      expect(rowText).not.toContain('rfq-spli');
       expect(rowText).toContain('2 requests');
     });
 
@@ -1599,6 +1602,43 @@ describe('ApprovalQueueComponent', () => {
       expect(requestsApi.approveRequest).not.toHaveBeenCalled();
     });
 
+    it('a split whose requests share one budget figure shows it once (PPS-294)', () => {
+      const shared = { remaining_amount: { amount: '200000.00', currency: 'SAR' }, exceeds: false, status: 'within' as const };
+      const items = mockGroupedRequests.map(request => ({ ...request, budget_status: shared }));
+      approvalsApi.listPendingApprovals.and.returnValue(of({ items, next_cursor: null, total: 0 }));
+      component.loadPendingApprovals();
+      fixture.detectChanges();
+
+      const cell = fixture.nativeElement.querySelector('tr.request-row .budget-cell') as HTMLElement;
+      expect(cell.querySelector('[data-testid="group-budget-shared"]')).not.toBeNull();
+      expect(cell.querySelectorAll('.group-budget-entry').length).toBe(0);
+      expect(cell.textContent!.match(/200,000/g)?.length).toBe(1);
+    });
+
+    it('a split whose requests report different figures still shows each (PPS-294)', () => {
+      approvalsApi.listPendingApprovals.and.returnValue(of({ items: mockGroupedRequests, next_cursor: null, total: 0 }));
+      component.loadPendingApprovals();
+      fixture.detectChanges();
+
+      const cell = fixture.nativeElement.querySelector('tr.request-row .budget-cell') as HTMLElement;
+      expect(cell.querySelector('[data-testid="group-budget-shared"]')).toBeNull();
+      expect(cell.querySelectorAll('.group-budget-entry').length).toBe(2);
+    });
+
+    it('a reader who cannot open the RFQ sees the split without a number or an id fragment (PPS-297)', () => {
+      const unnumbered = mockGroupedRequests.map(request => ({
+        ...request,
+        request_group: { ...request.request_group!, rfq_reference_number: null },
+      }));
+      approvalsApi.listPendingApprovals.and.returnValue(of({ items: unnumbered, next_cursor: null, total: 0 }));
+      component.loadPendingApprovals();
+      fixture.detectChanges();
+
+      const rowText = fixture.nativeElement.querySelector('tr.request-row').textContent;
+      expect(rowText).toContain('Split from an RFQ');
+      expect(rowText).not.toContain('rfq-spli');
+    });
+
     it('an ungrouped request is unchanged', () => {
       approvalsApi.listPendingApprovals.and.returnValue(
         of({ items: [mockPendingRequests[0]], next_cursor: null , total: 0}),
@@ -1614,7 +1654,7 @@ describe('ApprovalQueueComponent', () => {
       const rows = fixture.nativeElement.querySelectorAll('tr.request-row');
       expect(rows.length).toBe(1);
       expect(rows[0].textContent).toContain('1,250');
-      expect(rows[0].textContent).not.toContain('Split from RFQ');
+      expect(rows[0].textContent).not.toContain('Split from');
 
       const approveBtn = fixture.nativeElement.querySelector('.approve-btn');
       approveBtn.click();

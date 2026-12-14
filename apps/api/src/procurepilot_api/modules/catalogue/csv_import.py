@@ -128,6 +128,8 @@ class ImportCommitResult:
     created: int
     skipped: int
     updated: int
+    # PPS-299: lines of new products not added because the workspace's plan was full.
+    refused_plan_limit: tuple[int, ...] = ()
 
 
 class ImportTransaction(Protocol):
@@ -224,8 +226,15 @@ def commit_import(
     *,
     on_duplicate: DuplicateAction = "skip",
     after_rows: Callable[[ImportRepository], None] | None = None,
+    product_capacity: Callable[[], int | None] | None = None,
 ) -> ImportCommitResult:
-    """Commit an already validated report in a single repository transaction."""
+    """Commit an already validated report in a single repository transaction.
+
+    ``product_capacity`` returns how many more active products the workspace's plan allows
+    (None: no cap). It is asked only when a row would add a new product, whatever the report's
+    declared kind; new products past it are not added and their lines come back in
+    ``refused_plan_limit``. Updates and skipped duplicates use no capacity.
+    """
 
     if on_duplicate not in {"skip", "update"}:
         raise ValueError("on_duplicate must be 'skip' or 'update'")
@@ -235,12 +244,21 @@ def commit_import(
     created = 0
     skipped = 0
     updated = 0
+    refused: list[int] = []
+    capacity: int | None = None
+    capacity_known = product_capacity is None
 
     with repository.transaction():
         for row in report.rows:
             if isinstance(row, ProductImportRow):
                 duplicate = repository.find_product_duplicate(row)
                 if duplicate is None:
+                    if not capacity_known:
+                        capacity = product_capacity() if product_capacity is not None else None
+                        capacity_known = True
+                    if capacity is not None and created >= capacity:
+                        refused.append(row.line)
+                        continue
                     repository.create_product(row)
                     created += 1
                 elif on_duplicate == "skip":
@@ -261,7 +279,9 @@ def commit_import(
         if after_rows is not None:
             after_rows(repository)
 
-    return ImportCommitResult(created=created, skipped=skipped, updated=updated)
+    return ImportCommitResult(
+        created=created, skipped=skipped, updated=updated, refused_plan_limit=tuple(refused)
+    )
 
 
 def _validate_csv_text(*, kind: ImportKind, filename: str, text: str) -> ImportValidationReport:

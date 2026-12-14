@@ -17,6 +17,7 @@ import { BreakpointObserver, BreakpointState } from '@angular/cdk/layout';
 
 import enCatalog from '../../../../../../../packages/i18n/en.json';
 import arCatalog from '../../../../../../../packages/i18n/ar.json';
+import { RfqReplyCapture } from '../reply-capture';
 
 describe('HistoryComponent', () => {
   let component: HistoryComponent;
@@ -25,6 +26,7 @@ describe('HistoryComponent', () => {
   let router: Router;
   let snackBarSpy: jasmine.SpyObj<MatSnackBar>;
   let dialogSpy: jasmine.SpyObj<MatDialog>;
+  let replyCaptureSpy: jasmine.SpyObj<RfqReplyCapture>;
   let breakpointSpy: jasmine.SpyObj<BreakpointObserver>;
 
   const mockRfqs: RfqSummary[] = [
@@ -102,6 +104,8 @@ describe('HistoryComponent', () => {
     const apiSpy = jasmine.createSpyObj('ApiService', ['members']);
     apiSpy.members.and.returnValue(of({ items: [{ id: 'm1', email: 'user@test.com' }], next_cursor: null }));
     dialogSpy = jasmine.createSpyObj('MatDialog', ['open']);
+    replyCaptureSpy = jasmine.createSpyObj<RfqReplyCapture>('RfqReplyCapture', ['isOff']);
+    replyCaptureSpy.isOff.and.returnValue(of(false));
     breakpointSpy = jasmine.createSpyObj('BreakpointObserver', ['observe', 'isMatched']);
     breakpointSpy.observe.and.returnValue(of({ matches: false, breakpoints: {} }));
     breakpointSpy.isMatched.and.returnValue(false);
@@ -151,6 +155,7 @@ describe('HistoryComponent', () => {
         { provide: ApiService, useValue: apiSpy },
         { provide: MatSnackBar, useValue: snackBarSpy },
         { provide: MatDialog, useValue: dialogSpy },
+        { provide: RfqReplyCapture, useValue: replyCaptureSpy },
         { provide: BreakpointObserver, useValue: breakpointSpy },
         {
           provide: SessionService,
@@ -554,9 +559,70 @@ describe('HistoryComponent', () => {
     expect(router.navigate).toHaveBeenCalledWith(['/rfq', 'rfq-1']);
   });
 
-  it('should navigate to request view for converted RFQ', () => {
+  it('opens RFQ Details, not the request, for a converted RFQ with one request (PPS-249)', () => {
     component.onRowClick(mockRfqs[2]);
-    expect(router.navigate).toHaveBeenCalledWith(['/requests', 'pr-1']);
+    expect(router.navigate).toHaveBeenCalledWith(['/rfq', 'rfq-2']);
+  });
+
+  describe('Items column and withdrawn requests (PPS-248, PPS-249)', () => {
+    const withItems: RfqSummary[] = [
+      { ...mockRfqs[1], item_summary: { first_items: ['Basmati rice 10 kg'], item_count: 4 } },
+      { ...mockRfqs[2], item_summary: { first_items: ['أرز بسمتي'], item_count: 1 }, request_withdrawn: true },
+    ];
+    const isolate = (text: string | null | undefined) => (text ?? '').replace(/[\u2068\u2069]/g, '').trim();
+
+    it('shows the first product and how many more lines there are', () => {
+      component.rfqs.set(withItems);
+      fixture.detectChanges();
+      const cells = fixture.nativeElement.querySelectorAll('td.mat-column-items');
+      expect(cells.length).toBe(2);
+      expect(isolate(cells[0].textContent)).toBe('Basmati rice 10 kg +3 more');
+      expect(isolate(cells[1].textContent)).toBe('أرز بسمتي');
+    });
+
+    it('isolates the product name and counts in Arabic', () => {
+      TestBed.inject(TranslateService).use('ar');
+      component.rfqs.set(withItems);
+      fixture.detectChanges();
+      const cell = fixture.nativeElement.querySelector('td.mat-column-items');
+      expect(cell.textContent).toContain('\u2068Basmati rice 10 kg\u2069');
+      expect(isolate(cell.textContent)).toBe('Basmati rice 10 kg و٣ أخرى');
+    });
+
+    it('names the items in the row\'s accessible name', () => {
+      expect(isolate(component.getRowAccessibleName(withItems[0]))).toContain('Open RFQ Basmati rice 10 kg +3 more, Sent');
+    });
+
+    it('marks a converted RFQ whose requests were all withdrawn, and keeps «Converted»', () => {
+      component.rfqs.set(withItems);
+      fixture.detectChanges();
+      const markers = fixture.nativeElement.querySelectorAll('[data-testid="rfq-request-withdrawn"]');
+      expect(markers.length).toBe(1);
+      expect(markers[0].textContent.trim()).toBe(enCatalog.rfq.history.requestWithdrawn);
+      const rows = fixture.nativeElement.querySelectorAll('tr.mat-mdc-row');
+      expect(rows[1].textContent).toContain(enCatalog.rfq.history.status_converted);
+      expect(component.getRowAccessibleName(withItems[1])).toContain(enCatalog.rfq.history.requestWithdrawn);
+    });
+
+    it('joins the status and «Request withdrawn» with the language\'s own comma (live check)', () => {
+      TestBed.inject(TranslateService).use('ar');
+      const name = component.getRowAccessibleName(withItems[1]);
+      expect(name).toContain(`${arCatalog.rfq.history.status_converted}، ${arCatalog.rfq.history.requestWithdrawn}`);
+      expect(name).not.toContain(',');
+    });
+
+    it('keeps the reference on one line next to the Items column (live check)', () => {
+      component.rfqs.set([{ ...withItems[0], reference_number: 18 }]);
+      fixture.detectChanges();
+      const cell = fixture.nativeElement.querySelector('td.mat-column-reference') as HTMLElement;
+      expect(getComputedStyle(cell).whiteSpace).toBe('nowrap');
+    });
+
+    it('has Arabic strings for the new labels', () => {
+      expect(arCatalog.rfq.history.items).toBeTruthy();
+      expect(arCatalog.rfq.history.itemsMore).toContain('{{count}}');
+      expect(arCatalog.rfq.history.requestWithdrawn).toBeTruthy();
+    });
   });
 
   it('navigates to details view for a converted RFQ with several requests', () => {
@@ -861,13 +927,48 @@ describe('HistoryComponent', () => {
     expect(component.onRowClick).not.toHaveBeenCalled();
     expect(rfqApiSpy.getRfq).toHaveBeenCalledWith('rfq-draft-1');
 
-    // Close and reopen: the second opening should use the cached response.
+    // Close and reopen: the second opening refreshes (a delivery status may have arrived, PPS-242)
+    // and shows the cached recipients meanwhile, not a spinner.
     fixture.detectChanges();
     recipientButtons[0].click();
     fixture.detectChanges();
+    const pending = new Subject<RfqDetail>();
+    const cached = component.recipientsCache()['rfq-draft-1']?.recipients;
+    rfqApiSpy.getRfq.and.returnValue(pending);
     recipientButtons[0].click();
     fixture.detectChanges();
-    expect(rfqApiSpy.getRfq).toHaveBeenCalledTimes(1);
+    expect(rfqApiSpy.getRfq).toHaveBeenCalledTimes(2);
+    expect(component.recipientsCache()['rfq-draft-1']?.loading).toBeFalse();
+    expect(component.recipientsCache()['rfq-draft-1']?.recipients).toBe(cached);
+    // A third opening while the refresh is in flight sends nothing more.
+    recipientButtons[0].click();
+    recipientButtons[0].click();
+    expect(rfqApiSpy.getRfq).toHaveBeenCalledTimes(2);
+    pending.next({ rfq: {}, lines: [], recipients: [] } as unknown as RfqDetail);
+    expect(component.recipientsCache()['rfq-draft-1']?.recipients).toEqual([]);
+  });
+
+  it('keeps a newer recipients result when an older refresh fails afterwards (PPS-242)', () => {
+    const recipient = (delivery: 'delivered' | null) => ({
+      id: 'rec-1', tenant_id: 't1', rfq_id: 'rfq-1', supplier_id: 's1', supplier_name: 'Alpha',
+      status: 'sent' as const, outbound_message_id: '<m@mg.example>', sent_at: '2026-09-26T14:30:00Z',
+      created_at: '2026-09-25T10:00:00Z', delivery_status: delivery,
+    });
+    const detail = (delivery: 'delivered' | null) =>
+      ({ rfq: {}, lines: [], recipients: [recipient(delivery)] }) as unknown as RfqDetail;
+    rfqApiSpy.getRfq.and.returnValue(of(detail(null)));
+    component.loadRecipients('rfq-1');
+
+    const older = new Subject<RfqDetail>();
+    rfqApiSpy.getRfq.and.returnValue(older);
+    component.loadRecipients('rfq-1');            // a refresh, still in flight
+    component.loadRfqs();                         // the list reloads and clears the cache
+    rfqApiSpy.getRfq.and.returnValue(of(detail('delivered')));
+    component.loadRecipients('rfq-1');            // reopened: the newer result arrives
+    older.error(new HttpErrorResponse({ status: 500 }));
+
+    expect(component.recipientsCache()['rfq-1']?.recipients?.[0].delivery_status).toBe('delivered');
+    expect(component.recipientsCache()['rfq-1']?.error).toBeFalse();
   });
 
   it('shows error state in popover when rfqApi.getRfq fails', async () => {
@@ -933,6 +1034,74 @@ describe('HistoryComponent', () => {
     expect(rfqApiSpy.sendRfq).toHaveBeenCalledWith('rfq-draft-1', jasmine.any(String));
     expect(snackBarSpy.open).toHaveBeenCalled();
     expect(rfqApiSpy.listRfqs).toHaveBeenCalled();
+  });
+
+  it('warns in the send dialog when email ingestion is off', async () => {
+    replyCaptureSpy.isOff.and.returnValue(of(true));
+    const replyCaptureWarning = 'rfq.send.replyCaptureOffWarning';
+    dialogSpy.open.and.returnValue({
+      afterClosed: () => of(true),
+    } as MatDialogRef<CatalogueConfirmDialogComponent, boolean>);
+    rfqApiSpy.sendRfq.and.returnValue(
+      of({
+        rfq: { id: 'rfq-draft-1', status: 'sent' },
+        recipients: [{ id: 'r1' }, { id: 'r2' }, { id: 'r3' }],
+      } as unknown as RfqSendResponse),
+    );
+
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    spyOn(component, 'onRowClick');
+    rfqApiSpy.listRfqs.calls.reset();
+
+    const sendBtn = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
+      '[data-testid="rfq-send-button"]',
+    );
+    expect(sendBtn).not.toBeNull();
+    sendBtn?.click();
+
+    expect(component.onRowClick).not.toHaveBeenCalled();
+    expect(dialogSpy.open).toHaveBeenCalledWith(
+      CatalogueConfirmDialogComponent,
+      jasmine.objectContaining({
+        data: jasmine.objectContaining({
+          messageParams: jasmine.objectContaining({
+            count: 3,
+            date: jasmine.any(String),
+          }),
+        }),
+      }),
+    );
+    const sendDialogData = dialogSpy.open.calls.mostRecent().args[1]?.data as Record<string, unknown>;
+    expect(sendDialogData['warningKey']).toBe(replyCaptureWarning);
+    expect(rfqApiSpy.sendRfq).toHaveBeenCalledWith('rfq-draft-1', jasmine.any(String));
+    expect(snackBarSpy.open).toHaveBeenCalled();
+    expect(rfqApiSpy.listRfqs).toHaveBeenCalled();
+  });
+
+  it('opens one send dialog when Send is clicked twice while the email check is pending', async () => {
+    const pending = new Subject<boolean>();
+    replyCaptureSpy.isOff.and.returnValue(pending.asObservable());
+    dialogSpy.open.and.returnValue({
+      afterClosed: () => of(false),
+    } as MatDialogRef<CatalogueConfirmDialogComponent, boolean>);
+
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const sendBtn = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
+      '[data-testid="rfq-send-button"]',
+    );
+    sendBtn?.click();
+    sendBtn?.click();
+    pending.next(false);
+    pending.complete();
+
+    expect(replyCaptureSpy.isOff).toHaveBeenCalledTimes(1);
+    expect(dialogSpy.open).toHaveBeenCalledTimes(1);
   });
 
   it('history send with a past date opens the "has passed" dialog and confirming navigates to edit', () => {
@@ -1148,6 +1317,29 @@ describe('HistoryComponent', () => {
     expect(dialog.querySelector('.status-dot')?.getAttribute('aria-hidden')).toBe('true');
   });
 
+  it('shows what the mail provider reported for a sent email (PPS-242)', async () => {
+    rfqApiSpy.getRfq.and.returnValue(of({
+      rfq: { ...mockRfqs[1], tenant_id: 't1', idempotency_key: 'k1', tenant_terms: null },
+      lines: [],
+      recipients: (['delivered', 'bounced', null] as const).map((delivery, index) => ({
+        id: `rec-d${index}`, tenant_id: 't1', rfq_id: 'rfq-1', supplier_id: `s${index}`,
+        supplier_name: `Supplier ${index}`, supplier_contact_email: null, status: 'sent' as const,
+        outbound_message_id: `<m${index}@mg.example>`, sent_at: '2026-09-26T14:30:00Z',
+        created_at: '2026-09-25T10:00:00Z', delivery_status: delivery,
+      })),
+    } as RfqDetail));
+    await openRecipientsPopover();
+    const rows = Array.from(document.querySelectorAll('.recipients-popover .recipient-row'));
+    expect(rows.map((row) => row.querySelector('.recipient-status')?.textContent?.trim())).toEqual([
+      enCatalog.rfq.history.recipientStatus_delivered,
+      enCatalog.rfq.history.recipientStatus_bounced,
+      enCatalog.rfq.history.recipientStatus_sent,
+    ]);
+    expect(rows.map((row) => row.querySelector('.status-dot')?.classList.contains('dot-bounced'))).toEqual([false, true, false]);
+    expect(arCatalog.rfq.history.recipientStatus_delivered).toBeTruthy();
+    expect(arCatalog.rfq.history.recipientStatus_bounced).toBeTruthy();
+  });
+
   it('names and positions the recipients dialog in Arabic', async () => {
     TestBed.inject(TranslateService).use('ar');
     await openRecipientsPopover();
@@ -1216,6 +1408,7 @@ describe('HistoryComponent', () => {
       component.isBelow768.set(false);
       expect(component.displayedColumns()).toEqual([
         'reference',
+        'items',
         'status',
         'neededBy',
         'sentAt',
@@ -1229,7 +1422,7 @@ describe('HistoryComponent', () => {
     it('hides recipients and responses below 1200px', () => {
       component.isBelow1200.set(true);
       component.isBelow768.set(false);
-      expect(component.displayedColumns()).toEqual(['reference', 'status', 'neededBy', 'sentAt', 'actions']);
+      expect(component.displayedColumns()).toEqual(['reference', 'items', 'status', 'neededBy', 'sentAt', 'actions']);
       expect(component.showCountsInMenu()).toBeTrue();
     });
 
@@ -1258,7 +1451,7 @@ describe('HistoryComponent', () => {
       // Tablet size (below 1200px, not below 768px)
       tabletSubject.next({ matches: true, breakpoints: { '(max-width: 1199.98px)': true } });
       mobileSubject.next({ matches: false, breakpoints: { '(max-width: 767.98px)': false } });
-      expect(respComp.displayedColumns()).toEqual(['reference', 'status', 'neededBy', 'sentAt', 'actions']);
+      expect(respComp.displayedColumns()).toEqual(['reference', 'items', 'status', 'neededBy', 'sentAt', 'actions']);
 
       // Mobile size (below 768px)
       mobileSubject.next({ matches: true, breakpoints: { '(max-width: 767.98px)': true } });
@@ -1269,6 +1462,7 @@ describe('HistoryComponent', () => {
       mobileSubject.next({ matches: false, breakpoints: { '(max-width: 767.98px)': false } });
       expect(respComp.displayedColumns()).toEqual([
         'reference',
+        'items',
         'status',
         'neededBy',
         'sentAt',

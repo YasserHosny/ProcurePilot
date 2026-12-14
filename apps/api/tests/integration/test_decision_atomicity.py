@@ -230,10 +230,10 @@ def test_a_step_reassigned_after_the_precheck_refuses_the_stale_approver(
 ) -> None:
     """TOCTOU authorization gap (review finding): the pre-check in `_decide_request()` confirms
     the caller is the assigned approver, but that read happens before this transaction opens. If
-    the step is reassigned in between (e.g. `escalate_pending_steps_for_removed_member` runs
-    because the original approver was just removed from the workspace), the now-stale approver's
-    decision must not still apply. The transactional UPDATE's own WHERE clause — not just the
-    earlier Python-level check — must catch this."""
+    the step is reassigned in between (e.g. the trigger `membership_removal_reroutes_approvals`
+    runs because the original approver was just removed from the workspace), the now-stale
+    approver's decision must not still apply. The transactional UPDATE's own WHERE clause — not
+    just the earlier Python-level check — must catch this."""
     with conn.cursor() as cur:
         owner = make_workspace(cur, "t037-reassign")
         requester = _make_member(cur, owner.tenant_id, "t037-reassign-requester", "branch_manager")

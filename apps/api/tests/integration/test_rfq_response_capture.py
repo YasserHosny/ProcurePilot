@@ -56,7 +56,7 @@ def _seed_rfq_with_recipient(
         "insert into rfq (id, tenant_id, created_by_membership_id, status, needed_by_date, "
         "idempotency_key) "
         "values (%s, %s, (select id from membership where tenant_id = %s limit 1), %s, "
-        "'2026-12-01', %s)",
+        "current_date + 7, %s)",
         (rfq_id, tenant_id, tenant_id, status, uuid.uuid4())
     )
     rec_id = uuid.uuid4()

@@ -332,6 +332,37 @@ def test_accept_refuses_wrong_email(
     assert repository.memberships == {}
 
 
+def test_preview_email_returns_the_invited_address(
+    service: MemberInvitationService,
+    repository: _Repository,
+) -> None:
+    _add_invitation(repository)
+
+    assert service.preview_email(TOKEN) == "buyer@example.test"
+    assert repository.memberships == {}
+
+
+@pytest.mark.parametrize("status", ["revoked", "expired"])
+def test_preview_email_refuses_an_invitation_that_cannot_be_accepted(
+    service: MemberInvitationService,
+    repository: _Repository,
+    status: str,
+) -> None:
+    _add_invitation(repository, status=status)
+
+    with pytest.raises(InvitationRefusedError) as exc:
+        service.preview_email(TOKEN)
+
+    assert exc.value.details == {"reason": status}
+
+
+def test_preview_email_refuses_an_unknown_token(service: MemberInvitationService) -> None:
+    with pytest.raises(InvitationRefusedError) as exc:
+        service.preview_email("unknown-invitation-token-value-0001")
+
+    assert exc.value.details == {"reason": "not_found"}
+
+
 def test_one_pending_invitation_per_address_per_workspace(
     service: MemberInvitationService,
 ) -> None:

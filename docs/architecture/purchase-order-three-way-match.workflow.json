@@ -10,7 +10,7 @@
       "url": "https://github.com/YasserHosny/ProcurePilot.git",
       "provider": "github",
       "link_mode": "web",
-      "revision": "73deb00ca5fcda9551ab9607481bc3ad6d096667"
+      "revision": "6b176fba16b2b63f90797cac2ace5491f41d6d89"
     },
     "legend": {
       "entries": {
@@ -34,8 +34,17 @@
   },
   "lanes": [
     {
+      "id": "ledger",
+      "label": "Savings ledger (same transaction as submit)"
+    },
+    {
       "id": "po",
       "label": "Purchase order evidence (web + API)"
+    },
+    {
+      "id": "stop",
+      "label": "Withdraw or cancel",
+      "variant": "exception"
     },
     {
       "id": "sync",
@@ -48,6 +57,7 @@
     }
   ],
   "mainPath": [
+    "request",
     "draft",
     "submit",
     "confirm",
@@ -57,94 +67,242 @@
   ],
   "nodes": [
     {
-      "id": "draft",
+      "id": "request",
       "lane": "po",
       "col": 0,
+      "type": "database",
+      "label": "Approved request",
+      "sublabel": "approved → ordered",
+      "sources": [
+        {
+          "path": "apps/api/src/procurepilot_api/modules/requests/service.py",
+          "line": 123,
+          "end_line": 125,
+          "label": "orderable request states"
+        },
+        {
+          "path": "apps/api/src/procurepilot_api/modules/orders/service.py",
+          "line": 815,
+          "end_line": 835,
+          "label": "mark ordered / release"
+        },
+        {
+          "path": "docs/architecture/adrs.md",
+          "line": 529,
+          "end_line": 534,
+          "label": "ADR-025"
+        }
+      ]
+    },
+    {
+      "id": "draft",
+      "lane": "po",
+      "col": 1,
       "type": "frontend",
       "label": "Draft PO",
-      "sublabel": "from approved request or manual",
+      "sublabel": "from request or manual",
       "sources": [
         {
           "path": "apps/api/src/procurepilot_api/modules/orders/service.py",
-          "line": 146,
-          "end_line": 190,
+          "line": 182,
+          "end_line": 328,
           "label": "create_order: draft"
         },
         {
           "path": "apps/api/src/procurepilot_api/modules/requests/service.py",
-          "line": 95,
-          "end_line": 103,
-          "label": "orderable request states"
+          "line": 515,
+          "end_line": 550,
+          "label": "request must be approved"
         }
       ]
     },
     {
       "id": "submit",
       "lane": "po",
-      "col": 1,
+      "col": 2,
       "type": "frontend",
       "label": "Submit PO",
       "sublabel": "draft → submitted",
       "sources": [
         {
           "path": "apps/api/src/procurepilot_api/modules/orders/service.py",
-          "line": 679,
-          "end_line": 710,
-          "label": "submit_order"
+          "line": 1008,
+          "end_line": 1046,
+          "label": "submit_order + savings audit"
         },
         {
           "path": "apps/api/src/procurepilot_api/modules/orders/service.py",
-          "line": 1121,
-          "end_line": 1127,
+          "line": 1589,
+          "end_line": 1594,
           "label": "draft only"
+        }
+      ]
+    },
+    {
+      "id": "pending",
+      "lane": "ledger",
+      "col": 2,
+      "type": "database",
+      "label": "Pending savings",
+      "sublabel": "record + saving per line",
+      "tag": "order_submitted",
+      "sources": [
+        {
+          "path": "apps/api/src/procurepilot_api/modules/savings/service.py",
+          "line": 305,
+          "end_line": 382,
+          "label": "record_submitted_order"
+        },
+        {
+          "path": "supabase/migrations/20261203140000_saving_reversal.sql",
+          "line": 20,
+          "end_line": 32,
+          "label": "recording_source"
+        },
+        {
+          "path": "docs/architecture/adrs.md",
+          "line": 753,
+          "end_line": 758,
+          "label": "ADR-029"
         }
       ]
     },
     {
       "id": "confirm",
       "lane": "po",
-      "col": 2,
+      "col": 3,
       "type": "frontend",
       "label": "Supplier confirmation",
       "sublabel": "qty + price per line",
       "sources": [
         {
           "path": "apps/api/src/procurepilot_api/modules/orders/service.py",
-          "line": 712,
-          "end_line": 803,
+          "line": 1048,
+          "end_line": 1149,
           "label": "record_confirmation"
+        },
+        {
+          "path": "apps/api/src/procurepilot_api/modules/orders/validation.py",
+          "line": 25,
+          "end_line": 49,
+          "label": "progress_order_status"
         }
       ]
     },
     {
       "id": "receipt",
       "lane": "po",
-      "col": 3,
+      "col": 4,
       "type": "frontend",
       "label": "Delivery receipt",
       "sublabel": "received qty per line",
       "sources": [
         {
           "path": "apps/api/src/procurepilot_api/modules/orders/service.py",
-          "line": 805,
-          "end_line": 888,
+          "line": 1151,
+          "end_line": 1244,
           "label": "record_receipt"
+        },
+        {
+          "path": "apps/api/src/procurepilot_api/modules/orders/service.py",
+          "line": 1351,
+          "end_line": 1389,
+          "label": "status from evidence"
+        }
+      ]
+    },
+    {
+      "id": "closed",
+      "lane": "po",
+      "col": 5,
+      "type": "frontend",
+      "label": "Close PO",
+      "sublabel": "received → closed (final)",
+      "sources": [
+        {
+          "path": "apps/api/src/procurepilot_api/modules/orders/service.py",
+          "line": 650,
+          "end_line": 695,
+          "label": "close_order"
+        },
+        {
+          "path": "supabase/migrations/20261203140000_saving_reversal.sql",
+          "line": 281,
+          "end_line": 296,
+          "label": "lifecycle guard"
+        }
+      ]
+    },
+    {
+      "id": "reversal",
+      "lane": "stop",
+      "col": 1,
+      "type": "database",
+      "label": "Saving reversal",
+      "sublabel": "append-only, per saving",
+      "tag": "status trigger",
+      "sources": [
+        {
+          "path": "supabase/migrations/20261203140000_saving_reversal.sql",
+          "line": 125,
+          "end_line": 175,
+          "label": "trigger on status change"
+        },
+        {
+          "path": "apps/api/src/procurepilot_api/modules/savings/service.py",
+          "line": 385,
+          "end_line": 425,
+          "label": "lock + count reversals"
+        },
+        {
+          "path": "docs/architecture/adrs.md",
+          "line": 759,
+          "end_line": 764,
+          "label": "ADR-029"
+        }
+      ]
+    },
+    {
+      "id": "withdraw",
+      "lane": "stop",
+      "col": 2,
+      "type": "security",
+      "label": "Withdraw",
+      "sublabel": "only without evidence",
+      "sources": [
+        {
+          "path": "apps/api/src/procurepilot_api/modules/orders/service.py",
+          "line": 574,
+          "end_line": 648,
+          "label": "withdraw_order"
+        },
+        {
+          "path": "supabase/migrations/20261203140000_saving_reversal.sql",
+          "line": 297,
+          "end_line": 331,
+          "label": "evidence blocks withdraw"
         }
       ]
     },
     {
       "id": "cancelled",
-      "lane": "outcome",
-      "col": 1,
+      "lane": "stop",
+      "col": 3,
       "type": "security",
       "label": "Cancelled",
-      "sublabel": "frees request allocation",
+      "sublabel": "frees source request",
       "sources": [
         {
           "path": "apps/api/src/procurepilot_api/modules/orders/service.py",
-          "line": 448,
-          "end_line": 495,
+          "line": 513,
+          "end_line": 572,
           "label": "cancel_order"
+        },
+        {
+          "path": "apps/api/src/procurepilot_api/modules/orders/service.py",
+          "line": 826,
+          "end_line": 835,
+          "label": "release request"
         }
       ]
     },
@@ -226,7 +384,7 @@
         {
           "path": "apps/api/src/procurepilot_api/modules/accounting/three_way_match_persistence.py",
           "line": 44,
-          "end_line": 150,
+          "end_line": 148,
           "label": "persist + discrepancies"
         }
       ]
@@ -256,10 +414,25 @@
   ],
   "edges": [
     {
+      "id": "request-draft",
+      "from": "request",
+      "to": "draft",
+      "label": "create PO",
+      "variant": "emphasis"
+    },
+    {
       "id": "draft-submit",
       "from": "draft",
       "to": "submit",
       "variant": "emphasis"
+    },
+    {
+      "id": "submit-pending",
+      "from": "submit",
+      "to": "pending",
+      "label": "records",
+      "variant": "default",
+      "role": "branch"
     },
     {
       "id": "submit-confirm",
@@ -274,12 +447,19 @@
       "variant": "emphasis"
     },
     {
+      "id": "receipt-closed",
+      "from": "receipt",
+      "to": "closed",
+      "label": "close",
+      "variant": "default",
+      "role": "branch"
+    },
+    {
       "id": "receipt-evaluate",
       "from": "receipt",
       "to": "evaluate",
       "label": "order evidence",
-      "variant": "emphasis",
-      "toSide": "top"
+      "variant": "emphasis"
     },
     {
       "id": "evaluate-result",
@@ -288,12 +468,47 @@
       "variant": "emphasis"
     },
     {
-      "id": "submit-cancelled",
+      "id": "submit-withdraw",
       "from": "submit",
+      "to": "withdraw",
+      "label": "withdraw",
+      "variant": "security",
+      "role": "branch"
+    },
+    {
+      "id": "withdraw-draft",
+      "from": "withdraw",
+      "to": "draft",
+      "label": "back to draft",
+      "variant": "security",
+      "role": "return",
+      "fromSide": "top",
+      "toSide": "bottom"
+    },
+    {
+      "id": "withdraw-reversal",
+      "from": "withdraw",
+      "to": "reversal",
+      "label": "auto pending",
+      "variant": "security"
+    },
+    {
+      "id": "confirm-cancelled",
+      "from": "confirm",
       "to": "cancelled",
       "label": "cancel",
       "variant": "security",
       "role": "branch"
+    },
+    {
+      "id": "cancelled-reversal",
+      "from": "cancelled",
+      "to": "reversal",
+      "label": "every current saving",
+      "variant": "security",
+      "fromSide": "bottom",
+      "toSide": "bottom",
+      "route": "bottom-channel"
     },
     {
       "id": "trigger-bills",
@@ -307,8 +522,7 @@
       "to": "evaluate",
       "label": "supplier bills",
       "variant": "dashed",
-      "role": "async",
-      "toSide": "left"
+      "role": "async"
     },
     {
       "id": "result-discrepancy",
@@ -333,11 +547,22 @@
       "dot": "amber",
       "title": "Order status in practice",
       "items": [
-        "Create sets draft, submit sets submitted, cancel sets cancelled",
-        "A supplier confirmation moves submitted to confirmed",
-        "A receipt moves the order to partially_received, or to received once every line is received in full",
-        "Evidence never moves an order backwards or touches draft, cancelled or closed; nothing sets closed yet",
-        "Cancel is refused once an order is received or closed"
+        "Create sets draft and moves an approved source request to ordered (ADR-025)",
+        "Submit (draft only) sets submitted and, in the same transaction, records one purchase record and one pending saving per recordable line, audited as savings.order_savings_recorded",
+        "Withdraw takes submitted back to draft while no confirmation, receipt, or manual or verified saving exists; the trigger reverses the automatic pending savings",
+        "Cancel is refused once an order is received or closed; it reverses every current saving and sets the source request back to approved when no live order remains",
+        "A supplier confirmation moves submitted to confirmed; a receipt moves the order to partially_received, or to received once every line is received in full",
+        "Close moves received to closed; closed is final and evidence never moves an order backwards"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Savings ledger (ADR-029)",
+      "items": [
+        "Reversals are append-only saving_reversal rows written by the purchase_order_reverses_savings trigger; the saving itself is never changed",
+        "Withdraw and cancel lock the order's current savings first and audit savings.order_savings_reversed",
+        "Verifying a pending saving stays a human step",
+        "Since PPS-252 step 1 the orders transaction runs as the API-only role ledger_app"
       ]
     },
     {

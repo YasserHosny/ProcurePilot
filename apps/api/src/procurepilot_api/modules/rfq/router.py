@@ -15,10 +15,12 @@ from procurepilot_api.modules.auth.jwt import MemberRole
 from procurepilot_api.modules.auth.rbac import require_role
 from procurepilot_api.modules.offers.rfq_split import start_rfq_split
 from procurepilot_api.modules.offers.schemas import BasketSplitJob
+from procurepilot_api.modules.rfq.link_service import RfqLinkService, get_rfq_link_service
 from procurepilot_api.modules.rfq.schemas import (
     AutoPreparationGuardrail,
     GuardrailCreateInput,
     GuardrailUpdateInput,
+    LinkableRfqList,
     Rfq,
     RfqDetail,
     RfqLine,
@@ -108,6 +110,21 @@ def list_guardrails(
     if member.role != "owner":
         raise PermissionDeniedError(details={"role": "owner_required"})
     return service.list_guardrails(member=member)
+
+
+@router.get(
+    "/linkable",
+    status_code=status.HTTP_200_OK,
+    response_model=LinkableRfqList,
+    operation_id="listLinkableRfqs",
+)
+def list_linkable_rfqs(
+    supplier_id: uuid.UUID,
+    member: Annotated[CurrentMember, Depends(require_role(*RFQ_WRITE_ROLES))],
+    links: Annotated[RfqLinkService, Depends(get_rfq_link_service)],
+) -> LinkableRfqList:
+    """Spec 026: RFQs a quote from this supplier can be linked to (upload and review pickers)."""
+    return LinkableRfqList(items=links.linkable(member=member, supplier_id=supplier_id))
 
 
 @router.get(

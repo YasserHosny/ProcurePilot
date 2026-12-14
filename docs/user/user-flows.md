@@ -169,6 +169,7 @@ journey
 - `/home` -> **Basket Split** -> `/offers/basket-split` -> choose two suppliers + basket lines -> optimise -> `/offers/basket-split/:id`
 - `/home` -> **Alerts Inbox** -> `/alerts` -> open alert action -> Smart Compare, supplier detail, or Product Price Intelligence
 - `/home` -> **Savings Ledger** -> `/savings` -> **Record Purchase Outcome** -> `/savings/outcome-capture` -> compute saving -> `/savings/:id/evidence`
+- `/orders/:id` -> **Submit order** -> one pending saving per PO line in `/savings` (baseline = last PO price); **Cancel Order** or a withdraw takes them out of the ledger (ADR-029)
 - `/orders/:id` -> **Record outcome** -> `/orders/:id/record-outcome` -> save outcomes (one per PO line, baseline = last PO price) -> `/savings`
 - `/savings` -> **View Evidence** -> `/savings/:id/evidence`; `/savings/:id` is an alias
 - `/savings` -> **Export Savings** -> `/savings/export` -> generate export -> `/savings/export/:id`
@@ -401,7 +402,7 @@ journey
 - `/home` -> **Supplier Risk** -> `/supplier-risk` -> **View scorecard** -> `/suppliers/:id/scorecard` -> **Prepare negotiation brief** -> `/negotiation-briefs/:id` -> acknowledge or dismiss
 - `/home` -> **Procurement Analyst** -> `/analyst` -> ask a question -> follow a next-step link, or **Question History** -> `/analyst/history` -> reopen a conversation -> `/analyst/:conversationId`
 - `/home` -> **RFQ History** -> `/rfq/history` -> **Create RFQ** -> `/rfq/create` -> add lines + pick suppliers -> **Save Draft** -> **Send RFQ** -> supplier replies captured automatically
-- `/home` -> **RFQ History** -> `/rfq/history` -> open a row -> `/rfq/compare/:id` -> review each response's guardrail-outcome panel -> **Prepare Request** -> draft appears in `/requests`; a `Converted` row instead opens `/requests/:id` directly
+- `/home` -> **RFQ History** -> `/rfq/history` -> open a row -> `/rfq/compare/:id` -> review each response's guardrail-outcome panel -> **Prepare Request** -> draft appears in `/requests`; a `Converted` row opens the RFQ, which links to `/requests/:id`
 - `/rfq/history` -> a `Draft` row -> **Edit** -> `/rfq/:id/edit` -> change lines, suppliers, needed-by date or terms -> **Save Draft** (stays on the page, "Draft saved") -> **Send RFQ** -> `/rfq/history`; a draft can also be sent straight from its History row (**Send** -> confirm). Saving a new RFQ on `/rfq/create` moves it to `/rfq/:id/edit`. Only the RFQ's creator can edit or send it.
 - `/rfq/history` -> **Guardrails** (Owner only) -> `/rfq/guardrails` -> create or edit a guardrail -> save -> guardrail can now auto-prepare a matching RFQ response
 

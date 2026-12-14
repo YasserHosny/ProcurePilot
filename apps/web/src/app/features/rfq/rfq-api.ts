@@ -39,7 +39,8 @@ export interface RfqRecipient {
   tenant_id: string;
   rfq_id: string;
   supplier_id: string;
-  status: 'draft' | 'sent' | 'failed';
+  /** manual: added by linking their quote to the RFQ (spec 026); never emailed or reminded. */
+  status: 'draft' | 'sent' | 'failed' | 'manual';
   outbound_message_id: string | null;
   sent_at: string | null;
   created_at: string;
@@ -50,6 +51,14 @@ export interface RfqRecipient {
   last_reminder_at?: string | null;
   can_remind?: boolean;
   remind_blocked_reason?: string | null;
+  /** PPS-242: what the mail provider reported for the email last sent; a bounce outranks a delivery. */
+  delivery_status?: 'delivered' | 'bounced' | null;
+  delivery_status_at?: string | null;
+}
+
+/** A recipient's status as shown: a sent email shows Delivered or Bounced once Mailgun reports it. */
+export function recipientDisplayStatus(recipient: RfqRecipient): RfqRecipient['status'] | 'delivered' | 'bounced' {
+  return recipient.status === 'sent' && recipient.delivery_status ? recipient.delivery_status : recipient.status;
 }
 
 export interface RfqReminderPreview {
@@ -66,6 +75,7 @@ export interface RfqDetail {
   recipients: RfqRecipient[];
   converted_purchase_request_ids?: string[];
   request_group_id?: string | null;
+  request_withdrawn?: boolean | null;
 }
 
 export interface RfqCreatePayload {
@@ -114,12 +124,20 @@ export interface RfqResponseComparison {
   quotation_id: string;
   submitted_at: string;
   quotation_status: QuotationStatus;
+  /** Spec 026: by email (the RFQ thread) or linked by a member from an upload. */
+  source?: 'email_thread' | 'member_link';
+  /** The member who linked it: display name, else their email's local part. */
+  linked_by_name?: string | null;
   lines: RfqResponseLineComparison[];
   guardrail_evaluations?: RfqGuardrailEvaluation[];
   /** Landed cost for the RFQ's requested quantity of each priced product. */
   rfq_landed_costs?: RfqLandedCost[];
   /** Supplier has delivery-fee / minimum-order / tier terms in force. */
   supplier_terms_apply?: boolean;
+  /** The expiry date printed on the supplier's quotation (YYYY-MM-DD). */
+  quote_expiry_date?: string | null;
+  /** A landed cost for an RFQ product has expired, so it is left out of the comparison. */
+  quote_expired?: boolean;
 }
 
 export interface RfqGuardrailEvaluation {
@@ -127,6 +145,13 @@ export interface RfqGuardrailEvaluation {
   fired: boolean;
   reason: string;
   purchase_request_id?: string | null;
+  /** PPS-244: with reason «awaiting_replies», suppliers yet to reply, of those who can. */
+  awaiting_reply_count?: number | null;
+  recipient_count?: number | null;
+  /** PPS-148: with reason «split_cheaper», what a split saves over this reply, and its share. */
+  split_saving_amount?: string | null;
+  split_saving_currency?: string | null;
+  split_saving_pct?: string | null;
 }
 
 export interface RfqGuardrail {
@@ -139,6 +164,8 @@ export interface RfqGuardrail {
   category_allowlist: string[] | null;
   min_response_count: number;
   max_price_variance_pct: string;
+  /** PPS-148: hold instead of firing when a split saves more than this share; null is off. */
+  split_hold_threshold_pct?: string | null;
   enabled: boolean;
   default_branch_id: string;
   default_cost_centre_id?: string | null;
@@ -151,6 +178,7 @@ export interface RfqGuardrailPayload {
   supplier_allowlist: string[];
   min_response_count: number;
   max_price_variance_pct: string;
+  split_hold_threshold_pct: string | null;
   default_branch_id: string;
   default_cost_centre_id: string | null;
   enabled: boolean;
@@ -174,6 +202,15 @@ export interface RfqSummary {
   converted_purchase_request_id: string | null;
   converted_purchase_request_ids?: string[];
   request_group_id?: string | null;
+  /** PPS-248: the first line's product, in RFQ line order, and the number of lines. */
+  item_summary?: RfqItemSummary;
+  /** PPS-249: converted, and every request it became has since been withdrawn. */
+  request_withdrawn?: boolean | null;
+}
+
+export interface RfqItemSummary {
+  first_items: string[];
+  item_count: number;
 }
 
 export interface RfqList {
@@ -191,6 +228,58 @@ export interface PrepareRequestPayload {
 
 export interface PrepareRequestResponse {
   purchase_request_id: string;
+}
+
+/** Spec 026: an RFQ a quote from one supplier can be linked to. */
+export interface LinkableRfq {
+  rfq_id: string;
+  reference_number: number;
+  sent_at: string | null;
+  needed_by_date: string;
+  effective_status: 'sent' | 'responded' | 'expired';
+  item_summary: RfqItemSummary;
+  supplier_is_recipient: boolean;
+  supplier_has_reply: boolean;
+  /** At most one per list: the only RFQ where the supplier is a recipient with no reply yet. */
+  suggested: boolean;
+}
+
+/** Spec 026: the RFQ a quotation answers. */
+export interface RfqLink {
+  rfq_id: string;
+  reference_number: number;
+  sent_at: string | null;
+  source: 'email_thread' | 'member_link';
+  /** A member link on a quotation not yet authorized. */
+  editable: boolean;
+  /** This request added the supplier to the RFQ as a manual recipient. */
+  recipient_added: boolean;
+}
+
+export type RfqLinkErrorReason =
+  | 'rfq_not_linkable'
+  | 'quotation_not_editable'
+  | 'link_from_email_thread'
+  | 'link_in_use'
+  | 'supplier_required'
+  | 'not_found'
+  | 'generic';
+
+/** The i18n key under `quotations.rfqLink.errors` for a failed link or unlink. */
+export function rfqLinkErrorReason(error: unknown): RfqLinkErrorReason {
+  if (error instanceof HttpErrorResponse) {
+    if (error.status === 404) return 'not_found';
+    const reason = (error.error as { details?: { reason?: string } } | null)?.details?.reason;
+    const known: RfqLinkErrorReason[] = [
+      'rfq_not_linkable',
+      'quotation_not_editable',
+      'link_from_email_thread',
+      'link_in_use',
+      'supplier_required',
+    ];
+    if (reason && (known as string[]).includes(reason)) return reason as RfqLinkErrorReason;
+  }
+  return 'generic';
 }
 
 @Injectable({
@@ -286,6 +375,30 @@ export class RfqApi {
 
   updateGuardrail(id: string, payload: Partial<RfqGuardrailPayload>): Observable<RfqGuardrail> {
     return this.http.patch<RfqGuardrail>(`${this.baseUrl}/guardrails/${id}`, payload);
+  }
+
+  /** Spec 026: RFQs a quote from this supplier can be linked to. */
+  listLinkable(supplierId: string): Observable<{ items: LinkableRfq[] }> {
+    const params = new HttpParams().set('supplier_id', supplierId);
+    return this.http.get<{ items: LinkableRfq[] }>(`${this.baseUrl}/linkable`, { params });
+  }
+
+  /** Spec 026: link a quotation to an RFQ, or move its link. Linking twice changes nothing. */
+  linkQuotation(quotationId: string, rfqId: string, idempotencyKey?: string): Observable<RfqLink> {
+    const headers = new HttpHeaders({ 'Idempotency-Key': idempotencyKey ?? crypto.randomUUID() });
+    return this.http.put<RfqLink>(
+      `${environment.apiBaseUrl}/quotations/${quotationId}/rfq-link`,
+      { rfq_id: rfqId },
+      { headers },
+    );
+  }
+
+  /** Spec 026: remove a quotation's member link before it is authorized. */
+  unlinkQuotation(quotationId: string, idempotencyKey?: string): Observable<void> {
+    const headers = new HttpHeaders({ 'Idempotency-Key': idempotencyKey ?? crypto.randomUUID() });
+    return this.http.delete<void>(`${environment.apiBaseUrl}/quotations/${quotationId}/rfq-link`, {
+      headers,
+    });
   }
 }
 

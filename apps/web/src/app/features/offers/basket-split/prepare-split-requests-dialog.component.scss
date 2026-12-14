@@ -17,6 +17,8 @@
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
+  // Room for the first field's floating label: the dialog content clips it otherwise (PPS-297).
+  padding-block-start: 0.5rem;
 }
 
 .form-field {

@@ -11,6 +11,9 @@ from supabase import create_client
 
 from procurepilot_api import db
 from procurepilot_api.config import Settings, get_settings
+from procurepilot_api.modules.ingestion.guardrail_jobs import (
+    enqueue_past_due_guardrail_evaluations,
+)
 from procurepilot_api.modules.ingestion.orchestrator import (
     _evaluate_guardrails_for_rfq,
     process_inbound_email,
@@ -148,25 +151,35 @@ def _process_job(settings: Settings, job: dict[str, object]) -> str:
     job_type = str(job["job_type"])
     if job_type == "guardrail_eval":
         try:
-            quotation_id = UUID(str(payload["quotation_id"])) if isinstance(payload, dict) else None
-            if quotation_id is None:
-                raise ValueError("guardrail_eval payload missing quotation_id")
+            fields = payload if isinstance(payload, dict) else {}
+            quotation_id = UUID(str(fields["quotation_id"])) if "quotation_id" in fields else None
+            rfq_id = UUID(str(fields["rfq_id"])) if "rfq_id" in fields else None
+            if quotation_id is None and rfq_id is None:
+                raise ValueError("guardrail_eval payload missing quotation_id or rfq_id")
             with db.connect(settings.database_url.get_secret_value()) as conn:
                 with conn.cursor(row_factory=dict_row) as cur:
-                    cur.execute(
-                        """
-                        select rec.rfq_id
-                        from quotation q
-                        join rfq_response response
-                          on response.quotation_id = q.id and response.tenant_id = q.tenant_id
-                        join rfq_recipient rec
-                          on rec.id = response.rfq_recipient_id
-                         and rec.tenant_id = response.tenant_id
-                        where q.id = %s and q.tenant_id = %s
-                        limit 1
-                        """,
-                        (quotation_id, tenant_id),
-                    )
+                    if quotation_id is not None:
+                        cur.execute(
+                            """
+                            select rec.rfq_id
+                            from quotation q
+                            join rfq_response response
+                              on response.quotation_id = q.id and response.tenant_id = q.tenant_id
+                            join rfq_recipient rec
+                              on rec.id = response.rfq_recipient_id
+                             and rec.tenant_id = response.tenant_id
+                            where q.id = %s and q.tenant_id = %s
+                            limit 1
+                            """,
+                            (quotation_id, tenant_id),
+                        )
+                    else:
+                        # Spec 026: queued after an unlink. The payload is a hint; only an RFQ
+                        # of the job's own tenant is evaluated.
+                        cur.execute(
+                            "select id as rfq_id from rfq where id = %s and tenant_id = %s",
+                            (rfq_id, tenant_id),
+                        )
                     mapping = cur.fetchone()
                     if mapping:
                         _evaluate_guardrails_for_rfq(
@@ -244,7 +257,13 @@ def _mark_job_failed(
 
 def run_loop(settings: Settings, *, once: bool = False, interval_seconds: int = 10) -> None:
     logger.info("Starting email ingestion worker (once=%s, interval=%ss)", once, interval_seconds)
+    last_due_sweep = 0.0
     while True:
+        # PPS-244: a guardrail stops waiting for unanswered suppliers once the needed-by date has
+        # passed; nothing else re-evaluates then, so sweep for such RFQs now and then.
+        if time.monotonic() - last_due_sweep >= settings.guardrail_due_sweep_interval_seconds:
+            enqueue_past_due_guardrail_evaluations(settings)
+            last_due_sweep = time.monotonic()
         try:
             stats = tick(settings)
             if stats["claimed"]:

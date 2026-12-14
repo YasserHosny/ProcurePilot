@@ -67,6 +67,7 @@
       />
       <mat-datepicker-toggle matIconSuffix [for]="periodStartPicker"></mat-datepicker-toggle>
       <mat-datepicker #periodStartPicker></mat-datepicker>
+      <mat-hint>{{ 'organisation.budgets.form.periodStartHint' | translate }}</mat-hint>
       @if (form.controls.period_start.hasError('required')) {
         <mat-error>{{ 'organisation.budgets.form.periodStartRequired' | translate }}</mat-error>
       }

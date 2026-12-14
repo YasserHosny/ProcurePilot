@@ -19,7 +19,7 @@ const { tenant: TENANT, branches: BRANCHES, costCentres: COST_CENTRES, suppliers
   const page = b.contexts()[0].pages().find((p) => p.url().startsWith('https://procurepilot.iron-sys.com'));
   if (!page) throw new Error('no ProcurePilot tab in the kiosk');
   const call = (method, path, body, key) => page.evaluate(async ([m, url, bd, k]) => {
-    const tok = localStorage.getItem('pp.access_token');
+    const tok = (localStorage.getItem('pp.access_token') ?? JSON.parse(localStorage.getItem('pp.session') || '{}').access_token);
     const h = { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' };
     if (k) h['Idempotency-Key'] = k;  // already a UUID
     const r = await fetch(url, { method: m, headers: h, body: bd ? JSON.stringify(bd) : undefined });

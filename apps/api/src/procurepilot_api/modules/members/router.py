@@ -22,6 +22,8 @@ from procurepilot_api.modules.members.models import (
     MemberInvitationAccept,
     MemberInvitationCreate,
     MemberInvitationList,
+    MemberInvitationPreview,
+    MemberInvitationPreviewRequest,
     MemberList,
     MemberUpdate,
     MeUpdate,
@@ -187,6 +189,19 @@ def issue_invitation(
     )
 
 
+@router.post("/invitations/preview", response_model=MemberInvitationPreview)
+def preview_invitation(
+    payload: Annotated[MemberInvitationPreviewRequest, Body()],
+    invitation_service: Annotated[
+        MemberInvitationService,
+        Depends(get_member_invitation_service),
+    ],
+) -> MemberInvitationPreview:
+    # Public like /invitations/accept: whoever holds the token may see whom it was sent to, so an
+    # existing account knows which password to enter. A refused token gets the same 403 as accept.
+    return MemberInvitationPreview(email=invitation_service.preview_email(payload.token))
+
+
 @router.post("/invitations/accept", response_model=SessionResponse)
 def accept_invitation(
     payload: Annotated[MemberInvitationAccept, Body()],
@@ -234,6 +249,10 @@ def accept_invitation(
     except Exception:
         # Advisory provisioning failure must not roll back invitation acceptance
         pass
+    # An existing account keeps its current workspace active (accept_member_invitation), so its
+    # session names that workspace, and record_audit_event refuses an event for the one just
+    # joined. The password check above proved the address, so that event goes server-side.
+    joined_active = session.user.tenant.id == membership.tenant_id
     get_audit_writer().record(
         AuditEventCreate(
             tenant_id=membership.tenant_id,
@@ -243,7 +262,7 @@ def accept_invitation(
             target={"invitation_id": str(invitation.id)},
             outcome="success",
         ),
-        bearer_token=session.access_token,
+        bearer_token=session.access_token if joined_active else None,
     )
     return session
 

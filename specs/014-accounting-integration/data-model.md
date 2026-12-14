@@ -110,6 +110,13 @@ superseded by inserting a new row and deleting the old one inside the same trans
 changes it, keeping the "how was this decided" trail simple (Principle I's provenance spirit)
 rather than allowing silent in-place correction.
 
+**Amended 2026-12-04 (PPS-253, migration `20261204100000`):** a match links a bill to exactly one of
+a `purchase_order` (new nullable `purchase_order_id`, unique per order, compared on the order's
+gross `total_amount`) or a `purchase_record` recorded without an order (`purchase_record_id`, now
+nullable). Cancelling or withdrawing the order deletes its matches and audits
+`accounting.bill_match_ended`. `reconciliation_discrepancy`'s `unmatched_purchase` and
+`amount_mismatch` shapes accept `purchase_order_id` in place of `purchase_record_id`. See ADR-029.
+
 ## `reconciliation_discrepancy`
 
 A flagged exception needing human review (spec: "Reconciliation Discrepancy").

@@ -20,6 +20,7 @@ import { I18nService } from '../../core/i18n';
 import { FeedbackWidgetComponent } from '../../features/feedback/feedback-widget/feedback-widget.component';
 import { BrandLogoComponent } from '../brand-logo/brand-logo.component';
 import { environment } from '../../../environments/environment';
+import { memberInitials } from '../../core/format/member-initials';
 
 export interface NavItem {
   route: string;
@@ -72,12 +73,25 @@ export class ShellComponent implements OnInit {
 
   readonly member = this.session.currentMember;
   readonly tenant = this.session.tenant;
+  readonly superseded = this.session.superseded;
+  readonly signedOutElsewhere = this.session.signedOutElsewhere;
+  readonly signedOut = this.session.signedOut;
   readonly currentLocale = this.i18n.currentLocale;
   readonly isRtl = this.i18n.isRtl;
   readonly supportMailto = `mailto:${environment.supportEmail}`;
 
   readonly isMobile = signal(false);
   readonly workspaces = signal<WorkspaceSummary[]>([]);
+  /**
+   * The workspace this person switched to in another tab, when that is why this tab is locked.
+   * A method, not a computed: the stored session it reads is in localStorage, which no signal
+   * tracks, so a second switch elsewhere must show on the next change detection.
+   */
+  switchedToWorkspace(): string | null {
+    if (!this.superseded()) return null;
+    const tenantId = this.session.workspaceSwitchedElsewhere();
+    return tenantId ? (this.workspaces().find((ws) => ws.tenant_id === tenantId)?.name ?? null) : null;
+  }
   readonly isSwitchingWorkspace = signal<boolean>(false);
   private readonly elementRef = inject(ElementRef<HTMLElement>);
 
@@ -85,9 +99,8 @@ export class ShellComponent implements OnInit {
   readonly sidenavOpened = computed(() => !this.isMobile());
 
   readonly userInitials = computed<string>(() => {
-    const email = this.member()?.email;
-    if (!email) return 'U';
-    return email.substring(0, 2).toUpperCase();
+    const member = this.member();
+    return memberInitials(member?.display_name, member?.email);
   });
 
   private readonly storageKey = 'pp.sidebar.collapsed';
@@ -265,6 +278,11 @@ export class ShellComponent implements OnInit {
     } catch {
       // Silently handle quota or disabled storage
     }
+  }
+
+  /** The tab was taken over by another session (PPS-269): start again as whoever holds it. */
+  reload(): void {
+    window.location.reload();
   }
 
   loadWorkspaces(): void {

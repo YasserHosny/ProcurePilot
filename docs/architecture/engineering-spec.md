@@ -25,9 +25,12 @@ procurepilot/
 │   ├── benchmarks/           # extraction + matching eval datasets
 │   ├── evals/                # eval harness and reports
 │   └── notebooks/            # exploration
+├── supabase/                 # migrations/ (forward-only SQL) + config.toml (local CLI stack)
+├── specs/                    # Speckit feature specs 001–026
+├── scripts/                  # repo scripts (docs screenshots, factory dispatch, …)
 ├── .github/workflows/        # ci, deploy-* (backend, frontend, workers), docs-screenshots, mobile-build-size-check
 ├── docker-compose.yml        # local orchestration
-├── infra/                    # Terraform, Dockerfiles, Nginx templates
+├── infra/                    # Terraform, Dockerfiles, Nginx templates, scripts
 └── docs/                     # this document and other specs
 ```
 
@@ -51,10 +54,10 @@ current list):
 | `landed_cost` | Landed-cost computation per match decision (rule versions, ADR-021) |
 | `offers` | Normalised offers, Smart Compare, basket split (`/baskets/optimise`), supplier scorecards |
 | `alerts` | Price, supplier-offer and quotation-anomaly alerts, with dismissals |
-| `requests` | Purchase requests, approvals, low-stock reports, delivery confirmation (P2) |
-| `orders` | Purchase orders and three-way match |
-| `rfq` | RFQ sourcing and guarded auto-preparation |
-| `savings` | Purchases, savings ledger, outcome capture, verification |
+| `requests` | Purchase requests and request groups (an RFQ split, approved as one; ADR-023), approvals (no self-approval except a sole owner, ADR-024; approved stays approved until a PO exists, ADR-025), low-stock reports, delivery confirmation (P2) |
+| `orders` | Purchase orders (submit, withdraw, cancel, close) and three-way match; submitting records the order's savings, cancelling or withdrawing reverses them (ADR-029) |
+| `rfq` | RFQ sourcing (expiry, cancel, manual reminders; ADR-026), linking an uploaded quotation to its RFQ (definer functions, ADR-028), RFQ split, guarded auto-preparation |
+| `savings` | Purchases, savings ledger (current savings only: `current_saving_record`), outcome capture, verification |
 | `exports` · `reports` · `digests` | Excel/PDF export, scheduled reports, digests |
 | `billing` | Plans, billing account, limits |
 | `devices` | Mobile device registration and push-notification outbox |
@@ -83,6 +86,8 @@ separate modules: Smart Compare lives in `offers` and approvals in `requests`.
 
 - Runs once a quotation reaches the reviewed state.
 - Layered pipeline:
+  0. RFQ fit (spec 023): a line of a quotation linked to an RFQ is scored against that RFQ's own lines
+     first, and accepted automatically when it fits exactly one (`matching_rfq_fit_floor` / `_margin`).
   1. Deterministic keys (GTIN, supplier SKU, alias hit).
   2. `pg_trgm` lexical similarity.
   3. `pgvector` semantic similarity.
@@ -90,7 +95,9 @@ separate modules: Smart Compare lives in `offers` and approvals in `requests`.
   5. Heuristic match score; automatic acceptance only above threshold and outside the close-call
      margin, otherwise a match-resolution task is created.
 - Writes append-only `MatchDecision` rows, learned `ProductAlias` rows, landed-cost outputs, and
-  retry mappings for idempotent human resolution.
+  retry mappings for idempotent human resolution. A wrong match is corrected by a new decision that
+  supersedes the old one (ADR-022); readers use the `current_match_decision` view. A correction is
+  refused (`409 line_on_purchase_request`) while a live request is priced from the decision.
 
 ### 2.4 `services/optimiser`
 
@@ -103,8 +110,10 @@ separate modules: Smart Compare lives in `offers` and approvals in `requests`.
 - **Base path:** `/api/v1`
 - **Auth:** Supabase JWT in `Authorization: Bearer <token>`; tenant resolved server-side from token.
 - **Pagination:** cursor-based; `limit` capped at 100.
-- **Idempotency:** `Idempotency-Key` header on all mutations.
-- **Async ops:** return `Job` resource with `status`, `result_url`, `webhook_url`.
+- **Idempotency:** `Idempotency-Key` header on most domain mutations (members, tenants, webhooks,
+  accounting, POS and forecasting endpoints don't take it).
+- **Async ops:** extraction returns a `Job` (`status` queued/running/succeeded/failed, `result_url`,
+  `error`); clients poll it. There is no webhook callback.
 - **Error envelope:** `{ "code": "", "message": "", "details": {}, "trace_id": "" }`.
 
 ## 4. Data Layer
@@ -113,7 +122,8 @@ separate modules: Smart Compare lives in `offers` and approvals in `requests`.
 - **RLS** policies enforce `tenant_id` isolation.
 - **Migrations:** versioned SQL files in `supabase/migrations/`.
 - **Redis** + RQ for job queues (`quotation-extraction`, `basket-split`, `exports`,
-  `push-notifications`, plus webhook delivery). Redis is the Phase 1 end state but was not used in
+  `push-notifications` (no consumer yet: sends are recorded as not delivered)). Webhook delivery,
+  digests and report schedules are database-polled worker loops, not queues. Redis is the Phase 1 end state but was not used in
   chunk 4.1; it arrived in chunk 4.3 with the first background job. Rate limiting still uses
   SlowAPI's in-process store, not Redis.
 - **Supabase Storage** for source documents.
@@ -123,14 +133,16 @@ separate modules: Smart Compare lives in `offers` and approvals in `requests`.
 ### 5.1 Landed-Cost Engine
 
 ```
-landed_cost = (unit_price × quantity)
-            + vat_amount
-            + delivery_fee
-            - discount_amount
-            + other_charges
+landed-cost-v1:  landed_cost = unit_price × quantity + vat_amount + delivery_fee − discount
+                 vat_amount  = unit_price × quantity × vat_rate
+landed-cost-v2:  as v1, except for a VAT-inclusive quote (quotation.prices_include_vat, ADR-021):
+                 vat_amount  = unit_price × quantity × vat_rate / (1 + vat_rate)   (already in the price)
+                 landed_cost = unit_price × quantity + delivery_fee − discount
+other_charges is stored and always 0.
 ```
 
-- Rule version stored with every computation.
+- Rule version stored with every computation; readers take the latest offer per supplier across
+  rule versions (`current_landed_cost`).
 - Deterministic and replayable for audit.
 
 ### 5.2 Recommendation Scorer
@@ -187,10 +199,13 @@ maintain.
 - **Docker Compose** does not include a Postgres service. It orchestrates the API, web, Redis,
   extraction worker, optimiser and the export, webhook, feedback, offer-refresh and
   catalogue-refresh workers; database services are external.
-- **Migrations** are versioned SQL files in `supabase/migrations/` (197 as of 2026-11-19),
+- **Migrations** are versioned SQL files in `supabase/migrations/` (203 as of 2026-12-03),
   applied with `pnpm db:migrate`, which ends with `pnpm db:check-privileges`. Deploys never run
   them. Forward-only; never edit after merge.
 - **RLS** on every tenant-scoped table with `USING` and `WITH CHECK` clauses from JWT claims.
+- **API-only roles:** `feedback_app` and `ingestion_app` hold writes PostgREST must not have; they are
+  members of `authenticated`, never granted to `authenticator`, and the API switches to them with
+  `set local role`. Linking a quotation to an RFQ runs through definer functions (ADR-028).
 - **Connection pooling** via Supabase's transaction-mode pooler for production. Open every
   connection through `procurepilot_api.db.connect` (it sets `prepare_threshold=None`; PR #87).
 

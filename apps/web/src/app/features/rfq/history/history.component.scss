@@ -268,6 +268,9 @@ td.mat-mdc-cell:last-of-type {
     &.dot-sent { background-color: var(--pp-success); }
     &.dot-failed { background-color: var(--pp-error); }
     &.dot-draft { background-color: var(--pp-text-muted); }
+    &.dot-manual { background-color: var(--pp-info); }
+    &.dot-delivered { background-color: var(--pp-success); }
+    &.dot-bounced { background-color: var(--pp-error); }
   }
 
   .recipient-name {
@@ -332,4 +335,23 @@ td.mat-mdc-cell:last-of-type {
     flex: 1 1 240px;
     min-inline-size: 0;
   }
+}
+
+// The reference stays on one line beside the Items column (PPS-248 live check).
+.mat-column-reference {
+  white-space: nowrap;
+}
+
+// PPS-248: long product names wrap rather than push the other columns off screen.
+.items-cell {
+  max-inline-size: 280px;
+  overflow-wrap: anywhere;
+}
+
+// PPS-249: shown next to «Converted» once every request the RFQ became is withdrawn.
+.request-withdrawn {
+  display: inline-block;
+  margin-inline-start: 8px;
+  font-size: 12px;
+  color: var(--mat-sys-on-surface-variant);
 }

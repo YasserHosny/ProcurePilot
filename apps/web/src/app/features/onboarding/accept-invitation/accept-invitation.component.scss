@@ -111,6 +111,36 @@
   inline-size: 100%;
 }
 
+.invited-email {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  padding-block: 0.5rem;
+  padding-inline: 0.75rem;
+  border-radius: 8px;
+  background: var(--mat-sys-surface-container-low, rgba(0, 0, 0, 0.04));
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+
+  mat-icon {
+    flex-shrink: 0;
+    font-size: 1.125rem;
+    inline-size: 1.125rem;
+    block-size: 1.125rem;
+  }
+
+  span {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  bdi {
+    min-inline-size: 0;
+    font-weight: 600;
+  }
+}
+
 .account-mode-group {
   margin-block-end: 0.5rem;
 }

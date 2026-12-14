@@ -10,133 +10,30 @@
       "url": "https://github.com/YasserHosny/ProcurePilot.git",
       "provider": "github",
       "link_mode": "web",
-      "revision": "73deb00ca5fcda9551ab9607481bc3ad6d096667"
+      "revision": "6b176fba16b2b63f90797cac2ace5491f41d6d89"
     }
   },
   "layout": {
     "mode": "grid",
-    "origin": [
-      40,
-      40
-    ],
-    "cols": 6,
+    "origin": [40, 40],
+    "cols": 5,
     "cellW": 150,
     "cellH": 64,
-    "gapX": 110,
+    "gapX": 140,
     "gapY": 84
   },
   "components": [
     {
-      "id": "users",
+      "id": "operators",
       "type": "external",
-      "label": "Buyers + approvers",
-      "sublabel": "browser",
-      "row": 0,
-      "col": 0,
-      "sources": [
-        {
-          "path": "infra/nginx/nginx.conf",
-          "line": 50,
-          "end_line": 56,
-          "label": "SPA + /api/ proxy"
-        }
-      ]
-    },
-    {
-      "id": "web",
-      "type": "frontend",
-      "label": "Web SPA",
-      "sublabel": "Angular 19 · Nginx",
+      "label": "Platform operators",
+      "sublabel": "feedback triage · ADR-027",
       "row": 0,
       "col": 1,
       "sources": [
-        {
-          "path": "infra/docker/web.Dockerfile",
-          "line": 1,
-          "label": "web image"
-        },
-        {
-          "path": "infra/nginx/nginx.conf",
-          "line": 55,
-          "end_line": 56,
-          "label": "proxy_pass :8000"
-        }
-      ]
-    },
-    {
-      "id": "api",
-      "type": "backend",
-      "label": "FastAPI backend",
-      "sublabel": "modular monolith · /api/v1",
-      "row": 0,
-      "col": 2,
-      "sources": [
-        {
-          "path": "apps/api/src/procurepilot_api/main.py",
-          "line": 53,
-          "end_line": 96,
-          "label": "app + routers"
-        },
-        {
-          "path": "apps/api/src/procurepilot_api/deps.py",
-          "line": 39,
-          "end_line": 70,
-          "label": "JWT → member"
-        }
-      ]
-    },
-    {
-      "id": "postgres",
-      "type": "database",
-      "label": "Supabase Postgres",
-      "sublabel": "RLS per tenant",
-      "row": 0,
-      "col": 4,
-      "sources": [
-        {
-          "path": "apps/api/src/procurepilot_api/db.py",
-          "line": 1,
-          "end_line": 30,
-          "label": "pooler, no prepared stmts"
-        }
-      ]
-    },
-    {
-      "id": "auth",
-      "type": "security",
-      "label": "Supabase Auth",
-      "sublabel": "JWT issuer · JWKS",
-      "row": 0,
-      "col": 5,
-      "sources": [
-        {
-          "path": "apps/api/src/procurepilot_api/modules/auth/jwt.py",
-          "line": 59,
-          "end_line": 95,
-          "label": "JWKS key + verify"
-        }
-      ]
-    },
-    {
-      "id": "storage",
-      "type": "database",
-      "label": "Supabase Storage",
-      "sublabel": "quotes + attachments",
-      "row": 1,
-      "col": 4,
-      "sources": [
-        {
-          "path": "apps/api/src/procurepilot_api/modules/ingestion/capture_service.py",
-          "line": 77,
-          "end_line": 83,
-          "label": "upload"
-        },
-        {
-          "path": "services/extraction-worker/src/procurepilot_extraction_worker/worker.py",
-          "line": 492,
-          "end_line": 508,
-          "label": "worker download"
-        }
+        { "path": "apps/api/src/procurepilot_api/modules/auth/operator.py", "line": 1, "end_line": 18, "label": "live operator check" },
+        { "path": "apps/api/src/procurepilot_api/modules/auth/operator.py", "line": 73, "end_line": 93, "label": "set local role feedback_app" },
+        { "path": "supabase/migrations/20261120000100_feedback_api_role.sql", "line": 9, "end_line": 17, "label": "feedback_app: API-only role" }
       ]
     },
     {
@@ -144,15 +41,111 @@
       "type": "frontend",
       "label": "Mobile app",
       "sublabel": "Flutter",
+      "row": 0,
+      "col": 2,
+      "sources": [
+        { "path": "apps/mobile/lib/core/api/approvals_api_client.dart", "line": 14, "end_line": 45, "label": "calls /api/v1 with bearer" }
+      ]
+    },
+    {
+      "id": "postgrest",
+      "type": "backend",
+      "label": "PostgREST",
+      "sublabel": "supabase-py · member JWT",
+      "row": 0,
+      "col": 3,
+      "sources": [
+        { "path": "apps/api/src/procurepilot_api/modules/members/service.py", "line": 40, "end_line": 43, "label": "authenticated_client" },
+        { "path": "apps/api/src/procurepilot_api/deps.py", "line": 54, "end_line": 59, "label": "member resolved via PostgREST" }
+      ]
+    },
+    {
+      "id": "auth",
+      "type": "security",
+      "label": "Supabase Auth",
+      "sublabel": "JWT · JWKS · token hook",
+      "row": 0,
+      "col": 4,
+      "sources": [
+        { "path": "apps/api/src/procurepilot_api/modules/auth/service.py", "line": 35, "end_line": 46, "label": "sign-in via Supabase Auth" },
+        { "path": "apps/api/src/procurepilot_api/modules/auth/jwt.py", "line": 59, "end_line": 92, "label": "JWKS key + verify" },
+        { "path": "supabase/migrations/20261118000700_auth_hook_operator_claim.sql", "line": 1, "end_line": 14, "label": "access-token hook claims" }
+      ]
+    },
+    {
+      "id": "users",
+      "type": "external",
+      "label": "Buyers + approvers",
+      "sublabel": "browser",
       "row": 1,
       "col": 0,
       "sources": [
-        {
-          "path": "apps/mobile/lib/core/api/approvals_api_client.dart",
-          "line": 14,
-          "end_line": 46,
-          "label": "calls /api/v1"
-        }
+        { "path": "infra/nginx/nginx.conf", "line": 61, "end_line": 64, "label": "SPA fallback" }
+      ]
+    },
+    {
+      "id": "web",
+      "type": "frontend",
+      "label": "Web SPA",
+      "sublabel": "Angular 22 · Nginx",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        { "path": "apps/web/package.json", "line": 23, "label": "@angular/core 22" },
+        { "path": "infra/docker/web.Dockerfile", "line": 1, "end_line": 15, "label": "web image build" },
+        { "path": "infra/nginx/nginx.conf", "line": 80, "end_line": 82, "label": "/api/ proxy_pass :8000" }
+      ]
+    },
+    {
+      "id": "api",
+      "type": "backend",
+      "label": "FastAPI backend",
+      "sublabel": "modular monolith · /api/v1",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        { "path": "apps/api/src/procurepilot_api/main.py", "line": 50, "end_line": 102, "label": "app + routers" },
+        { "path": "apps/api/src/procurepilot_api/modules/offers/service.py", "line": 280, "end_line": 305, "label": "set local role authenticated" },
+        { "path": "apps/api/src/procurepilot_api/modules/savings/service.py", "line": 291, "end_line": 302, "label": "writes as ledger_app" }
+      ]
+    },
+    {
+      "id": "postgres",
+      "type": "database",
+      "label": "Supabase Postgres",
+      "sublabel": "RLS · API-only *_app roles",
+      "row": 1,
+      "col": 3,
+      "sources": [
+        { "path": "apps/api/src/procurepilot_api/db.py", "line": 19, "end_line": 30, "label": "db.connect, no prepared stmts" },
+        { "path": "supabase/migrations/20261203120000_tenant_email_config_server_managed_address.sql", "line": 1, "end_line": 16, "label": "ingestion_app" },
+        { "path": "supabase/migrations/20261203170000_ledger_api_role.sql", "line": 1, "end_line": 17, "label": "ledger_app (PPS-252 step 1)" }
+      ]
+    },
+    {
+      "id": "mailgun",
+      "type": "cloud",
+      "label": "Mailgun",
+      "sublabel": "inbound · RFQ · digest",
+      "row": 2,
+      "col": 0,
+      "sources": [
+        { "path": "apps/api/src/procurepilot_api/shared/mailer.py", "line": 83, "end_line": 91, "label": "MailgunMailer" },
+        { "path": "apps/api/src/procurepilot_api/shared/mailer.py", "line": 135, "end_line": 145, "label": "RFQ_MAILER_MODE=mailgun" },
+        { "path": "apps/api/src/procurepilot_api/modules/ingestion/router.py", "line": 168, "end_line": 185, "label": "signed inbound webhook" }
+      ]
+    },
+    {
+      "id": "feedback",
+      "type": "backend",
+      "label": "Feedback worker",
+      "sublabel": "digest · retention · sweep",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        { "path": "apps/api/src/procurepilot_api/workers/feedback_worker.py", "line": 1, "end_line": 24, "label": "three jobs" },
+        { "path": "apps/api/src/procurepilot_api/workers/feedback_worker.py", "line": 248, "end_line": 284, "label": "tick: digest, retention, orphans" },
+        { "path": ".github/workflows/deploy-feedback-worker.yml", "line": 66, "end_line": 79, "label": "deployed to the workers app" }
       ]
     },
     {
@@ -160,31 +153,24 @@
       "type": "messagebus",
       "label": "Redis + RQ",
       "sublabel": "shared-redis",
-      "row": 1,
+      "row": 2,
       "col": 2,
       "sources": [
-        {
-          "path": "docs/operations/runbook.md",
-          "line": 144,
-          "end_line": 160,
-          "label": "workers app, Anycast IP"
-        }
+        { "path": "docs/operations/runbook.md", "line": 152, "end_line": 161, "label": "workers app containers" },
+        { "path": "docs/operations/runbook.md", "line": 185, "end_line": 193, "label": "API reaches Redis by Anycast IP" },
+        { "path": "apps/api/src/procurepilot_api/modules/extraction/queue.py", "line": 7, "end_line": 29, "label": "API enqueues extraction" }
       ]
     },
     {
-      "id": "optimiser",
+      "id": "ingest",
       "type": "backend",
-      "label": "Optimiser worker",
-      "sublabel": "basket split · CP-SAT",
-      "row": 1,
+      "label": "Ingestion worker",
+      "sublabel": "polls ingestion_jobs",
+      "row": 2,
       "col": 3,
       "sources": [
-        {
-          "path": "services/optimiser/src/procurepilot_optimiser_worker/__main__.py",
-          "line": 20,
-          "end_line": 27,
-          "label": "RQ basket-split"
-        }
+        { "path": "apps/api/src/procurepilot_api/workers/email_ingestion_worker.py", "line": 21, "end_line": 75, "label": "DB-backed queue claim" },
+        { "path": "apps/api/src/procurepilot_api/modules/ingestion/orchestrator.py", "line": 249, "end_line": 256, "label": "enqueue extraction" }
       ]
     },
     {
@@ -192,53 +178,10 @@
       "type": "external",
       "label": "Suppliers",
       "sublabel": "email quotes",
-      "row": 2,
+      "row": 3,
       "col": 0,
       "sources": [
-        {
-          "path": "docs/operations/runbook.md",
-          "line": 272,
-          "end_line": 276,
-          "label": "inbound path"
-        }
-      ]
-    },
-    {
-      "id": "mailgun",
-      "type": "cloud",
-      "label": "Mailgun",
-      "sublabel": "inbound + RFQ send",
-      "row": 2,
-      "col": 1,
-      "sources": [
-        {
-          "path": "apps/api/src/procurepilot_api/shared/mailer.py",
-          "line": 72,
-          "end_line": 80,
-          "label": "MailgunMailer"
-        },
-        {
-          "path": "apps/api/src/procurepilot_api/modules/ingestion/router.py",
-          "line": 168,
-          "end_line": 186,
-          "label": "signed webhook"
-        }
-      ]
-    },
-    {
-      "id": "ingest",
-      "type": "backend",
-      "label": "Ingestion worker",
-      "sublabel": "inbound email jobs",
-      "row": 2,
-      "col": 2,
-      "sources": [
-        {
-          "path": "apps/api/src/procurepilot_api/workers/email_ingestion_worker.py",
-          "line": 21,
-          "end_line": 62,
-          "label": "DB-backed queue"
-        }
+        { "path": "docs/operations/runbook.md", "line": 300, "end_line": 303, "label": "inbound email path" }
       ]
     },
     {
@@ -246,15 +189,36 @@
       "type": "backend",
       "label": "Extraction worker",
       "sublabel": "quotes → lines",
-      "row": 2,
+      "row": 3,
+      "col": 2,
+      "sources": [
+        { "path": "services/extraction-worker/src/procurepilot_extraction_worker/worker.py", "line": 38, "end_line": 58, "label": "process_extraction_job" },
+        { "path": "services/extraction-worker/src/procurepilot_extraction_worker/worker.py", "line": 551, "end_line": 567, "label": "storage download" }
+      ]
+    },
+    {
+      "id": "optimiser",
+      "type": "backend",
+      "label": "Optimiser worker",
+      "sublabel": "basket split · CP-SAT",
+      "row": 3,
       "col": 3,
       "sources": [
-        {
-          "path": "services/extraction-worker/src/procurepilot_extraction_worker/worker.py",
-          "line": 32,
-          "end_line": 58,
-          "label": "process_extraction_job"
-        }
+        { "path": "services/optimiser/src/procurepilot_optimiser_worker/__main__.py", "line": 20, "end_line": 27, "label": "RQ worker" },
+        { "path": "services/optimiser/src/procurepilot_optimiser_worker/solver.py", "line": 268, "end_line": 289, "label": "CP-SAT model" },
+        { "path": "apps/api/src/procurepilot_api/modules/offers/basket_service.py", "line": 637, "end_line": 650, "label": "API enqueues basket-split" }
+      ]
+    },
+    {
+      "id": "storage",
+      "type": "database",
+      "label": "Supabase Storage",
+      "sublabel": "quotes · feedback files",
+      "row": 4,
+      "col": 1,
+      "sources": [
+        { "path": "apps/api/src/procurepilot_api/modules/ingestion/capture_service.py", "line": 79, "end_line": 89, "label": "API upload" },
+        { "path": "apps/api/src/procurepilot_api/workers/feedback_worker.py", "line": 66, "end_line": 78, "label": "feedback object removal" }
       ]
     },
     {
@@ -262,144 +226,81 @@
       "type": "cloud",
       "label": "Bedrock · Azure DI",
       "sublabel": "document reading",
-      "row": 3,
-      "col": 3,
+      "row": 4,
+      "col": 2,
       "sources": [
-        {
-          "path": "services/extraction-worker/src/procurepilot_extraction_worker/worker.py",
-          "line": 128,
-          "end_line": 149,
-          "label": "Bedrock, Azure fallback"
-        }
+        { "path": "services/extraction-worker/src/procurepilot_extraction_worker/worker.py", "line": 184, "end_line": 198, "label": "Bedrock, Azure DI fallback" }
       ]
     }
   ],
   "boundaries": [
-    {
-      "kind": "region",
-      "label": "bunny.net · procurepilot-production",
-      "wraps": [
-        "web",
-        "api"
-      ]
-    },
-    {
-      "kind": "region",
-      "label": "bunny.net · procurepilot-workers",
-      "wraps": [
-        "redis",
-        "optimiser",
-        "ingest",
-        "extraction"
-      ]
-    },
-    {
-      "kind": "region",
-      "label": "Supabase",
-      "wraps": [
-        "postgres",
-        "auth",
-        "storage"
-      ]
-    }
+    { "kind": "region", "label": "bunny.net · procurepilot-production", "wraps": ["web", "api"] },
+    { "kind": "region", "label": "bunny.net · procurepilot-workers", "wraps": ["feedback", "redis", "ingest", "extraction", "optimiser"] },
+    { "kind": "region", "label": "Supabase", "wraps": ["postgrest", "auth", "postgres"] },
+    { "kind": "region", "label": "Supabase Storage", "wraps": ["storage"] }
   ],
   "connections": [
-    {
-      "from": "users",
-      "to": "web",
-      "label": "HTTPS",
-      "variant": "emphasis"
-    },
-    {
-      "from": "web",
-      "to": "api",
-      "label": "/api/ proxy",
-      "variant": "emphasis"
-    },
-    {
-      "from": "mobile",
-      "to": "api",
-      "label": "HTTPS + JWT"
-    },
-    {
-      "from": "api",
-      "to": "postgres",
-      "label": "SQL under RLS",
-      "variant": "emphasis"
-    },
-    {
-      "from": "api",
-      "to": "redis",
-      "label": "enqueue"
-    },
-    {
-      "from": "redis",
-      "to": "optimiser",
-      "label": "jobs",
-      "variant": "dashed"
-    },
-    {
-      "from": "suppliers",
-      "to": "mailgun",
-      "label": "email"
-    },
-    {
-      "from": "mailgun",
-      "to": "api",
-      "label": "inbound webhook",
-      "variant": "dashed"
-    },
-    {
-      "from": "ingest",
-      "to": "redis",
-      "label": "enqueue"
-    },
-    {
-      "from": "redis",
-      "to": "extraction",
-      "label": "jobs",
-      "variant": "dashed"
-    },
-    {
-      "from": "extraction",
-      "to": "ai",
-      "label": "read document"
-    },
-    {
-      "from": "extraction",
-      "to": "storage",
-      "label": "download"
-    },
-    {
-      "from": "ingest",
-      "to": "postgres",
-      "label": "claims jobs",
-      "variant": "dashed"
-    }
+    { "from": "users", "to": "web", "label": "HTTPS", "variant": "emphasis" },
+    { "from": "operators", "to": "web", "label": "triage UI" },
+    { "from": "web", "to": "api", "label": "/api/ proxy", "variant": "emphasis" },
+    { "from": "mobile", "to": "api", "label": "HTTPS + JWT" },
+    { "from": "api", "to": "postgres", "label": "psycopg · set role", "variant": "emphasis" },
+    { "from": "api", "to": "postgrest", "label": "member JWT", "fromSide": "right", "toSide": "left" },
+    { "from": "postgrest", "to": "postgres", "label": "authenticated", "variant": "security" },
+    { "from": "auth", "to": "postgres", "label": "access-token hook", "variant": "security", "fromSide": "bottom", "toSide": "right" },
+    { "from": "api", "to": "redis", "label": "enqueue" },
+    { "from": "suppliers", "to": "mailgun", "label": "email" },
+    { "from": "mailgun", "to": "api", "label": "inbound webhook", "variant": "dashed", "fromSide": "top", "toSide": "bottom" },
+    { "from": "feedback", "to": "mailgun", "label": "operator digest", "variant": "dashed" },
+    { "from": "feedback", "to": "storage", "label": "purge · sweep" },
+    { "from": "ingest", "to": "postgres", "label": "claims jobs", "variant": "dashed" },
+    { "from": "ingest", "to": "redis", "label": "enqueue" },
+    { "from": "redis", "to": "extraction", "label": "jobs", "variant": "dashed" },
+    { "from": "redis", "to": "optimiser", "label": "basket-split", "variant": "dashed", "fromSide": "bottom", "toSide": "top" },
+    { "from": "extraction", "to": "ai", "label": "read document" },
+    { "from": "extraction", "to": "storage", "label": "download", "fromSide": "bottom", "toSide": "top" }
   ],
   "cards": [
     {
       "dot": "cyan",
       "title": "Tenancy",
       "items": [
-        "The API verifies the Supabase JWT and takes the tenant from its claim",
-        "Postgres row-level security enforces tenant isolation on every table",
-        "Workers connect to Postgres directly and scope every query by the job's tenant_id"
+        "The API verifies the Supabase JWT (JWKS) and takes the tenant from its claim; Supabase Auth's access-token hook stamps tenant_id and member_role",
+        "Postgres row-level security enforces tenant isolation on every tenant table",
+        "A member links a quotation to an RFQ only through SECURITY DEFINER functions (ADR-028)"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Two database paths",
+      "items": [
+        "PostgREST: supabase-py with the member's own JWT, running as authenticated",
+        "Direct psycopg via db.connect: set local role plus the member's claims, under the same RLS",
+        "feedback_app, ingestion_app and ledger_app (orders and savings, PPS-252 step 1) are API-only roles: never granted to authenticator, so a token sent straight to PostgREST cannot use them"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Platform operators",
+      "items": [
+        "An operator is a member with a live platform_operator row, checked on every request; the token claim is a UI hint only",
+        "Operator routes run as feedback_app with the operator's claims, never service_role; narrow RLS policies reach feedback across workspaces and nothing else"
       ]
     },
     {
       "dot": "amber",
-      "title": "Queues",
+      "title": "Queues and workers",
       "items": [
         "Redis/RQ carries extraction and basket-split jobs; the API reaches Redis over the workers app's Anycast IP",
-        "Inbound email goes Mailgun → API webhook → ingestion_jobs table, which the ingestion worker polls; guardrail evaluation uses the same table"
+        "Inbound email goes Mailgun → API webhook → ingestion_jobs table, which the ingestion worker polls before enqueuing extraction",
+        "The feedback worker runs every 900 s as a single instance: operator digest, 12-month retention, orphan-file sweep"
       ]
     },
     {
       "dot": "slate",
       "title": "Not shown",
       "items": [
-        "Workers also read and write Postgres directly",
+        "The extraction, optimiser and feedback workers also read and write Postgres directly over DATABASE_URL",
         "Export, webhook, offer-refresh and catalogue-refresh workers have docker-compose services; digest, report and accounting/POS sync workers have none, and the runbook lists no hosted container for any of them",
         "Accounting/POS integrations, push notifications and the analyst's Bedrock calls"
       ]

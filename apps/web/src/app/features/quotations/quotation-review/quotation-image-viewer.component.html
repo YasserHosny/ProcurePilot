@@ -1,0 +1,64 @@
+<h2 mat-dialog-title class="viewer-title" dir="auto">
+  {{ 'quotations.review.preview.imageAlt' | translate: { name: data.name } }}
+</h2>
+
+<!-- disabledInteractive: a button at its limit keeps focus (aria-disabled); its handler does nothing there. -->
+<div class="viewer-toolbar" role="toolbar" [attr.aria-label]="'quotations.review.preview.viewer.toolbar' | translate">
+  <button
+    mat-icon-button
+    type="button"
+    [disabled]="!canZoomOut()"
+    disabledInteractive
+    (click)="zoomOut()"
+    [attr.aria-label]="'quotations.review.preview.viewer.zoomOut' | translate"
+    [matTooltip]="'quotations.review.preview.viewer.zoomOut' | translate"
+  >
+    <mat-icon aria-hidden="true">zoom_out</mat-icon>
+  </button>
+  <span class="zoom-level" aria-live="polite">{{ zoomLabel() }}</span>
+  <button
+    mat-icon-button
+    type="button"
+    [disabled]="!canZoomIn()"
+    disabledInteractive
+    (click)="zoomIn()"
+    [attr.aria-label]="'quotations.review.preview.viewer.zoomIn' | translate"
+    [matTooltip]="'quotations.review.preview.viewer.zoomIn' | translate"
+  >
+    <mat-icon aria-hidden="true">zoom_in</mat-icon>
+  </button>
+  <button
+    mat-icon-button
+    type="button"
+    [disabled]="zoom() === null"
+    disabledInteractive
+    (click)="fit()"
+    [attr.aria-label]="'quotations.review.preview.viewer.fit' | translate"
+    [matTooltip]="'quotations.review.preview.viewer.fit' | translate"
+  >
+    <mat-icon aria-hidden="true">fit_screen</mat-icon>
+  </button>
+  <span class="toolbar-spacer"></span>
+  <button
+    mat-icon-button
+    type="button"
+    (click)="close()"
+    [attr.aria-label]="'quotations.review.preview.viewer.close' | translate"
+    [matTooltip]="'quotations.review.preview.viewer.close' | translate"
+  >
+    <mat-icon aria-hidden="true">close</mat-icon>
+  </button>
+</div>
+
+<!-- Focusable so the keyboard can scroll a zoomed photo. -->
+<div class="viewer-stage" tabindex="0" [attr.aria-label]="'quotations.review.preview.viewer.stage' | translate">
+  <img
+    #photo
+    class="viewer-image"
+    [class.fit]="zoom() === null"
+    [src]="data.src"
+    [alt]="'quotations.review.preview.imageAlt' | translate: { name: data.name }"
+    [style.inline-size.px]="widthPx()"
+    (load)="onLoad(photo)"
+  />
+</div>

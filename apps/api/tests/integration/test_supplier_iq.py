@@ -11,15 +11,16 @@ import pytest
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from integration.catalogue_helpers import TEST_DATABASE_URL, act_as
+from integration.catalogue_helpers import TEST_DATABASE_URL, act_as, act_as_ledger_app
 from integration.smart_compare_helpers import (
     SmartCompareContext,
     add_costed_offer,
     committed_smart_context,
     settings_for_test_db,
 )
+from procurepilot_api import db
 from procurepilot_api.errors import NotFoundError
-from procurepilot_api.modules.offers import supplier_iq
+from procurepilot_api.modules.offers import supplier_iq, supplier_iq_repository
 from procurepilot_api.modules.offers.supplier_iq import SupplierIqService
 
 psycopg = pytest.importorskip("psycopg")
@@ -144,10 +145,20 @@ def cairo_host_clock(monkeypatch: pytest.MonkeyPatch) -> Iterator[datetime]:
         time.tzset()
 
 
-def test_supplier_scorecard_window_ends_on_utc_date_on_a_cairo_host_after_midnight(
+def _database_utc_date() -> date:
+    with db.connect(TEST_DATABASE_URL) as conn:
+        row = conn.execute("select (clock_timestamp() at time zone 'utc')::date").fetchone()
+    assert row is not None
+    return row[0]
+
+
+def test_supplier_scorecard_window_ends_on_the_database_utc_date_whatever_the_host_clock(
     monkeypatch: pytest.MonkeyPatch,
     cairo_host_clock: datetime,
 ) -> None:
+    """PPS-280: the window ends on the database's UTC date, read under the refresh lock. A host
+    whose clock runs ahead, or whose local date is past midnight (Cairo), can't move it: offer
+    comparison orders snapshots by window end first."""
     settings = settings_for_test_db(monkeypatch)
     assert cairo_host_clock.astimezone().date() == date(2026, 10, 29)
     with committed_smart_context("supplier-iq-cairo-midnight") as context:
@@ -156,8 +167,21 @@ def test_supplier_scorecard_window_ends_on_utc_date_on_a_cairo_host_after_midnig
             supplier_id=context.supplier_ids[0],
         )
 
-        assert scorecard.window_end == date(2026, 10, 28)
-        assert scorecard.window_start <= _scorecard_today() <= scorecard.window_end
+        assert scorecard.window_end == _database_utc_date()
+
+
+def test_a_host_clock_a_day_ahead_does_not_move_the_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = settings_for_test_db(monkeypatch)
+    monkeypatch.setattr(supplier_iq, "_utc_now", lambda: datetime.now(UTC) + timedelta(days=1))
+    with committed_smart_context("supplier-iq-host-ahead") as context:
+        scorecard = SupplierIqService(settings).get_scorecard(
+            member=context.member,
+            supplier_id=context.supplier_ids[0],
+        )
+
+        assert scorecard.window_end == _database_utc_date()
 
 
 def test_cross_tenant_supplier_scorecard_reference_returns_not_found(
@@ -189,7 +213,7 @@ def _insert_purchase_record(
     purchase_id = uuid4()
     with psycopg.connect(TEST_DATABASE_URL) as conn:
         with conn.cursor() as cur:
-            act_as(cur, context.workspace)
+            act_as_ledger_app(cur, context.workspace)
             cur.execute(
                 """
                 insert into purchase_record (
@@ -240,7 +264,7 @@ def _insert_saving_record(
     saving_id = uuid4()
     with psycopg.connect(TEST_DATABASE_URL) as conn:
         with conn.cursor() as cur:
-            act_as(cur, context.workspace)
+            act_as_ledger_app(cur, context.workspace)
             cur.execute(
                 """
                 insert into saving_record (
@@ -276,6 +300,12 @@ def _insert_saving_record(
                     Jsonb({"source": "supplier_iq_integration_test"}),
                     context.workspace.membership_id,
                 ),
+            )
+            # Supplier IQ counts verified savings only (ADR-029).
+            cur.execute(
+                "update saving_record set status = 'verified', verified_at = now(), "
+                "verified_by = %s where id = %s",
+                (context.workspace.membership_id, saving_id),
             )
         conn.commit()
     return saving_id
@@ -358,6 +388,24 @@ def _insert_quality_issue(context: SmartCompareContext, landed_cost_id: UUID) ->
                 ),
             )
         conn.commit()
+    # PPS-277: an incident counts against the supplier of the order placed from its request.
+    with db.connect(TEST_DATABASE_URL) as conn:
+        conn.execute(
+            "insert into purchase_order (tenant_id,order_number,supplier_id,status,order_date,"
+            "total_amount,total_currency,tax_amount,tax_currency,source_kind,source_reference,"
+            "source_request_id,created_by,create_idempotency_key) "
+            "values (%s,%s,%s,'submitted',current_date,10,'GBP',0,'GBP','manual','pps-277',"
+            "%s,%s,%s)",
+            (
+                context.workspace.tenant_id,
+                f"PO-{uuid4().hex[:12]}",
+                context.supplier_ids[0],
+                request_id,
+                context.workspace.membership_id,
+                uuid4(),
+            ),
+        )
+        conn.commit()
     return issue_id
 
 
@@ -375,3 +423,34 @@ def _snapshot_count(context: SmartCompareContext, supplier_id: UUID) -> int:
             )
             row = cur.fetchone()
     return int(row["snapshot_count"])
+
+
+def test_a_v2_recompute_on_a_host_clock_a_day_ahead_uses_the_database_date(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PPS-280 (review D1): offer comparison reads v2 snapshots too, so a v2 recompute's window
+    end and computed_at come from the database clock as well."""
+    settings = settings_for_test_db(monkeypatch)
+    ahead = datetime.now(UTC) + timedelta(days=1)
+    monkeypatch.setattr(supplier_iq, "_utc_now", lambda: ahead)
+    monkeypatch.setattr(supplier_iq_repository, "datetime", _ClockAhead, raising=False)
+    with committed_smart_context("supplier-iq-v2-host-ahead") as context:
+        SupplierIqService(settings).recompute_all(member=context.member, idempotency_key=uuid4())
+        with db.connect(TEST_DATABASE_URL) as conn:
+            rows = conn.execute(
+                "select window_end, computed_at from supplier_scorecard_snapshot "
+                "where tenant_id = %s and rule_version = 'supplier-scorecard-v2'",
+                (context.workspace.tenant_id,),
+            ).fetchall()
+        assert rows
+        for window_end, computed_at in rows:
+            assert window_end == _database_utc_date()
+            assert computed_at < ahead - timedelta(hours=12)
+
+
+class _ClockAhead(datetime):
+    """`datetime` with `now` a day ahead, for the module that saves v2 snapshots."""
+
+    @classmethod
+    def now(cls, tz: object = None) -> datetime:  # type: ignore[override]
+        return datetime.now(UTC) + timedelta(days=1)

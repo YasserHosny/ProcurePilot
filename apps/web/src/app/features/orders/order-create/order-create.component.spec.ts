@@ -179,6 +179,72 @@ describe('OrderCreateComponent', () => {
     });
   });
 
+  it('offers every catalogue product past the first page and shows a request line\'s product from a later page (PPS-288)', async () => {
+    fixture.destroy();
+    const first = { id: 'p1', tenant_name: 'Product 1', base_unit: 'each' } as import('../../../core/api/models').Product;
+    const late = { id: 'p107', tenant_name: 'ISO1540DR — Digital Isolator', base_unit: 'each' } as import('../../../core/api/models').Product;
+    apiService.products.and.callFake((params?: { cursor?: string }) =>
+      of(params?.cursor === 'page-2' ? { items: [late], next_cursor: null } : { items: [first], next_cursor: 'page-2' }),
+    );
+    routeSnapshot.queryParamMap = convertToParamMap({ source_request_id: 'req-9' });
+    requestsApiService.getRequest.and.returnValue(of({
+      id: 'req-9',
+      branch_id: 'b1',
+      requested_by_membership_id: 'm1',
+      required_by_date: '2026-12-14',
+      status: 'approved',
+      lines: [
+        {
+          id: 'rl-9',
+          workspace_product_id: 'p107',
+          product_name: 'ISO1540DR — Digital Isolator',
+          quantity: '300.000000',
+          estimated_unit_price: { amount: '151.4500', currency: 'EGP' },
+        },
+      ],
+      has_incomplete_estimate: false,
+      created_at: '2026-12-07T00:00:00Z',
+    } as unknown as import('../../../core/api/models').PurchaseRequest));
+    ordersApiService.getAllocations.and.returnValue(of({
+      source_request_id: 'req-9',
+      lines: [
+        {
+          source_request_line_id: 'rl-9',
+          requested_quantity: '300.000000',
+          allocated_quantity: '0.000000',
+          remaining_quantity: '300.000000',
+        },
+      ],
+    }));
+
+    fixture = TestBed.createComponent(OrderCreateComponent);
+    component = fixture.componentInstance;
+    fixture.detectChanges();
+
+    expect(component.products().map((p) => p.id)).toEqual(['p1', 'p107']);
+    expect(component.lines.at(0).controls.workspace_product_id.value).toBe('p107');
+    await fixture.whenStable(); // mat-select selects its value once its options have rendered
+    fixture.detectChanges();
+    const productSelect = fixture.nativeElement.querySelector('mat-select[formcontrolname="workspace_product_id"]') as HTMLElement;
+    expect(productSelect.textContent).toContain('ISO1540DR — Digital Isolator');
+  });
+
+  it('keeps the products already loaded when a later catalogue page fails (PPS-288)', () => {
+    fixture.destroy();
+    const first = { id: 'p1', tenant_name: 'Product 1', base_unit: 'each' } as import('../../../core/api/models').Product;
+    apiService.products.and.callFake((params?: { cursor?: string }) =>
+      params?.cursor === 'page-2'
+        ? throwError(() => new HttpErrorResponse({ status: 503 }))
+        : of({ items: [first], next_cursor: 'page-2' }),
+    );
+
+    fixture = TestBed.createComponent(OrderCreateComponent);
+    component = fixture.componentInstance;
+    fixture.detectChanges();
+
+    expect(component.products().map((p) => p.id)).toEqual(['p1']);
+  });
+
   it('pre-fills supplier (id + name) and next order number when source_request_id is present', () => {
     fixture.destroy();
     routeSnapshot.queryParamMap = convertToParamMap({ source_request_id: 'req-42' });
@@ -1066,11 +1132,16 @@ describe('OrderCreateComponent', () => {
     component.products.set([
       { id: 'p-pack', tenant_name: 'Rice', base_unit: 'kilogram', pack: { pack_count: 1, unit_size: '10', base_quantity: '10' } },
       { id: 'p-none', tenant_name: 'Loose', base_unit: 'each' },
+      { id: 'p-single', tenant_name: 'Toner', base_unit: 'each', pack: { pack_count: 1, unit_size: '1', base_quantity: '1' } },
     ] as unknown as import('../../../core/api/models').Product[]);
     component.lines.at(0).patchValue({ workspace_product_id: 'p-pack' });
     expect(component.quantityLabelKey(component.lines.at(0))).toBe('orders.create.quantityPacks');
     component.lines.at(0).patchValue({ workspace_product_id: 'p-none' });
     expect(component.quantityLabelKey(component.lines.at(0))).toBe('orders.create.quantity');
+    // PPS-297: a pack of one unit is still ordered in packs; only its 'pack of N' hint is left out.
+    component.lines.at(0).patchValue({ workspace_product_id: 'p-single' });
+    expect(component.quantityLabelKey(component.lines.at(0))).toBe('orders.create.quantityPacks');
+    expect(component.packHint(component.lines.at(0))).toBeNull();
   });
 
   // PPS-207: currency was a free-text box; it is now a choice that always contains the right value.

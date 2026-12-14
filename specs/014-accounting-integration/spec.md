@@ -22,6 +22,17 @@ only, with no visibility into what actually gets invoiced or paid."
   → A: 30 days, aligned with common net-30 supplier payment terms.
 - Q: How often does the recurring sync run? → A: Daily.
 
+### Amendment 2026-12-04 (PPS-253, owner)
+
+- Q: Since a submitted order records one purchase per line, net of tax (ADR-029), what does a bill
+  match? → A: The whole purchase order, on its total including tax, because a supplier bill is the
+  gross total for the order. A purchase recorded without an order still matches on its own amount.
+  An order that is not matched 30 days after its order date is one `unmatched_purchase`, not one
+  per line.
+- Q: What happens to a bill's match when its order is cancelled or withdrawn? → A: The match is
+  deleted and the end is audited; the bill is unmatched again and can match on the next sync. A
+  void bill is never matched, and a bill the provider voids ends its automatic match the same way.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Connect an accounting account (Priority: P1)

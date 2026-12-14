@@ -3,7 +3,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
 import { provideTranslateService } from '@ngx-translate/core';
-import { of } from 'rxjs';
+import { Subject, of } from 'rxjs';
 
 import { ApiService } from '../../../core/api/api.service';
 import type { Role } from '../../../core/api/models';
@@ -163,5 +163,122 @@ describe('SavingEvidenceComponent (T022, T033)', () => {
     expect(component.isWriter()).toBeFalse();
     component.onVerify();
     expect(mockSavingsApiService.verifySaving).not.toHaveBeenCalled();
+  });
+
+  describe('A reversed saving (PPS-254)', () => {
+    const reversed = (
+      reason: 'order_cancelled' | 'order_withdrawn' | 'corrected',
+      status: 'pending' | 'verified' = 'pending',
+    ): SavingEvidence => ({
+      ...pendingEvidence,
+      saving_record: { ...pendingEvidence.saving_record, status },
+      reversal: {
+        reason,
+        purchase_order_id: 'po-20',
+        order_number: 'PO-000020',
+        reversed_by: 'member-1',
+        reversed_at: '2026-12-03T09:30:00Z',
+        replaced_by_saving_id: reason === 'corrected' ? 'sav-2' : null,
+      },
+    });
+
+    const show = (evidence: SavingEvidence): HTMLElement => {
+      mockSavingsApiService.getSavingEvidence.and.returnValue(of(evidence));
+      component.fetchEvidence('sav-1');
+      fixture.detectChanges();
+      return fixture.nativeElement as HTMLElement;
+    };
+
+    it('shows why the order reversed it and links the order, with no Verify', () => {
+      const page = show(reversed('order_cancelled'));
+
+      const banner = page.querySelector('[data-testid="reversal-banner"]');
+      expect(banner?.textContent).toContain('savings.evidence.reversal.order_cancelled');
+      expect(page.querySelector('[data-testid="reversal-order"]')?.getAttribute('href')).toBe(
+        '/orders/po-20',
+      );
+      expect(page.querySelector('.verify-action-btn')).toBeNull();
+      expect(page.querySelector('.pending-banner')).toBeNull();
+      expect(page.querySelector('[data-testid="evidence-status"]')?.textContent).toContain(
+        'savings.evidence.statusReversed',
+      );
+    });
+
+    it('wins over a verified saving the cancel reversed', () => {
+      const page = show(reversed('order_cancelled', 'verified'));
+
+      expect(page.querySelector('[data-testid="reversal-banner"]')).not.toBeNull();
+      expect(page.querySelector('.immutable-banner')).toBeNull();
+    });
+
+    it('names a withdrawn order', () => {
+      const page = show(reversed('order_withdrawn'));
+
+      expect(page.querySelector('[data-testid="reversal-banner"]')?.textContent).toContain(
+        'savings.evidence.reversal.order_withdrawn',
+      );
+    });
+
+    it('links a corrected saving to the saving that replaced it', () => {
+      const page = show(reversed('corrected'));
+
+      expect(page.querySelector('[data-testid="reversal-banner"]')?.textContent).toContain(
+        'savings.evidence.reversal.corrected',
+      );
+      expect(page.querySelector('[data-testid="reversal-replacement"]')?.getAttribute('href')).toBe(
+        '/savings/sav-2/evidence',
+      );
+    });
+
+    it('names the order without a link for a role that cannot open orders', () => {
+      (mockSessionService['role'] as ReturnType<typeof signal<Role | null>>).set('viewer');
+      const page = show(reversed('order_cancelled'));
+
+      expect(page.querySelector('[data-testid="reversal-order"]')).toBeNull();
+      expect(page.querySelector('[data-testid="reversal-banner"]')?.textContent).toContain(
+        'PO-000020',
+      );
+    });
+
+    it('keeps the saving in the URL when an earlier request answers late', () => {
+      const responses: Record<string, Subject<SavingEvidence>> = {
+        'sav-1': new Subject<SavingEvidence>(),
+        'sav-2': new Subject<SavingEvidence>(),
+      };
+      mockSavingsApiService.getSavingEvidence.and.callFake((id: string) => responses[id]);
+      const replacement: SavingEvidence = {
+        ...pendingEvidence,
+        saving_record: { ...pendingEvidence.saving_record, id: 'sav-2' },
+      };
+
+      component.fetchEvidence('sav-2'); // followed the replacement link
+      component.fetchEvidence('sav-1'); // pressed Back before it answered
+      responses['sav-1'].next(reversed('corrected'));
+      responses['sav-2'].next(replacement);
+      fixture.detectChanges();
+
+      expect(component.savingEvidence()?.saving_record.id).toBe('sav-1');
+      component.onVerify();
+      expect(mockSavingsApiService.verifySaving).not.toHaveBeenCalled();
+    });
+
+    it('never verifies a reversed saving', () => {
+      show(reversed('order_withdrawn'));
+
+      component.onVerify();
+
+      expect(mockSavingsApiService.verifySaving).not.toHaveBeenCalled();
+    });
+
+    it('renders the reversal right to left', () => {
+      document.documentElement.setAttribute('dir', 'rtl');
+      try {
+        const page = show(reversed('order_withdrawn'));
+        expect(page.querySelector('[data-testid="reversal-banner"]')).not.toBeNull();
+        expect(page.querySelector('.verify-action-btn')).toBeNull();
+      } finally {
+        document.documentElement.setAttribute('dir', 'ltr');
+      }
+    });
   });
 });

@@ -145,3 +145,5 @@ outcomes), with findings R1–R18 and the owner's O1–O6: [`flow-review-2026-10
 Fixes from the 2026-10-28 RFQ flow review, checked live after #314: [`flow-review-2026-10-28/fixes-pps-88/`](flow-review-2026-10-28/fixes-pps-88/README.md) (PPS-88).
 
 The round-1 flow re-walked after specs 023 and 024 (RFQ-aware matching, RFQ basket split), 2026-10-30/31: [`../../demo-tenant/round-1-rewalk-2026-10-30/`](../../demo-tenant/round-1-rewalk-2026-10-30/README.md).
+
+A WhatsApp quote uploaded and linked to its RFQ (spec 026, PPS-246), live run 2026-12-03 on RFQ-000028: [`flow-review-2026-10-28/fixes-pps-246/`](flow-review-2026-10-28/fixes-pps-246/README.md).

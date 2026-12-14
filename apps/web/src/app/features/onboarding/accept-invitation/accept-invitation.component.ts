@@ -51,8 +51,13 @@ export class AcceptInvitationComponent implements OnInit {
   readonly isSubmitting = signal<boolean>(false);
   readonly hidePassword = signal<boolean>(true);
   readonly errorAlert = signal<ErrorAlert | null>(null);
+  /** The address the invitation was sent to, so an existing account knows which password to enter. */
+  readonly invitedEmail = signal<string | null>(null);
 
-  /** 'new' = requires password; 'existing' = already has account, no password */
+  /**
+   * 'new' = sets a password (at least 12 characters); 'existing' = signs in with the account's
+   * current password. The API needs a password in both cases to issue the session.
+   */
   readonly accountMode = signal<'new' | 'existing'>('new');
 
   readonly form = this.fb.nonNullable.group({
@@ -66,19 +71,37 @@ export class AcceptInvitationComponent implements OnInit {
       this.route.snapshot.queryParamMap.get('invitation_token');
     if (tokenParam) {
       this.form.patchValue({ token: tokenParam.trim() });
+      this.loadInvitedEmail(tokenParam.trim());
     }
+  }
+
+  /** Looks up the invited address; a refused token shows the same alert accepting would. */
+  loadInvitedEmail(token: string): void {
+    this.invitedEmail.set(null);
+    if (!token) return;
+    this.api.previewInvitation(token).subscribe({
+      next: ({ email }) => this.invitedEmail.set(email),
+      error: (err: unknown) => {
+        if (err instanceof HttpErrorResponse && err.status === 403) {
+          this.errorAlert.set({
+            title: this.translate.instant('onboarding.acceptInvitation.invalidOrExpiredTitle'),
+            message: this.translate.instant('onboarding.acceptInvitation.invalidOrExpiredMessage'),
+            traceId: (err.error as ApiError | undefined)?.trace_id,
+          });
+        }
+      },
+    });
   }
 
   onAccountModeChange(mode: 'new' | 'existing'): void {
     this.accountMode.set(mode);
     const passwordControl = this.form.controls.password;
 
-    if (mode === 'new') {
-      passwordControl.setValidators([Validators.required, Validators.minLength(12)]);
-    } else {
-      passwordControl.clearValidators();
-      passwordControl.setValue('');
-    }
+    passwordControl.setValue('');
+    passwordControl.setValidators(
+      mode === 'new' ? [Validators.required, Validators.minLength(12)] : [Validators.required],
+    );
+    passwordControl.markAsUntouched();
     passwordControl.updateValueAndValidity();
   }
 
@@ -96,13 +119,23 @@ export class AcceptInvitationComponent implements OnInit {
     this.isSubmitting.set(true);
 
     const { token, password } = this.form.getRawValue();
-    const passwordPayload = this.accountMode() === 'new' && password ? password : undefined;
-
-    this.api.acceptInvitation(token.trim(), passwordPayload).subscribe({
+    this.api.acceptInvitation(token.trim(), password).subscribe({
       next: (session) => {
-        this.isSubmitting.set(false);
-        this.session.adopt(session, true);
-        void this.router.navigate(['/home']);
+        // Still submitting until the session is stored, so a second click sends nothing.
+        this.session.signIn(session).subscribe({
+          next: () => {
+            this.isSubmitting.set(false);
+            void this.router.navigate(['/home']);
+          },
+          // The invitation was accepted, but this browser couldn't keep the sign-in: say so.
+          error: () => {
+            this.isSubmitting.set(false);
+            this.errorAlert.set({
+              title: this.translate.instant('onboarding.acceptInvitation.defaultErrorTitle'),
+              message: this.translate.instant('onboarding.acceptInvitation.sessionNotStored'),
+            });
+          },
+        });
       },
       error: (err: unknown) => {
         this.isSubmitting.set(false);

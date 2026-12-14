@@ -1502,7 +1502,7 @@ describe('RequestFormComponent — edit mode (T017)', () => {
       const compiled = hostFixture.nativeElement as HTMLElement;
       const submitBtn = compiled.querySelector('.submit-request-btn') as HTMLButtonElement;
       expect(submitBtn).toBeTruthy();
-      expect(submitBtn.textContent).toContain('Submits both requests of this split');
+      expect(submitBtn.textContent).toContain('Submit both requests');
 
       submitBtn.click();
       hostFixture.detectChanges();

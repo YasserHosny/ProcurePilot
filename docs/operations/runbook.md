@@ -30,9 +30,26 @@ curl -I https://<host>/index.html
 
 ### 3.1 Backend container unhealthy
 1. Check Bunny container logs for crash or OOM.
-2. If image issue, roll back to previous `ghcr` tag in Bunny dashboard.
+2. If image issue, roll back to previous `ghcr` tag in Bunny dashboard, but never to an image older than
+   the schema compatibility floor (3.1.1) for the migrations hosted has applied.
 3. Verify `BACKEND_HOST` is not set incorrectly on frontend.
 4. If DB connection fails, check Supabase connection pooler / PgBouncer.
+
+#### 3.1.1 Schema compatibility floor
+
+Some migrations make older API images misbehave. Deploys never run migrations, so after one of these
+is applied, an image built before the commit that added it is not a safe rollback target. The first
+compatible commit is the one that added the migration:
+`git log --diff-filter=A --format=%h -- supabase/migrations/<file>`.
+
+| Migration | Older images | Why |
+|---|---|---|
+| `20261206150000_tenant_claim_needs_active_membership.sql` (PPS-278) | An owner who removes themselves loses the «member.removed» audit event, and the request returns 503 after the removal commits | They audit with the remover's token, which no longer reaches the workspace |
+| `20261206190000_audit_events_not_through_the_data_api.sql` (PPS-279) | Any request that records a workspace audit event with the caller's token returns 503, often after its change has committed (e.g. quotation archive) | They record through the Data API, which `record_audit_event` now refuses |
+
+If an older image is unavoidable, first apply a **new forward migration** that restores the earlier
+behaviour (for PPS-279: `record_audit_event` as in `20261206100000`). Never edit or revert an applied
+migration, and never `supabase migration repair`.
 
 ### 3.2 Extraction latency spikes
 1. Check Bedrock/Azure status pages.
@@ -241,17 +258,34 @@ check the `model_version` field — a real Bedrock extraction shows the actual m
 
 When `EXTRACTION_PROVIDER_MODE=bedrock`, the worker uses this fallback chain:
 
-1. Try Bedrock (Claude 3 Haiku via `boto3`).
-2. If Bedrock throws any exception, silently fall back to Azure Document Intelligence.
-3. The provenance will show `method: azure_di` even though `bedrock` was configured.
+1. Try Bedrock (Claude Haiku via `boto3`).
+2. If Bedrock throws any exception, fall back to Azure Document Intelligence.
+3. The provenance shows `method: azure_di` even though `bedrock` was configured, and the job records why
+   in `extraction_job.fallback_reason` (since PPS-284): the AWS error code, e.g.
+   `UnrecognizedClientException` for a dead key, or the exception class. The worker logs the same code
+   («bedrock failed, falling back to azure_di», `fallback_reason`), with no traceback or message, which
+   could quote the document.
+
+Check for fallbacks, read-only:
+
+```sql
+select fallback_reason, count(*), max(completed_at)
+from extraction_job where fallback_reason is not null group by 1;
+```
+
+**Hosted (2026-12-07):** the worker runs `EXTRACTION_PROVIDER_MODE=azure_di`, with no AWS key, until a
+working key exists (PPS-275). Switch back to `bedrock` only after `aws sts get-caller-identity` succeeds
+with the new key, then check the query above stays empty.
 
 Common reasons Bedrock fails silently:
 - AWS IAM credentials lack `bedrock:InvokeModel` permission.
 - The model ARN is unreachable from the container's region.
 - AWS credential environment variables not set on the worker container.
 
-To diagnose: check the worker container logs in the bunny.net dashboard for the Bedrock
-exception. Azure DI fallback often produces excellent results (95%+ confidence) so the
+To diagnose: read `fallback_reason` (query above). The bunny.net logs keep only a few days. Before
+PPS-284 there was no stored reason, so compare `field_extraction.extraction_method` with the
+configured mode: from 2026-09-08 every real extraction was `azure_di` while the worker was set to
+`bedrock`, because its AWS key had stopped working (PPS-284). Azure DI fallback often produces excellent results (95%+ confidence) so the
 failure may go unnoticed in production.
 
 ### 7.6 Container Env Var Changes Require Redeployment
@@ -327,9 +361,44 @@ The authoritative list of required settings is the set of `Settings` fields in
 `apps/api/src/procurepilot_api/config.py` with no default. Then **Save Changes** at the app level
 (see 7.6).
 
+**Guardrail sweep (PPS-244):** the same worker queues a `guardrail_eval` job, about once an hour
+(`GUARDRAIL_DUE_SWEEP_INTERVAL_SECONDS`, default 3600), for each «responded» RFQ whose needed-by
+date has passed while a supplier it was sent to never replied: a guardrail waits for every such supplier
+until then (ADR-019). One job per RFQ after its date; the log line is `Queued N guardrail evaluations
+for RFQs past their needed-by date`.
+
 **Diagnose lost inbound quotes:** is the container Running? Do its logs show jobs being claimed?
 Are there `ingestion_jobs` rows with `job_type='email_ingest'` stuck in `pending` (statuses: `pending`, `processing`, `completed`, `failed`)? The operator CLI
 `python -m procurepilot_api.workers.requeue_email_ingest` re-queues jobs by `--job-id` or `--all-failed` (try `--dry-run` first).
+
+**RFQ delivery events (PPS-242):** RFQ recipients show **Delivered** or **Bounced** from Mailgun's
+event webhook, `POST /api/v1/webhooks/mailgun/events`, signed with the same `MAILGUN_SIGNING_KEY` as
+inbound email (Account Settings → API Security → HTTP webhook signing key). Each RFQ email carries
+its recipient's id as the Mailgun variable `rfq_recipient_id`, which the event echoes; mail without
+it is acknowledged and ignored. Only `delivered` and `permanent_fail` are used; opens are not
+tracked. Mailgun never retries a delivery notification, so the webhook stores every event for a
+known recipient at once; one that arrives before the send has committed counts when it does.
+
+Registered on 2026-12-07 in the Mailgun dashboard (Send → Webhooks → **Domain-level**, domain
+`mail.procurepilot.iron-sys.com`, events **Delivered messages** and **Permanent failure**, URL
+`https://procurepilot-api.iron-sys.com/api/v1/webhooks/mailgun/events`); «Test» answers
+`200 {"status":"ignored"}`. Mail sent in the first minute or so after a webhook is created lost its events in the
+live check: wait a few minutes before testing a new webhook. With an API key, the same registration is:
+
+```bash
+for id in delivered permanent_fail; do
+  curl -s --user "api:$MAILGUN_API_KEY" \
+    "https://api.mailgun.net/v3/domains/$MAILGUN_SENDING_DOMAIN/webhooks" \
+    -F id="$id" -F url="https://procurepilot-api.iron-sys.com/api/v1/webhooks/mailgun/events"
+done
+```
+
+`GET .../domains/$MAILGUN_SENDING_DOMAIN/webhooks` lists what is registered. **Diagnose a recipient
+stuck on «Sent»:** Mailgun's Logs show the outcome (Delivered, Failed) and the message's
+`user-variables`, but not the webhook post. Filter the `procurepilot-production` application logs on bunny.net
+(Logging → Logs) by `mailgun/events`: no request at all means Mailgun never posted; `401` is a signing-key mismatch; `{"status":"ignored"}` means the message is not an RFQ
+email (sent before PPS-242, or not an RFQ) or an unused event type. A recorded event that still
+shows «Sent» belongs to an earlier email of that recipient, or to a send that never committed.
 
 ### 7.9 Feedback Worker (spec 025)
 
@@ -426,6 +495,98 @@ python -m procurepilot_api.workers.platform_operator_cli revoke <email>
 The person must already be an active member of some workspace. Each grant and revoke writes a
 `platform_operator.granted` / `platform_operator.revoked` audit event, and revoking a non-operator
 is a no-op. Run outside the API's venv, put `packages/py-logging/src` on `PYTHONPATH` as well.
+
+### 7.10 Analyst Model (Bedrock)
+
+The procurement analyst understands a question with a model: which kind of question it is, which
+supplier or product it names, which dates. With `ANALYST_INTENT_PROVIDER_MODE=stub` (the default) it
+falls back to an English keyword list that never reads names or dates, so «with Almarai» answers for
+every supplier and most Arabic questions are refused. **Hosted runs the stub** until a working AWS key
+exists: the only key (account `524256002093`, shared with the extraction worker) has been rejected since
+2026-09-08 (`UnrecognizedClientException`), so the 2026-12-07 switch was reverted (PPS-275). Once there
+is one, the owner decision (2026-12-06) is `bedrock` with Claude Haiku 4.5, processed in the US for the
+pilot; revisit before a GCC tenant contract requires in-region processing. Test a key first with
+`aws sts get-caller-identity`, and run the checks below each in a fresh conversation: on the stub a
+follow-up inherits the previous turn's category, so it proves nothing.
+
+Set on the `procurepilot-backend` container in `procurepilot-production` (then §7.6):
+
+| Variable | Value |
+|---|---|
+| `ANALYST_INTENT_PROVIDER_MODE` | `bedrock` |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | A key for an IAM user limited to the policy below |
+| `AWS_DEFAULT_REGION` | `us-east-1` |
+| `BEDROCK_MODEL_ID` | Optional. Default: `us.anthropic.claude-haiku-4-5-20251001-v1:0`, AWS's US cross-region profile |
+
+IAM policy (the cross-region profile can route to any US region, so allow the model there):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Action": ["bedrock:InvokeModel"],
+    "Resource": [
+      "arn:aws:bedrock:us-east-1:<account>:inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0",
+      "arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0"
+    ]
+  }]
+}
+```
+
+Model access for Claude Haiku 4.5 must be enabled in the account's Bedrock console first.
+
+Turns do not record which provider answered, so check behaviour after a redeploy, in a demo
+workspace (never «مطاعم سند»):
+
+1. «How much have we spent with Almarai?» (a supplier the workspace doesn't have) says no supplier
+   by that name; the stub answers for all suppliers.
+2. «كم أنفقنا هذا الشهر؟» is answered as a spend question; the stub refuses it.
+3. «How much did we spend in March 2026?» answers for March 2026; the stub cannot read «in March».
+
+If every question fails with 503 `service_unavailable` (details `{"dependency": "analyst_model"}`;
+nothing is saved), search the backend logs for `analyst model unavailable`. Its `reason` is a fixed
+phrase, never the question or the reply:
+
+| `reason` | Usually |
+|---|---|
+| `Bedrock client setup failed: <error>` | `AWS_PROFILE` names a profile the container doesn't have; leave it unset on hosted |
+| `Bedrock converse failed: AccessDeniedException` | The IAM policy lacks the model, or model access isn't enabled |
+| `Bedrock converse failed: UnrecognizedClientException` | A wrong or revoked access key |
+| `Bedrock converse failed: ValidationException` | `BEDROCK_MODEL_ID` names a profile this account can't use |
+| `Intent reply is not JSON` / `… does not match the intent schema` | The model answered out of format; a one-off is harmless, a run of them needs the prompt checked |
+
+### 7.11 Inviting a New Business (platform invitations, PPS-310)
+
+Sign-up is invitation-only (FR-033) and there is no invitation screen. A platform operator or the
+owner creates the invitation from an environment with the API's full env (the same required
+`Settings` as above, including `DATABASE_URL`), such as the backend or a worker container:
+
+```bash
+python -m procurepilot_api.workers.platform_invitation_cli create <email> [--days 7]
+python -m procurepilot_api.workers.platform_invitation_cli list [--all]
+python -m procurepilot_api.workers.platform_invitation_cli revoke <email>
+```
+
+1. **Create.** The command prints the token and a sign-up link
+   (`<WEB_PUBLIC_URL>/onboarding/signup?token=…`) **once**. Only the token's SHA-256 is stored, so
+   nobody can show it again. `--days` defaults to `PLATFORM_INVITATION_TTL_DAYS`; pass
+   `--base-url` when `WEB_PUBLIC_URL` is not set.
+2. **Send the link** to the owner yourself, on a channel you trust (the command sends nothing).
+   The link is a credential: it lets its holder create a workspace, but only with the invited
+   email, and only once.
+3. **The owner opens the link**: the sign-up page fills the invitation code from it. They enter
+   the business details, the same email and a password.
+4. **Lost link, wrong email or a change of mind.** `create <email> --replace` revokes the pending
+   invitation and issues a new link; `revoke <email>` just revokes. Revoking an email with nothing
+   pending is a no-op. `list` shows what can still be used; `list --all` adds spent, revoked and
+   expired ones. Neither prints a token or its hash.
+
+A second `create` for an email with a usable invitation is refused, so two people never hold a
+working link for the same business. Each create and revoke writes a `platform_invitation.created` /
+`platform_invitation.revoked` audit event (no workspace, actor = `--created-by` or the OS user); the
+token is never in the audit trail. Run outside the API's venv, put `packages/py-logging/src` on
+`PYTHONPATH` as well. `pnpm db:seed` still mints an invitation for local development only.
 
 ## 8. Logging & Diagnostics
 

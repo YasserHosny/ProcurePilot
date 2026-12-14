@@ -1732,9 +1732,11 @@ def test_a_late_retry_of_a_withdraw_does_not_withdraw_a_resubmitted_order(
         assert retry.json()["status"] == "submitted"
 
 
-def test_an_order_with_a_recorded_purchase_outcome_cannot_be_withdrawn(
+def test_an_order_with_a_verified_saving_cannot_be_withdrawn(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Submitting records a pending saving (ADR-029), which a withdraw reverses. Once a person has
+    verified it, the saving is evidence and the order can no longer go back to a draft."""
     with (
         committed_smart_context("order-withdraw-outcome") as context,
         psycopg.connect(TEST_DATABASE_URL, autocommit=True) as reader,
@@ -1745,18 +1747,12 @@ def test_an_order_with_a_recorded_purchase_outcome_cannot_be_withdrawn(
         order_id, order_line_id, _ = _submitted_order(client, context, TEST_DATABASE_URL)
         with psycopg.connect(TEST_DATABASE_URL) as conn, conn.cursor() as cur:
             cur.execute(
-                "insert into purchase_record (tenant_id,workspace_product_id,supplier_id,"
-                "recorded_by,quantity,base_unit,unit_price_amount,unit_price_currency,"
-                "total_paid_amount,total_paid_currency,delivery_result,purchase_order_line_id) "
-                "values (%s,%s,%s,%s,1,'each',1,'GBP',1,'GBP','delivered',%s)",
-                (
-                    context.workspace.tenant_id,
-                    context.product_id,
-                    context.supplier_ids[0],
-                    context.workspace.membership_id,
-                    order_line_id,
-                ),
+                "update saving_record sr set status='verified', verified_at=now(), verified_by=%s "
+                "from purchase_record pr where pr.id = sr.purchase_record_id "
+                "and pr.purchase_order_line_id = %s",
+                (context.workspace.membership_id, order_line_id),
             )
+            assert cur.rowcount == 1
             conn.commit()
 
         res = client.post(

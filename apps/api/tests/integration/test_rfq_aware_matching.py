@@ -249,6 +249,37 @@ def test_round_one_two_replies_auto_match_without_learning_aliases(
     assert enqueued == quotes
 
 
+def test_an_uploaded_quote_linked_to_the_rfq_matches_against_it(
+    conn: psycopg.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Spec 026: a WhatsApp photo a member links gets RFQ-aware matching, like an emailed reply."""
+    wire(monkeypatch, conn)
+    with conn.cursor() as cur:
+        ensure_quotation_reference_data(cur)
+        ws = make_workspace(cur, "rfq-linked-upload")
+        products = [round_one_product(cur, ws, index) for index in range(4)]
+        rfq = make_rfq(cur, ws, products)
+        reset_role(cur)
+        cur.execute("update rfq set status = 'sent' where id = %s", (rfq,))
+        quote = reply(cur, ws, None)
+        reset_role(cur)
+        cur.execute("update quotation set status = 'in_review' where id = %s", (quote,))
+        act_as(cur, ws)
+        cur.execute("select link_quotation_to_rfq(%s, %s)", (quote, rfq))
+        assert cur.fetchone()[0]["recipient_added"] is True  # the supplier wasn't sent the RFQ
+        reset_role(cur)
+        cur.execute("update quotation set status = 'reviewed' where id = %s", (quote,))
+        act_as(cur, ws)
+    result = MatchingService(settings()).quotation_matches(
+        bearer_token="test", member=_member(ws), quotation_id=quote
+    )
+    by_line = sorted(result.lines, key=lambda row: row.line.line_number)
+    assert [row.decision.matched_product.id for row in by_line] == products
+    assert all(row.decision.is_automatic for row in by_line)
+    assert all(row.candidates[0].reasons.rfq.rfq_id == rfq for row in by_line)
+
+
 def test_no_rfq_preserves_deterministic_alias_matching(
     conn: psycopg.Connection,
     monkeypatch: pytest.MonkeyPatch,

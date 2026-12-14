@@ -17,6 +17,7 @@ import { FormatService } from '../../../core/format/format.service';
 import { CatalogueConfirmDialogComponent } from '../../catalogue/confirm-dialog/confirm-dialog.component';
 import enCatalog from '../../../../../../../packages/i18n/en.json';
 import arCatalog from '../../../../../../../packages/i18n/ar.json';
+import { RfqReplyCapture } from '../reply-capture';
 
 interface ReminderRecipient extends RfqRecipient {
   reminder_count?: number;
@@ -38,6 +39,8 @@ interface ReminderApiSpy {
   sendReminder: jasmine.Spy<(rfqId: string, recipientId: string, key?: string) => Observable<ReminderRecipient>>;
 }
 
+const isolate = (text: string | null | undefined) => (text ?? '').replace(/[\u2068\u2069]/g, '');
+
 function catalogString(catalog: unknown, path: string): string {
   return path.split('.').reduce<unknown>(
     (acc, part) => (acc as Record<string, unknown> | undefined)?.[part], catalog,
@@ -53,6 +56,7 @@ describe('DetailComponent (RFQ Details)', () => {
   let router: Router;
   let snackBarSpy: jasmine.SpyObj<MatSnackBar>;
   let dialogSpy: jasmine.SpyObj<MatDialog>;
+  let replyCaptureSpy: jasmine.SpyObj<RfqReplyCapture>;
 
   let paramMapSubject: BehaviorSubject<ReturnType<typeof convertToParamMap>>;
   let queryParamMapSubject: BehaviorSubject<ReturnType<typeof convertToParamMap>>;
@@ -254,6 +258,8 @@ describe('DetailComponent (RFQ Details)', () => {
 
     snackBarSpy = jasmine.createSpyObj('MatSnackBar', ['open']);
     dialogSpy = jasmine.createSpyObj('MatDialog', ['open']);
+    replyCaptureSpy = jasmine.createSpyObj<RfqReplyCapture>('RfqReplyCapture', ['isOff']);
+    replyCaptureSpy.isOff.and.returnValue(of(false));
 
     await TestBed.configureTestingModule({
       imports: [DetailComponent],
@@ -267,6 +273,7 @@ describe('DetailComponent (RFQ Details)', () => {
         { provide: ApiService, useValue: apiSpy },
         { provide: MatSnackBar, useValue: snackBarSpy },
         { provide: MatDialog, useValue: dialogSpy },
+        { provide: RfqReplyCapture, useValue: replyCaptureSpy },
         {
           provide: ActivatedRoute,
           useValue: {
@@ -352,11 +359,21 @@ describe('DetailComponent (RFQ Details)', () => {
         rfq: { ...mockSentDetail.rfq, status: 'cancelled' },
         recipients: mockSentDetail.recipients.map((recipient) => ({ ...recipient, status: 'draft', sent_at: null })),
       });
-      expect(component.breadcrumbText()).toBe('RFQ · Cancelled');
+      expect(isolate(component.breadcrumbText())).toBe('Organic Olive Oil +1 more · Cancelled');
     });
 
     it('keeps the sent date for an RFQ that was sent and then cancelled', () => {
       component.rfqDetail.set({ ...mockSentDetail, rfq: { ...mockSentDetail.rfq, status: 'cancelled' } });
+      expect(isolate(component.breadcrumbText())).toContain('Organic Olive Oil +1 more · Sent');
+    });
+
+    it('names the RFQ by its items, like RFQ History (PPS-248)', () => {
+      component.rfqDetail.set({ ...mockSentDetail, lines: mockSentDetail.lines.slice(0, 1) });
+      expect(component.breadcrumbText()).toContain('\u2068Organic Olive Oil\u2069 · Sent');
+    });
+
+    it('falls back to «RFQ» when there are no lines', () => {
+      component.rfqDetail.set({ ...mockSentDetail, lines: [] });
       expect(component.breadcrumbText()).toContain('RFQ · Sent');
     });
 
@@ -537,7 +554,7 @@ describe('DetailComponent (RFQ Details)', () => {
     expect(breadcrumb?.getAttribute('aria-label')).toBe(TestBed.inject(TranslateService).instant('common.breadcrumbLabel'));
     const link = breadcrumb?.querySelector('a.breadcrumb-link');
     expect(link?.getAttribute('routerLink') ?? link?.getAttribute('href')).toBe('/rfq/history');
-    expect(breadcrumb?.querySelector('.breadcrumb-current')?.textContent).toContain('RFQ · Sent');
+    expect(isolate(breadcrumb?.querySelector('.breadcrumb-current')?.textContent)).toContain('Organic Olive Oil +1 more · Sent');
   });
 
   it('renders breadcrumb with Draft for draft RFQ', async () => {
@@ -738,6 +755,31 @@ describe('DetailComponent (RFQ Details)', () => {
     expect(banner?.querySelector('[data-testid="rfq-detail-group-line"]')).toBeNull();
   });
 
+  it('shows «Request withdrawn» next to «Converted» once every request is withdrawn (PPS-249)', async () => {
+    const converted: RfqDetail = {
+      ...mockSentDetail,
+      rfq: { ...mockSentDetail.rfq, id: 'rfq-conv-w', status: 'converted' },
+      converted_purchase_request_ids: ['pr-101'],
+      request_group_id: null,
+    };
+    for (const withdrawn of [false, true]) {
+      rfqApiSpy.getRfq.and.returnValue(of({ ...converted, request_withdrawn: withdrawn }));
+      paramMapSubject.next(convertToParamMap({ id: withdrawn ? 'rfq-conv-w' : 'rfq-conv-open' }));
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      const compiled = fixture.nativeElement as HTMLElement;
+      const marker = compiled.querySelector('[data-testid="rfq-detail-request-withdrawn"]');
+      expect(!!marker).toBe(withdrawn);
+      if (marker) {
+        expect(marker.textContent?.trim()).toBe(enCatalog.rfq.history.requestWithdrawn);
+        expect(compiled.querySelector('.details-grid .status-badge')?.textContent?.trim())
+          .toBe(enCatalog.rfq.history.status_converted);
+      }
+    }
+  });
+
   it('renders "Converted into 2 requests" with two links and group line when converted into two requests with group', async () => {
     const mockConvertedDouble: RfqDetail = {
       ...mockSentDetail,
@@ -801,6 +843,83 @@ describe('DetailComponent (RFQ Details)', () => {
     expect(banner?.textContent).toContain('تم التحويل إلى طلبين');
     // Group line in Arabic: "تُقدَّم هذه الطلبات وتُعتمد معًا"
     expect(banner?.textContent).toContain('تُقدَّم هذه الطلبات وتُعتمد معًا');
+  });
+
+  it('warns in the draft send dialog when email ingestion is off', async () => {
+    replyCaptureSpy.isOff.and.returnValue(of(true));
+    dialogSpy.open.and.returnValue({
+      afterClosed: () => of(false),
+    } as MatDialogRef<CatalogueConfirmDialogComponent, boolean>);
+
+    rfqApiSpy.getRfq.and.returnValue(of(mockDraftDetail));
+    paramMapSubject.next(convertToParamMap({ id: 'rfq-draft-1' }));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    (fixture.nativeElement as HTMLElement)
+      .querySelector<HTMLButtonElement>('[data-testid="rfq-detail-send-button"]')
+      ?.click();
+
+    const data = dialogSpy.open.calls.mostRecent().args[1]?.data as Record<string, unknown>;
+    expect(data['titleKey']).toBe('rfq.history.confirmSendTitle');
+    expect(data['warningKey']).toBe('rfq.send.replyCaptureOffWarning');
+  });
+
+  it('opens one retry dialog when Retry is clicked twice while the email check is pending', async () => {
+    const pending = new Subject<boolean>();
+    replyCaptureSpy.isOff.and.returnValue(pending.asObservable());
+    dialogSpy.open.and.returnValue({
+      afterClosed: () => of(false),
+    } as MatDialogRef<CatalogueConfirmDialogComponent, boolean>);
+
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    component.onRetryUnsent();
+    component.onSendDraft();
+    pending.next(false);
+    pending.complete();
+
+    expect(replyCaptureSpy.isOff).toHaveBeenCalledTimes(1);
+    expect(dialogSpy.open).toHaveBeenCalledTimes(1);
+  });
+
+  it('warns in the retry dialog when email ingestion is off', async () => {
+    replyCaptureSpy.isOff.and.returnValue(of(true));
+    dialogSpy.open.and.returnValue({
+      afterClosed: () => of(false),
+    } as MatDialogRef<CatalogueConfirmDialogComponent, boolean>);
+
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    (fixture.nativeElement as HTMLElement)
+      .querySelector<HTMLButtonElement>('[data-testid="rfq-detail-retry-button"]')
+      ?.click();
+
+    const data = dialogSpy.open.calls.mostRecent().args[1]?.data as Record<string, unknown>;
+    expect(data['titleKey']).toBe('rfq.detail.confirmRetryTitle');
+    expect(data['warningKey']).toBe('rfq.send.replyCaptureOffWarning');
+  });
+
+  it('adds no warning to the retry dialog when email ingestion is on', async () => {
+    dialogSpy.open.and.returnValue({
+      afterClosed: () => of(false),
+    } as MatDialogRef<CatalogueConfirmDialogComponent, boolean>);
+
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    (fixture.nativeElement as HTMLElement)
+      .querySelector<HTMLButtonElement>('[data-testid="rfq-detail-retry-button"]')
+      ?.click();
+
+    const data = dialogSpy.open.calls.mostRecent().args[1]?.data as Record<string, unknown>;
+    expect(data['warningKey']).toBeUndefined();
   });
 
   it('opens send confirmation dialog with count and formatted needed-by date in messageParams', async () => {
@@ -961,6 +1080,32 @@ describe('DetailComponent (RFQ Details)', () => {
     expect(rfqApiSpy.sendRfq).toHaveBeenCalledWith('rfq-sent-1', jasmine.any(String));
     expect(rfqApiSpy.getRfq).toHaveBeenCalledTimes(initialGetCalls + 1);
 
+    const translate = TestBed.inject(TranslateService);
+    expect(snackBarSpy.open).toHaveBeenCalledWith(
+      translate.instant('rfq.history.sentSuccess', { count: 2 }),
+      translate.instant('rfq.history.dismiss'),
+      jasmine.objectContaining({ duration: 5000 }),
+    );
+  });
+
+  it('does not count a manually added supplier as a failed send after a retry (spec 026)', async () => {
+    dialogSpy.open.and.returnValue({
+      afterClosed: () => of(true),
+    } as MatDialogRef<CatalogueConfirmDialogComponent, boolean>);
+    rfqApiSpy.sendRfq.and.returnValue(of({
+      rfq: mockSentDetail.rfq,
+      recipients: [
+        { ...mockSentDetail.recipients[0], status: 'sent' },
+        { ...mockSentDetail.recipients[1], status: 'sent' },
+        { ...mockSentDetail.recipients[0], id: 'manual-1', status: 'manual', response_count: 1 },
+      ],
+    }));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    (fixture.nativeElement as HTMLElement)
+      .querySelector<HTMLButtonElement>('[data-testid="rfq-detail-retry-button"]')?.click();
+    fixture.detectChanges();
     const translate = TestBed.inject(TranslateService);
     expect(snackBarSpy.open).toHaveBeenCalledWith(
       translate.instant('rfq.history.sentSuccess', { count: 2 }),
@@ -1159,6 +1304,21 @@ describe('DetailComponent (RFQ Details)', () => {
         expect(stateMulti.icon).toBe('check');
         expect(stateMulti.label).toBe('Replied (3)');
         expect(stateMulti.isOverdue).toBeFalse();
+      });
+
+      it('reads a supplier added by linking their quote as replied, never as delivered (spec 026)', () => {
+        const manual: RfqRecipient = { ...baseRecipient, status: 'manual', response_count: 1 };
+        const sent: RfqRecipient = { ...baseRecipient, id: 'sent-1', status: 'sent', response_count: 1 };
+        const state = component.getRecipientReplyState(manual, { status: 'responded', needed_by_date: pastDate });
+        expect(state.status).toBe('replied');
+        expect(state.isOverdue).toBeFalse();
+        const counts = component.recipientSummaryCounts({
+          rfq: { status: 'responded', needed_by_date: pastDate },
+          lines: [],
+          recipients: [manual, sent],
+        } as unknown as RfqDetail);
+        expect(counts.delivered).toBe(1);
+        expect(counts.replied).toBe(1);
       });
 
       it('derives «No reply» for status sent, no reply, when RFQ status is expired or converted', () => {
@@ -1557,6 +1717,42 @@ describe('DetailComponent (RFQ Details)', () => {
       }
     });
 
+    it('says why a bounced supplier gets no reminder (PPS-285)', () => {
+      setRecipients([recipient({
+        id: 'b1', delivery_status: 'bounced', can_remind: false, remind_blocked_reason: 'bounced',
+      })]);
+      expect(query('recipient-remind-b1')).toBeNull();
+      expect(query('recipient-reminder-blocked-b1')?.textContent?.trim())
+        .toBe(enCatalog.rfq.detail.reminderBlockedBounced);
+      expect(arCatalog.rfq.detail.reminderBlockedBounced).toBeTruthy();
+    });
+
+    it('labels a manually added supplier and never offers them a reminder (spec 026)', () => {
+      setRecipients([
+        recipient({ id: 'm1', status: 'manual', response_count: 1, can_remind: false, remind_blocked_reason: 'not_delivered' }),
+      ]);
+      expect(query('recipient-remind-m1')).toBeNull();
+      expect(query('recipient-reminder-blocked-m1')).toBeNull();
+      expect((fixture.nativeElement as HTMLElement).textContent).toContain(enCatalog.rfq.detail.recipientStatus_manual);
+      expect(arCatalog.rfq.detail.recipientStatus_manual).toBeTruthy();
+    });
+
+    it('shows Delivered or Bounced for a sent email once the mail provider reports it (PPS-242)', () => {
+      setRecipients([
+        recipient({ id: 'd1', status: 'sent', delivery_status: 'delivered' }),
+        recipient({ id: 'b1', status: 'sent', delivery_status: 'bounced' }),
+        recipient({ id: 's1', status: 'sent', delivery_status: null }),
+      ]);
+      const texts = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.recipient-status-wrap .status-text'))
+        .map((el) => el.textContent?.trim());
+      expect(texts).toEqual([
+        enCatalog.rfq.detail.recipientStatus_delivered,
+        enCatalog.rfq.detail.recipientStatus_bounced,
+        enCatalog.rfq.detail.recipientStatus_sent,
+      ]);
+      expect(arCatalog.rfq.detail.recipientStatus_bounced).toBeTruthy();
+    });
+
     it('shows reminders sent and the last reminder time', () => {
       const lastReminderAt = '2026-11-01T09:30:00Z';
       setRecipients([recipient({
@@ -1642,6 +1838,34 @@ describe('DetailComponent (RFQ Details)', () => {
         jasmine.any(String),
         jasmine.objectContaining({ duration: 5000 }),
       );
+    });
+
+    it('stops offering a reminder once the preview reports the supplier bounced (PPS-285 review)', () => {
+      setRecipients([recipient({ id: 'r1' })]);
+      reminderApi.previewReminder.and.returnValue(of(preview({ allowed: false, blocked_reason: 'bounced' })));
+      dialogSpy.open.and.returnValue(confirmDialog(false));
+
+      query<HTMLButtonElement>('recipient-remind-r1')?.click();
+      fixture.detectChanges();
+
+      expect(query('recipient-remind-r1')).toBeNull();
+      expect(query('recipient-reminder-blocked-r1')?.textContent?.trim())
+        .toBe(enCatalog.rfq.detail.reminderBlockedBounced);
+    });
+
+    it('stops offering a reminder once sending is rejected with a reason (PPS-285 review)', () => {
+      setRecipients([recipient({ id: 'r1' })]);
+      reminderApi.previewReminder.and.returnValue(of(preview()));
+      reminderApi.sendReminder.and.returnValue(throwError(() => new HttpErrorResponse({
+        status: 422, error: { details: { reason: 'bounced' } },
+      })));
+      dialogSpy.open.and.returnValue(confirmDialog(true));
+
+      query<HTMLButtonElement>('recipient-remind-r1')?.click();
+      fixture.detectChanges();
+
+      expect(query('recipient-remind-r1')).toBeNull();
+      expect(component.rfqDetail()?.recipients[0].remind_blocked_reason).toBe('bounced');
     });
 
     it('shows the delivery-failed message when the reminder returns 503', () => {

@@ -83,12 +83,13 @@ def process_extraction_job(payload: dict[str, str]) -> None:
                 supplier_match,
                 parsed_dates,
             )
-            _mark_succeeded(conn, job_id, result.method)
+            _mark_succeeded(conn, job_id, result.method, result.fallback_reason)
             logger.info(
                 "extraction job succeeded",
                 extra={
                     "job_id": str(job_id),
                     "method": result.method,
+                    "fallback_reason": result.fallback_reason,
                     "lines": len(result.lines),
                     "arithmetic": arithmetic.status,
                     "quotation_status": quotation_status,
@@ -191,11 +192,31 @@ def _extract_document(
         from procurepilot_extraction_worker.bedrock import BedrockExtractionProvider
 
         return BedrockExtractionProvider(settings).extract(**common)
-    except Exception:
-        logger.warning("bedrock failed, falling back to azure_di", exc_info=True)
-        from procurepilot_extraction_worker.azure_di import AzureDocumentIntelligenceProvider
+    except Exception as exc:
+        # No traceback or message: a parse error can quote the model's output, and so the document.
+        reason = _fallback_reason(exc)
+    logger.warning("bedrock failed, falling back to azure_di", extra={"fallback_reason": reason})
+    # Outside the handler, so an Azure failure doesn't chain to (and log) the Bedrock error.
+    from procurepilot_extraction_worker.azure_di import AzureDocumentIntelligenceProvider
 
-        return AzureDocumentIntelligenceProvider(settings).extract(**common)
+    result = AzureDocumentIntelligenceProvider(settings).extract(**common)
+    return replace(result, fallback_reason=reason)
+
+
+def _fallback_reason(exc: BaseException) -> str:
+    """A fixed reason code for the fallback: the AWS error code if AWS answered (the provider wraps
+    its error, so look down the chain), else the exception's class."""
+    seen: BaseException | None = exc
+    for _ in range(10):  # a chain can, rarely, loop
+        if seen is None:
+            break
+        response = getattr(seen, "response", None)
+        if isinstance(response, dict):
+            code = response.get("Error", {}).get("Code")
+            if isinstance(code, str) and code.isidentifier():
+                return code
+        seen = seen.__cause__ or seen.__context__
+    return type(exc).__name__
 
 
 def _persist_result(
@@ -348,7 +369,8 @@ def _update_quotation_status(
             set status = %s, currency = coalesce(%s, currency), issue_date = %s,
                 expiry_date = %s, stated_total_amount = %s, stated_total_currency = %s,
                 arithmetic_status = %s, suggested_supplier_id = %s,
-                supplier_match_confidence = %s, prices_include_vat = %s
+                supplier_match_confidence = %s, prices_include_vat = %s,
+                printed_without_currency = %s
             where id = %s
             """,
             (
@@ -362,6 +384,8 @@ def _update_quotation_status(
                 supplier_match.supplier_id,
                 supplier_match.confidence,
                 bool(_header_value(header, "prices_include_vat")),
+                # PPS-298: only Azure reports positive evidence of a document with no currency.
+                result.method == "azure_di" and "printed_without_currency" in result.warnings,
                 quotation_id,
             ),
         )
@@ -575,15 +599,18 @@ def _mark_running(conn: psycopg.Connection, job_id: UUID) -> None:
         )
 
 
-def _mark_succeeded(conn: psycopg.Connection, job_id: UUID, method: str) -> None:
+def _mark_succeeded(
+    conn: psycopg.Connection, job_id: UUID, method: str, fallback_reason: str | None = None
+) -> None:
     with conn.cursor() as cur:
         cur.execute(
             """
             update extraction_job
-            set status = 'succeeded', attempted_provider = %s, completed_at = %s
+            set status = 'succeeded', attempted_provider = %s, fallback_reason = %s,
+                completed_at = %s
             where id = %s
             """,
-            (method, datetime.now(UTC), job_id),
+            (method, fallback_reason, datetime.now(UTC), job_id),
         )
 
 

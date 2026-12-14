@@ -138,6 +138,16 @@
   }
 }
 
+.split-hold-note {
+  margin-block: 0 12px;
+  padding-block: 8px;
+  padding-inline: 12px;
+  border-radius: 8px;
+  font-size: 0.875rem;
+  color: var(--pp-info);
+  background: var(--pp-info-container);
+}
+
 .rfq-actions-bar {
   display: flex;
   align-items: center;
@@ -374,6 +384,21 @@
   color: var(--pp-text-muted);
 }
 
+.quote-expired-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-block: 0 8px;
+  color: var(--pp-text-muted);
+}
+
+.quote-expired-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
+}
+
 .needed-by {
   display: flex;
   flex-direction: column;
@@ -385,4 +410,10 @@
     font-size: 0.8125rem;
     color: var(--pp-text-secondary, #5b6475);
   }
+}
+
+// Spec 026: how the reply arrived, under the submitted date.
+.response-source {
+  display: block;
+  color: var(--pp-text-muted);
 }

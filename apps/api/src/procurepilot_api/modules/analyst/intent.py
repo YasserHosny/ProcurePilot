@@ -24,9 +24,10 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import date
 from typing import Any, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from procurepilot_api.modules.analyst.schemas import AnalystCategory
 
@@ -42,6 +43,10 @@ class IntentEntities(BaseModel):
 
     supplier_id: str | None = None
     product_id: str | None = None
+    # The supplier or product name as the question words it, matched to the workspace's own
+    # catalogue by the service (PPS-273); the model never sees the catalogue.
+    supplier_name: str | None = None
+    product_name: str | None = None
     date_range_start: str | None = None  # ISO-8601 date string or None
     date_range_end: str | None = None  # ISO-8601 date string or None
 
@@ -92,6 +97,7 @@ class IntentProvider(Protocol):
         *,
         question: str,
         prior_turn_context: PriorTurnContext | None = None,
+        today: date | None = None,
     ) -> IntentResult: ...
 
 
@@ -110,7 +116,7 @@ of these categories, or "unsupported" if it does not fit any of them:
 
 If the question falls outside these four categories, classify it as "unsupported".
 
-{prior_context_block}
+{today_block}{prior_context_block}
 
 Return a JSON object with exactly this schema — no markdown fences, no commentary:
 {{
@@ -118,6 +124,8 @@ Return a JSON object with exactly this schema — no markdown fences, no comment
   "entities": {{
     "supplier_id": "<UUID string if a specific supplier is mentioned, or null>",
     "product_id": "<UUID string if a specific product is mentioned, or null>",
+    "supplier_name": "<the supplier's name exactly as the question writes it, or null>",
+    "product_name": "<the product's name exactly as the question writes it, or null>",
     "date_range_start": "<ISO-8601 date YYYY-MM-DD if a start date is mentioned, or null>",
     "date_range_end": "<ISO-8601 date YYYY-MM-DD if an end date is mentioned, or null>"
   }}
@@ -125,6 +133,20 @@ Return a JSON object with exactly this schema — no markdown fences, no comment
 
 User question: {question}
 """
+
+
+def build_intent_prompt(question: str, prior_block: str, today: date | None) -> str:
+    """The classifier prompt. Today's date, in the workspace's calendar, lets the model resolve a
+    relative period the analyst's own resolver doesn't know (PPS-272)."""
+    today_block = (
+        f"Today is {today.isoformat()} in the workspace's calendar; resolve relative dates "
+        "against it.\n\n"
+        if today is not None
+        else ""
+    )
+    return _INTENT_PROMPT.format(
+        today_block=today_block, prior_context_block=prior_block, question=question
+    )
 
 
 class BedrockIntentProvider:
@@ -139,10 +161,11 @@ class BedrockIntentProvider:
     method = "bedrock"
 
     def __init__(self) -> None:
+        # AWS's own US cross-region inference profile for Claude Haiku 4.5, which works in any
+        # account with model access; an account's own inference-profile ARN goes in
+        # BEDROCK_MODEL_ID (PPS-275).
         self.model_version = os.environ.get(
-            "BEDROCK_MODEL_ID",
-            "arn:aws:bedrock:us-east-1:524256002093:inference-profile/"
-            "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+            "BEDROCK_MODEL_ID", "us.anthropic.claude-haiku-4-5-20251001-v1:0"
         )
         self._aws_region = os.environ.get("AWS_DEFAULT_REGION", "us-east-1")
         self._aws_profile = os.environ.get("AWS_PROFILE", "")
@@ -152,6 +175,7 @@ class BedrockIntentProvider:
         *,
         question: str,
         prior_turn_context: PriorTurnContext | None = None,
+        today: date | None = None,
     ) -> IntentResult:
         prior_block = ""
         if prior_turn_context is not None:
@@ -161,23 +185,23 @@ class BedrockIntentProvider:
                 f"entities={prior_turn_context.entities.model_dump(exclude_none=True)}\n\n"
             )
 
-        prompt = _INTENT_PROMPT.format(
-            prior_context_block=prior_block,
-            question=question,
-        )
+        prompt = build_intent_prompt(question, prior_block, today)
 
         session_kwargs: dict[str, Any] = {}
         if self._aws_profile:
             session_kwargs["profile_name"] = self._aws_profile
+        # Every failure leaves as an IntentProviderError with a fixed reason and no chained
+        # exception: the service logs the reason and answers 503, and nothing the question or the
+        # reply said may reach the logs (PPS-275).
         try:
-            import boto3  # noqa: PLC0415 — lazy: boto3 not in API project deps
-        except ModuleNotFoundError as exc:
+            import boto3  # noqa: PLC0415 — lazy: only the bedrock mode needs it
+
+            session = boto3.Session(**session_kwargs)
+            client = session.client("bedrock-runtime", region_name=self._aws_region)
+        except Exception as exc:
             raise IntentProviderError(
-                "boto3 is not installed. "
-                "Set ANALYST_INTENT_PROVIDER_MODE=stub for local/test use."
-            ) from exc
-        session = boto3.Session(**session_kwargs)
-        client = session.client("bedrock-runtime", region_name=self._aws_region)
+                f"Bedrock client setup failed: {type(exc).__name__}"
+            ) from None
 
         messages = [
             {
@@ -193,7 +217,10 @@ class BedrockIntentProvider:
                 inferenceConfig={"maxTokens": 512},
             )
         except Exception as exc:
-            raise IntentProviderError(f"Bedrock converse failed: {exc}") from exc
+            code = getattr(exc, "response", {}).get("Error", {}).get("Code")
+            raise IntentProviderError(
+                f"Bedrock converse failed: {code or type(exc).__name__}"
+            ) from None
 
         output = response["output"]["message"]["content"]
         text = ""
@@ -261,6 +288,7 @@ class FakeIntentProvider:
         *,
         question: str,
         prior_turn_context: PriorTurnContext | None = None,
+        today: date | None = None,
     ) -> IntentResult:
         lower = question.lower()
 
@@ -304,10 +332,11 @@ def _parse_intent_response(raw: str) -> IntentResult:
             text = text[:-3]
         text = text.strip()
     try:
-        data = json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise IntentProviderError(f"Invalid JSON from intent provider: {exc}") from exc
-    return IntentResult.model_validate(data)
+        return IntentResult.model_validate(json.loads(text))
+    except json.JSONDecodeError:
+        raise IntentProviderError("Intent reply is not JSON") from None
+    except ValidationError:
+        raise IntentProviderError("Intent reply does not match the intent schema") from None
 
 
 def get_intent_provider() -> IntentProvider:

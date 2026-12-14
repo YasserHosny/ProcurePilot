@@ -1,0 +1,124 @@
+openapi: 3.1.0
+info:
+  title: ProcurePilot — link a quotation to its RFQ (spec 026)
+  version: 0.1.0
+servers:
+  - url: /api/v1
+security:
+  - bearerAuth: []
+paths:
+  /rfq/linkable:
+    get:
+      summary: RFQs a quote from this supplier can be linked to (pickers on upload and review)
+      parameters:
+        - { name: supplier_id, in: query, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Linkable RFQs the caller may act on (owner, or the creating buyer), newest sent first. At most one is suggested.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/LinkableRfq' } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /quotations/{quotation_id}/rfq-link:
+    parameters:
+      - { name: quotation_id, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      summary: Link the quotation to an RFQ, or move its link (member links only, before confirm)
+      parameters:
+        - { name: Idempotency-Key, in: header, required: false, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rfq_id]
+              additionalProperties: false
+              properties:
+                rfq_id: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Linked (or already linked to this RFQ)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RfqLink' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: >
+            details.reason is one of rfq_not_linkable (details.status: draft, converted or cancelled),
+            quotation_not_editable, link_from_email_thread
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: details.reason supplier_required
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+    delete:
+      summary: Remove a member link before confirm
+      parameters:
+        - { name: Idempotency-Key, in: header, required: false, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Removed, or there was no link }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: details.reason is quotation_not_editable, link_from_email_thread or link_in_use
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  responses:
+    NotFound:
+      description: Not found, including another workspace's RFQ or quotation, or an RFQ the caller can't act on
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      required: [code, message, trace_id]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        details: { type: object }
+        trace_id: { type: string }
+    LinkableRfq:
+      type: object
+      required: [rfq_id, rfq_label, sent_at, needed_by_date, effective_status, item_summary, supplier_is_recipient, supplier_has_reply, suggested]
+      properties:
+        rfq_id: { type: string, format: uuid }
+        rfq_label: { type: string, description: Same label the RFQ breadcrumb uses }
+        sent_at: { type: string, format: date-time }
+        needed_by_date: { type: string, format: date }
+        effective_status: { type: string, enum: [sent, responded, expired] }
+        item_summary:
+          type: object
+          required: [first_items, item_count]
+          properties:
+            first_items: { type: array, maxItems: 3, items: { type: string } }
+            item_count: { type: integer, minimum: 1 }
+        supplier_is_recipient: { type: boolean }
+        supplier_has_reply: { type: boolean }
+        suggested: { type: boolean, description: True for at most one item — the only RFQ where the supplier is a recipient with no reply }
+    RfqLink:
+      type: object
+      required: [rfq_id, rfq_label, sent_at, source, editable, recipient_added]
+      properties:
+        rfq_id: { type: string, format: uuid }
+        rfq_label: { type: string }
+        sent_at: { type: string, format: date-time }
+        source: { type: string, enum: [email_thread, member_link] }
+        editable: { type: boolean, description: member_link and the quotation is not yet reviewed }
+        recipient_added: { type: boolean, description: The supplier was added to the RFQ as «Added manually» by this call }
+# Read models changed (no new paths):
+#   GET /quotations/{id}           QuotationDetail.rfq_link: RfqLink | null
+#   GET /rfq/{id}/responses        RfqResponseComparison.source, RfqResponseComparison.linked_by_name
+#   GET /rfq/{id}                  RfqRecipient.status adds 'manual'
+#   PATCH /quotations/{id}         supplier change: removes a member link; refused (409 supplier_fixed_by_rfq_reply) for an email_thread link

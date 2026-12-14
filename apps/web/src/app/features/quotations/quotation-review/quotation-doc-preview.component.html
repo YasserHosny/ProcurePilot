@@ -66,6 +66,27 @@
               </button>
             </div>
           </section>
+        } @else if (safePreviewUrl && isImage(quotation.document.mime_type)) {
+          <!-- An image in an iframe gets the browser's own image page, whose <img> has no alt (PPS-257).
+               Fitted to the panel it is too small to read, so it opens full size (PPS-264). -->
+          <button
+            type="button"
+            class="image-open"
+            (click)="openFullSize()"
+            [attr.aria-label]="'quotations.review.preview.openFullSizeLabel' | translate: { name: documentFileName }"
+          >
+            <img
+              class="image-preview"
+              [src]="safePreviewUrl"
+              [alt]="'quotations.review.preview.imageAlt' | translate: { name: documentFileName }"
+              [attr.data-preview-loaded]="previewLoaded ? 'true' : null"
+              (load)="previewLoaded = true"
+            />
+            <span class="image-open-hint" aria-hidden="true">
+              <mat-icon>open_in_full</mat-icon>
+              {{ 'quotations.review.preview.openFullSize' | translate }}
+            </span>
+          </button>
         } @else if (safePreviewUrl) {
           <iframe
             class="pdf-preview-frame"
