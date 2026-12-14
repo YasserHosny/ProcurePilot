@@ -35,6 +35,8 @@ class SpendRow:
     branch_id: UUID
     cost_centre_id: UUID | None
     required_by_date: date
+    # The RFQ split the request belongs to, if any: a split is approved as one (ADR-023).
+    request_group_id: UUID | None = None
 
 
 def compute_budget_status(
@@ -47,9 +49,16 @@ def compute_budget_status(
     required_by: date,
     budgets: list[BudgetRow],
     committed_spend: list[SpendRow] | Callable[[BudgetRow], list[SpendRow]],
+    request_group_id: UUID | None = None,
 ) -> BudgetStatus | None:
     """``committed_spend`` may be a loader called with the chosen budget, so the caller can
-    fetch only that budget's period, currency and scope rather than every committed request."""
+    fetch only that budget's period, currency and scope rather than every committed request.
+
+    A request in an RFQ split (``request_group_id``) is judged with its split: the remaining
+    figure leaves out every request of the split, and the status compares the split's committed
+    total with it. So all requests of one split show the same figure, as they are approved as
+    one (PPS-294). Before, each showed a different remaining: the others subtracted, itself not.
+    """
     if request_amount is None or request_currency is None:
         return None
 
@@ -87,22 +96,29 @@ def compute_budget_status(
     budget_amount = chosen.amount
     if callable(committed_spend):
         committed_spend = committed_spend(chosen)
+    drawing = [
+        spend
+        for spend in committed_spend
+        if spend.request_id != request_id
+        and spend.currency == request_currency
+        and period_start <= spend.required_by_date < period_end
+        and _spend_matches_budget_scope(
+            spend,
+            scope=chosen.scope,
+            branch_id=branch_id,
+            cost_centre_id=cost_centre_id,
+        )
+    ]
+    siblings = [
+        spend
+        for spend in drawing
+        if request_group_id is not None and spend.request_group_id == request_group_id
+    ]
     spent_amount = sum(
-        (
-            spend.amount
-            for spend in committed_spend
-            if spend.request_id != request_id
-            and spend.currency == request_currency
-            and period_start <= spend.required_by_date < period_end
-            and _spend_matches_budget_scope(
-                spend,
-                scope=chosen.scope,
-                branch_id=branch_id,
-                cost_centre_id=cost_centre_id,
-            )
-        ),
+        (spend.amount for spend in drawing if spend not in siblings),
         Decimal("0"),
     )
+    request_amount += sum((spend.amount for spend in siblings), Decimal("0"))
     remaining = budget_amount - spent_amount
     if request_amount <= remaining:
         status = (

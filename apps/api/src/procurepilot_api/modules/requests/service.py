@@ -1914,6 +1914,7 @@ class RequestsService:
                         branch_id=row["branch_id"],
                         cost_centre_id=row["cost_centre_id"],
                         required_by=row["required_by_date"],
+                        request_group_id=row.get("request_group_id"),
                         budgets=budgets,
                         committed_spend=spend,
                     ),
@@ -3164,7 +3165,7 @@ class RequestsService:
             query = (
                 client.table("purchase_request")
                 .select(
-                    "id,branch_id,cost_centre_id,required_by_date,"
+                    "id,branch_id,cost_centre_id,required_by_date,request_group_id,"
                     "estimated_total_amount,estimated_total_currency,status"
                 )
                 .in_("status", list(COMMITTED_SPEND_STATUSES))
@@ -3957,6 +3958,11 @@ def _compute_request_budget_status(
             UUID(str(request_row["cost_centre_id"])) if request_row.get("cost_centre_id") else None
         ),
         required_by=_parse_date(request_row["required_by_date"]),
+        request_group_id=(
+            UUID(str(request_row["request_group_id"]))
+            if request_row.get("request_group_id")
+            else None
+        ),
         budgets=budgets,
         committed_spend=committed_spend,
     )
@@ -4311,6 +4317,9 @@ def _spend_row(row: dict[str, object]) -> SpendRow:
         branch_id=UUID(str(row["branch_id"])),
         cost_centre_id=(UUID(str(row["cost_centre_id"])) if row.get("cost_centre_id") else None),
         required_by_date=_parse_date(row["required_by_date"]),
+        request_group_id=(
+            UUID(str(row["request_group_id"])) if row.get("request_group_id") else None
+        ),
     )
 
 
