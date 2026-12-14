@@ -12,8 +12,8 @@ Id format: `YYYY-MM-<product-or-company>-<slug>`. When the product part is a pro
 
 | Campaign | Product | Objective | Stage | Next gate | Owner |
 |---|---|---|---|---|---|
-| `ProcurePilot/campaigns/2026-11-procurepilot-founder-linkedin/` | ProcurePilot | Credibility for founder-led sales: six LinkedIn posts (EN, Egyptian and Gulf Arabic) | approved (posting 2026-11-03 to 2026-11-22) | G-publish per post (Yasser) | Yasser |
-| `campaigns/2026-11-company-ai-in-production/` | company | Introduce Iron Systems on LinkedIn, X, Facebook, Instagram: four ideas (EN + MSA Arabic) | approved (posting 2026-11-01 to 2026-11-15) | G-publish per post (Yasser) | Yasser |
+| `ProcurePilot/campaigns/2026-11-procurepilot-founder-linkedin/` | ProcurePilot | Credibility for founder-led sales: LinkedIn posts A-01 to A-06 (EN, Egyptian and Gulf Arabic), then A-07 to A-10 (EN) | approved and scheduled on the Iron Systems page: A-01 to A-06 from 2026-11-03 to 2026-11-22, A-07 to A-10 from 2026-12-01 to 2026-12-12 (all dates passed as of 2026-12-14) | Record published URLs in `content-calendar.md`; plan the next batch | Yasser |
+| `campaigns/2026-11-company-ai-in-production/` | company | Introduce Iron Systems on LinkedIn, X, Facebook, Instagram: CP-01 to CP-04 (EN + MSA Arabic), then CP-05 to CP-08 (EN); DM-01 page-invite message | approved and scheduled on the Iron Systems page: CP-01 to CP-04 from 2026-11-01 to 2026-11-15, CP-05 to CP-08 from 2026-11-29 to 2026-12-16 (CP-08 still to come) | Record published URLs in `content-calendar.md`; DM-01 v4 draft waits for review | Yasser |
 
 Stages: `brief` → `strategy` → `production` → `review` → `approved` → `published` → `reporting` → `closed`.
 
@@ -25,6 +25,8 @@ Stages: `brief` → `strategy` → `production` → `review` → `approved` → 
 ## Existing channel assets (before the Marketing OS)
 
 Kept in place with their own versioning:
-- `LinkedIn/company-page/` (company page kit v1.0 to v1.3; v1.3 cover is live)
-- `ProcurePilot/demo-video/` (v2.2 approved, v2.3 awaiting review)
+- `LinkedIn/company-page/` (company page kit: v1.0 logos and setup, v1.2 page copy, v1.3 cover (live), v1.4 About without the product paragraph, v1.5 the record of the live About (rewrite not used; em dashes removed 2026-11-12)). v1.1 (cover replaced by v1.3) was moved to `_archive/LinkedIn/company-page/` on 2026-12-14
+- `ProcurePilot/demo-video/` (`VERSIONS.md`: v2.2 approved; v2.5 cuts approved 2026-10-27 and used in the posts, kept in `../docs/gtm/video/cuts/`; v2.3 never approved, archived 2026-12-14)
 - `ProcurePilot/design-system/` (product brand reference)
+
+Superseded and unused material is kept, not deleted, in `_archive/` under its original path (see `_archive/README.md`).

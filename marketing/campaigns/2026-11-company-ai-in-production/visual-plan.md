@@ -14,7 +14,7 @@ Status: **v1 rendered 2026-10-29** by `scripts/render-linkedin-launch.cjs` (CP-0
 | Elements | One or two per image: 3 px orange rule, //// slashes at 30°, angled corner, dot grid |
 | Never | Robots, brains, sparkles, circuit traces, blue-purple gradients, stock AI imagery |
 | Versions | EN and AR file per image (Arabic laid out right to left, not mirrored text) |
-| Files | `campaigns/2026-11-company-ai-in-production/assets/drafts/images/CP-0N-{en,ar}-1080x1350.png`, plus the HTML source in `source/` |
+| Files | `campaigns/2026-11-company-ai-in-production/assets/drafts/images/CP-0N-{en,ar}-1080x1350.png`, plus the HTML source in `source/`. These v1 renders were moved to `_archive/campaigns/2026-11-company-ai-in-production/assets/drafts/images/` on 2026-12-14; approved images are in `assets/approved/images/v2/` and `v3/` |
 
 ## Per post
 
