@@ -1177,6 +1177,13 @@ comparing each budget's `[period_start, period_start + period)` range against ex
 the same scope/target, and surfaces it as a warning, never a rejection. This chunk defines and
 stores budgets only; checking real spend against them is R2.1's job.
 
+A budget recurs (owner decision 2026-12-13, PPS-293): `period_start` is the start of its first
+period and the allowance repeats every period after it. A request is checked against the
+occurrence that contains its `required_by_date` (`budget_occurrence` in
+`modules/requests/budget_status.py`), with only that occurrence's committed spend. Nothing
+applies before `period_start`. Among budgets at the same scope the shortest period wins, then the
+latest `period_start`, so a newer budget replaces an older one from its own start date onward.
+
 `Budget` is tenant-scoped with forced RLS, plus the same RESTRICTIVE branch-scoped visibility as
 `Branch`/`CostCentre`, evaluated against `branch_id`/`cost_centre_id` depending on `scope`
 (`organisation`-scoped budgets are always visible once tenant matches). Owner-only writes; no

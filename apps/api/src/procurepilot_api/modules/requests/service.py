@@ -779,12 +779,14 @@ class RequestsService:
         quoted_prices = self._quoted_prices_batch(visible, lines_by_request)
 
         budgets = self._fetch_budget_rows(client)
-        spend_cache: dict[UUID, list[SpendRow]] = {}
+        spend_cache: dict[tuple[UUID, date], list[SpendRow]] = {}
 
         def committed_spend(budget: BudgetRow) -> list[SpendRow]:
-            if budget.id not in spend_cache:
-                spend_cache[budget.id] = self._fetch_committed_spend_rows(client, budget)
-            return spend_cache[budget.id]
+            if (budget.id, budget.period_start) not in spend_cache:
+                spend_cache[(budget.id, budget.period_start)] = self._fetch_committed_spend_rows(
+                    client, budget
+                )
+            return spend_cache[(budget.id, budget.period_start)]
 
         def budget_status_for(row: dict[str, object]) -> BudgetStatus | None:
             return _compute_request_budget_status(row, budgets, committed_spend)
@@ -1840,10 +1842,10 @@ class RequestsService:
             _budget_row(row)
             for row in conn.execute(f"select {BUDGET_COLUMNS} from budget").fetchall()
         ]
-        spend_cache: dict[UUID, list[SpendRow]] = {}
+        spend_cache: dict[tuple[UUID, date], list[SpendRow]] = {}
 
         def spend(budget: BudgetRow) -> list[SpendRow]:
-            if budget.id not in spend_cache:
+            if (budget.id, budget.period_start) not in spend_cache:
                 spend_rows = conn.execute(
                     "select * from purchase_request where "
                     "status=any(%s::purchase_request_status[]) "
@@ -1862,12 +1864,12 @@ class RequestsService:
                         budget.cost_centre_id,
                     ),
                 ).fetchall()
-                spend_cache[budget.id] = [
+                spend_cache[(budget.id, budget.period_start)] = [
                     _spend_row(row)
                     for row in spend_rows
                     if row["estimated_total_amount"] is not None
                 ]
-            return spend_cache[budget.id]
+            return spend_cache[(budget.id, budget.period_start)]
 
         rfq_number = _rfq_reference_numbers_sql(
             conn, tenant_id=member.tenant_id, rfq_ids=[group["rfq_id"]]

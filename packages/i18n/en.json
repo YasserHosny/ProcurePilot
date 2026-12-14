@@ -2588,6 +2588,7 @@
         "periodLabel": "Period",
         "periodRequired": "Period is required.",
         "periodStartLabel": "Period Start",
+        "periodStartHint": "The budget repeats every period from this date.",
         "periodStartRequired": "Period start date is required.",
         "scopeLabel": "Scope",
         "scopeRequired": "Scope is required.",
@@ -2599,7 +2600,7 @@
         "submitButton": "Define Budget",
         "submittingButton": "Saving..."
       },
-      "overlapWarning": "A budget already exists for this scope during part of the selected period. Multiple budgets may legitimately coexist — review the overlap before saving.",
+      "overlapWarning": "A budget already exists for this scope during part of the selected period. Budgets repeat every period; a request is checked against the shortest period, then the newest start date. Review the overlap before saving.",
       "empty": "No budgets have been defined yet.",
       "createSuccess": "Budget defined successfully.",
       "genericError": "Unable to save the budget. Please try again."
