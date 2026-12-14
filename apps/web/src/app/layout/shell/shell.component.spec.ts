@@ -32,6 +32,7 @@ class DummyRouteComponent {}
 describe('ShellComponent account menu', () => {
   let fixture: ComponentFixture<ShellComponent>;
   const tenant = signal<{ name: string } | null>(null);
+  const member = signal<{ email: string; role: string; display_name?: string }>({ email: 'buyer@example.test', role: 'buyer' });
   const userRole = signal('buyer');
   const superseded = signal(false);
   const signedOutElsewhere = signal(false);
@@ -41,6 +42,7 @@ describe('ShellComponent account menu', () => {
 
   beforeEach(async () => {
     tenant.set(null);
+    member.set({ email: 'buyer@example.test', role: 'buyer' });
     userRole.set('buyer');
     superseded.set(false);
     signedOutElsewhere.set(false);
@@ -49,7 +51,7 @@ describe('ShellComponent account menu', () => {
     localStorage.removeItem('pp.sidebar.collapsed');
 
     const session = {
-      currentMember: signal({ email: 'buyer@example.test', role: 'buyer' }),
+      currentMember: member,
       tenant,
       role: userRole,
       superseded,
@@ -237,6 +239,14 @@ describe('ShellComponent account menu', () => {
       expect(visible).toBe('BU');
       expect(button.getAttribute('aria-label')).toContain(visible);
       expect(button.getAttribute('aria-label')).toContain('account options');
+    });
+
+    it('takes the avatar initials from the member name, not the email (PPS-296)', () => {
+      member.set({ email: 'ya@example.test', role: 'owner', display_name: 'Karim Adel' });
+      fixture.detectChanges();
+
+      expect(query('.account-avatar').textContent!.trim()).toBe('KA');
+      expect(query('.account-btn').getAttribute('aria-label')).toContain('KA');
     });
 
     it('names the workspace switcher after the workspace it shows', () => {
