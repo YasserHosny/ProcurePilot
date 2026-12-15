@@ -40,7 +40,7 @@ accounts, one folder per version, like `LinkedIn\`. Company marketing: `strategy
 | `templates/` | Discovery report, competitor analysis, content brief, social post, video brief, landing page, review |
 | `analytics/` | Metrics dictionary, measurement framework, reporting template |
 | `integrations/` | Integration registry, setup guides, upstream skill provenance |
-| `.claude/skills/` | 4 custom skills + 24 upstream skills |
+| `.claude/skills/` | 4 custom skills + 27 upstream skills |
 | `.agents/product-marketing.md` | Shared context file the upstream skills read first (summary of `knowledge/`) |
 | `scripts/`, `tests/` | Skill sync, scaffolding, validator and its tests |
 | `_archive/` | Superseded or unused material, kept under its original path (`_archive/README.md`); not a source for new work |
@@ -79,10 +79,11 @@ Custom (Iron Systems): `marketing-orchestrator` (coordinates multi-step work), `
 product onboarding), `campaign-operations` (structure, status, publish-ready packages), `campaign-review` (claims,
 brand, channel and approval checks).
 
-Upstream (`coreyhaines31/marketingskills` v2.13.5, commit `17772c7`, MIT): product-marketing, customer-research,
+Upstream (`coreyhaines31/marketingskills` v2.14.59, commit `64d38bd`, MIT; updated 2026-12-14): product-marketing, customer-research,
 competitor-profiling, competitors, marketing-plan, marketing-ideas, marketing-psychology, content-strategy,
 copywriting, copy-editing, social, video, image, seo-audit, ai-seo, site-architecture, schema, link-building, cro,
-analytics, ab-testing, launch, sales-enablement, lead-magnets.
+analytics, ab-testing, launch, sales-enablement, lead-magnets, and (since 2026-12-14, drafting only) prospecting,
+cold-email, offers.
 
 ## Status
 

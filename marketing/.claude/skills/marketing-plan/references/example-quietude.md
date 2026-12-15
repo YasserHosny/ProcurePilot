@@ -1,8 +1,8 @@
 # Example — Quietude Marketing Plan v1
 
-**This is the canonical reference example for the `/marketing-plan` skill.** It's based on a real fCMO engagement for a hybrid hardware-and-software wellness platform. **Names, domains, and identifying details have been changed** — the client is called "Quietude" here, and the team members have been renamed (Alex / Sam / Casey / Devon). The funnel numbers, budget, and structural lessons preserve the shape of the original engagement so the example retains its teaching value.
+**This is one illustrative reference example for the `/marketing-plan` skill.** It's based on a real fCMO engagement for a hybrid hardware-and-software wellness platform. **Names, domains, and identifying details have been changed** — the client is called "Quietude" here, and the team members have been renamed (Alex / Sam / Casey / Devon). The funnel numbers, budget, and structural lessons preserve the shape of the original engagement so the example retains its teaching value.
 
-Use this as the "what good looks like" reference when drafting a new plan. The structure, tone, depth, and operational specificity are the bar to clear.
+Use its specificity—owner-assigned moves, skipped ideas with reasons, and named open decisions—when drafting a new plan. Adapt the channel mix, section lengths, and numbers to the client.
 
 **Quietude's archetype:** Hybrid hardware + software with deep-tech / clinical credibility layer. See `references/client-types.md` for archetype patterns.
 
@@ -14,6 +14,21 @@ Use this as the "what good looks like" reference when drafting a new plan. The s
 - 90-day roadmap (Section 9) had owner-assigned moves, not just actions
 - Ops stack (Section 11) included a concrete operational proof-point (Customer.io MCP used live by non-technical founder on the kickoff call)
 - Tactical idea bank (Section 12) cross-referenced all 139 marketing-ideas to AARRR + Quietude-specific status, including 23 explicit skips with rationale
+
+## Contents
+- [1. Executive summary](#1-executive-summary)
+- [2. Strategic frame](#2-strategic-frame)
+- [3. Current state](#3-current-state)
+- [4. Acquisition](#4-acquisition)
+- [5. Activation](#5-activation)
+- [6. Retention](#6-retention)
+- [7. Referral](#7-referral)
+- [8. Revenue](#8-revenue)
+- [9. 90-day roadmap](#9-90-day-roadmap)
+- [10. 12-month outlook](#10-12-month-outlook)
+- [11. Marketing operations stack](#11-marketing-operations-stack)
+- [12. Tactical idea bank: 139-idea cross-reference](#12-tactical-idea-bank--139-idea-cross-reference)
+- [13. Measurement, RACI, open decisions, appendix](#13-measurement-raci-open-decisions-appendix)
 
 ---
 

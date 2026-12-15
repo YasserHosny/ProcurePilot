@@ -16,6 +16,9 @@ folder Claude Code reads for project skills (`.claude/skills/`, as the README it
   marketplace are the alternatives; they install the whole set or need an interactive session, and are harder to pin.)
 
 Installed 2026-10-27: 24 skills, commit `17772c7a80b7b8c7a47af30f648374cd8bd8adc5`, upstream version 2.13.5.
+Updated 2026-12-14: 27 skills (adds prospecting, cold-email, offers), commit `64d38bd2457a813a7c8db1f2f7d0a0cd87bdecb1`,
+upstream version 2.14.59. Upstream `scripts/` folders are no longer installed (we never run upstream code, and one
+script tripped the secret scan).
 
 ## How Claude Code finds them
 

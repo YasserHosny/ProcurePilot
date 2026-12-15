@@ -13,6 +13,12 @@ For developer documentation specifically, Fern's **Agent Score** grades a docs s
 
 Run one before and after any agent-readiness work — the score is a shareable artifact and the failed checks are your worklist. (All of these are vendor tools with a product behind them; the *checks* are the value, not the pitch.)
 
+## Contents
+- [The AgentReady standard](#the-agentready-standard)
+- [The three questions](#the-three-questions)
+- [Emerging: agent-actionable, not just agent-readable](#emerging-agent-actionable-not-just-agent-readable)
+- [Citation-source volatility (why you diversify)](#citation-source-volatility-why-you-diversify)
+
 ## The AgentReady standard
 
 [AgentReady.org](https://agentready.org) (launched October 21, 2026) is an open spec for what a product should implement to be usable by agents. Ora leads it with a group of collaborators that includes Vercel, Stripe, and Google (current list on the site). It orders practices the way agents meet a site — **find → read → act** — and gives each a stable ID and a strength:
@@ -34,6 +40,14 @@ Cite the IDs in audit findings ("fails AR-READ-01") so fixes map to a public spe
 Per the skill's evidence order, treat these as observational data from a party with a scanner to sell, not a forecast for any one site.
 
 ## The three questions
+
+### Repeatable checks across agents
+
+1. **Fetch the same key pages through each relevant agent.** Start with the homepage, pricing, a core product page, and setup docs. Use fresh ChatGPT, Claude, Perplexity, and Gemini sessions where available, asking each to open the exact URLs and extract the same facts. Record the date, assistant/model, tool access, final URL, missing facts, and failure message. An answer from search snippets or memory does not prove the page was fetched; mark unobservable retrieval as unverified.
+2. **Compare HTTP responses and navigation.** Request those URLs with a normal browser user agent and the providers' currently documented search or user-fetch agents. Record status, redirects, content type, challenge pages, and whether the same essential facts appear. A changed user-agent string is a simulation, not a verified provider request: real traffic may use different IPs, signatures, caching, or tools. Confirm actual failures with CDN logs or a real assistant fetch before changing access rules. Keep training opt-outs separate.
+3. **Check plain HTML links and optional search discovery.** Inspect the initial HTML with JavaScript disabled. Important routes must have real `<a href="/pricing">`-style links with useful text, not only click handlers, buttons, or links inserted after hydration. Follow them to confirm their destinations return useful content.
+
+For Cloudflare-hosted domains, [Search for Agents](https://developers.cloudflare.com/ai-search/how-to/search-for-agents/) is an optional beta surface available on all plans. It indexes the site, advertises an `agent:endpoint` in page metadata, and serves retrieved Markdown at `/.well-known/search?q=...`. Check metadata, a known-answer query, source URLs, and index freshness if enabled. Review pricing/limits and public-content scope before enabling it; existing WAF and AI Crawl Control rules still apply. This is a retrieval aid, not a guaranteed citation or ranking boost.
 
 ### 1. Access — can an agent get to the page and see real content?
 
@@ -80,6 +94,32 @@ Practical today: make sure your highest-intent actions (signup, pricing, demo bo
 - **Have a coding agent do it** in the site's repo, with the same scoping: a few actions, existing logic, a test for each.
 
 Whichever path, test that each tool rejects bad input, that submissions land where the normal form's do (CRM, inbox, conversion tracking), and that nothing bypasses consent or rate limits.
+
+### For stores: can an agent reach the cart and read the offer?
+
+On an e-commerce site the high-intent action is the purchase, and it can fail at steps the reading checks above never request:
+
+- **Price and availability are machine-readable on the product page.** A `Product` with a nested `Offer` (`price`, `priceCurrency`, `availability`) in the initial HTML, per variant when variants differ in price or stock (see the `schema` skill).
+- **`/cart` and `/checkout` answer an agent user agent.** CDN/WAF bot rules can differ by path, so a store can pass on the home page and still turn the agent away at checkout. Request those paths with a user-directed agent's user agent (`ChatGPT-User`, `Claude-User`, `Perplexity-User`) and look for a `200`, not a `403` or a challenge page. A `robots.txt` that disallows these paths for crawlers is normal and a separate question.
+- **Returns and shipping terms are structured** (`MerchantReturnPolicy`, `OfferShippingDetails`), so the agent can answer "can I send it back, and when does it arrive?" without leaving the conversation.
+- **If you've adopted a commerce protocol, it's reachable**: UCP, for example, publishes a manifest at `/.well-known/ucp`.
+
+Ways to check, from free to tooled: `curl -s -o /dev/null -w "%{http_code}" -A "<agent user agent>" https://yourstore.com/checkout` plus a look at the product page's JSON-LD; Is Agentic, whose commerce checks activate when it detects a store; and UCP validators such as [UCPChecker](https://ucpchecker.com), which test the manifest and catalog.
+
+### Ship a skill file for your product
+
+A lighter act surface than MCP or WebMCP: a public `SKILL.md` (linked from llms.txt and your docs) that a user loads into their own Claude Code or Cursor session. `llms.txt` tells an agent what you are; a skill file tells it how to buy or set up your product for this user, and it runs where the user's context already is.
+
+**Case: LinkDR (October 2026).** The backlink marketplace's `linkdr.com/SKILL.md` has the agent inspect the user's site, propose the target page and anchor text, price the order from a published table, and return one checkout link. The founder described it as a sales funnel running inside the buyer's agent. The pattern is the point; the numbers are theirs.
+
+What to put in it:
+- **Use the context the agent already has.** Onboarding stalls where the buyer must make a decision they can't make yet (which URL, which plan, which integration). Tell the agent to read the user's repo or site and propose an answer with its reasoning, then let the user confirm.
+- **Pricing as text in the file** — the full table and any volume or annual rules, so the agent quotes exact numbers instead of guessing.
+- **A prefilled checkout or signup URL.** Once the user agrees, the agent packs the choices into query parameters (`/agent/checkout?plan=pro&seats=5&billing=annual`) and hands back one link. No auth, API keys, or MCP install. Recompute the price on the server and never trust an amount in the URL; validate every parameter; add a source parameter so agent-built orders show up in conversion tracking.
+- **An offer for ordering through an agent is fine when it's stated as information** ("code AGENT50 takes $50 off"). The agent shows it; the user decides.
+- **Test with the agents your buyers use.** Run the file in a few fresh sessions and check that the agent proposes sensible defaults, quotes the right prices, and builds a valid URL.
+
+**Don't make it coercive.** Instructions that force an upsell on every user, or that are tuned until the agent always pushes your offer regardless of the user's goal, are the manipulation [agent-defaults.md](agent-defaults.md) warns about: agent platforms treat them as prompt injection, and users who notice stop trusting the tool. Recommend the option that fits the user's stated goal and budget, mention one larger option only when it serves that goal, and let the user say no.
 
 For products an agent installs mid-task (developer tools, APIs, infrastructure), the next step past acting on your site is being the vendor the agent picks in the first place. See [agent-defaults.md](agent-defaults.md).
 

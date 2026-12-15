@@ -51,7 +51,9 @@ try { version = JSON.parse(fs.readFileSync(path.join(source, '.claude-plugin/plu
 
 // Skill test material (evals/) is not installed: it is only used to test skills upstream, and its sample prompts
 // contain fake credentials that trip the repo's secret scan (gitleaks), see PR #326.
-const EXCLUDE_DIRS = new Set(['evals']);
+// Upstream helper scripts (scripts/) are not installed either: the Marketing OS never runs upstream code, and
+// ai-seo/scripts/check-ai-crawlers.mjs (v2.14.59) lists crawler `token:` names that the secret scan flags (2026-12-14).
+const EXCLUDE_DIRS = new Set(['evals', 'scripts']);
 // Line-ending neutral: a text file hashes the same with CRLF or LF, so Windows checkouts match the lock (PR #326).
 const hashFile = (p) => {
   const b = fs.readFileSync(p);
