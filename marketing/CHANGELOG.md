@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Pages and cover (2026-12-15): Iron Systems Facebook page created (https://www.facebook.com/profile.php?id=61597638089712; picture and bio approved by Yasser, automatic posts hidden). New cover for LinkedIn and Facebook: options v1.6 (A, B) and v1.7 (C, D, E), Yasser chose C without "AI SOLUTIONS", centred; final v1.8 set on both pages (MD-28). Rule 5 in `CLAUDE.md`: every profile picture, cover, bio or description is shown to Yasser before it is set. Page growth plan draft `strategy/gulf-foundation-2026-12/growth-plan.md` (MD-27).
+
 - Campaign `campaigns/2026-12-company-gulf-foundation/` (2026-12-14): week 1 posts GF-01 to GF-04 (20 to 24 Dec), text approved by Yasser 2026-12-15 (images open). Decision MD-27 (outreach messages on hold; grow the pages and the content; Facebook and Instagram set up with Claude's help).
 
 - Upstream skills updated (2026-12-14): `coreyhaines31/marketingskills` from v2.13.5 (`17772c7`) to v2.14.59 (`64d38bd`), 560 upstream commits; all 24 installed skills changed upstream (biggest: marketing-plan, ai-seo, social). Added `prospecting`, `cold-email` and `offers` for founder-led Gulf outreach and the pilot offer, drafting only (Yasser sends). `scripts/sync-upstream-skills.mjs` no longer installs upstream `scripts/` folders.
