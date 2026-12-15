@@ -1,13 +1,4 @@
-import { Clipboard } from '@angular/cdk/clipboard';
-import {
-  ChangeDetectionStrategy,
-  Component,
-  OnDestroy,
-  computed,
-  inject,
-  model,
-} from '@angular/core';
-import { MatButtonModule } from '@angular/material/button';
+import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { MatIconModule } from '@angular/material/icon';
 import { MatMenuModule } from '@angular/material/menu';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
@@ -29,44 +20,29 @@ export const FAQ_ITEMS: readonly FaqItem[] = [
   { id: 'q4', qKey: 'landing.pilot.q4', aKey: 'landing.pilot.a4' },
 ];
 
+/**
+ * The pilot panel that closes the landing page: how to reach us (a ready email draft, WhatsApp,
+ * the plain address) beside the four questions people ask first.
+ */
 @Component({
   selector: 'app-landing-pilot',
   standalone: true,
-  imports: [LandingMailMenuComponent, MatButtonModule, MatIconModule, MatMenuModule, TranslatePipe],
+  imports: [LandingMailMenuComponent, MatIconModule, MatMenuModule, TranslatePipe],
   templateUrl: './landing-pilot.component.html',
   styleUrl: './landing-pilot.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class LandingPilotComponent implements OnDestroy {
+export class LandingPilotComponent {
   private readonly translate = inject(TranslateService);
-  private readonly clipboard = inject(Clipboard);
   readonly i18n = inject(I18nService);
 
   readonly salesEmail = environment.salesEmail;
+  readonly salesMailto = `mailto:${environment.salesEmail}`;
   readonly faqItems = FAQ_ITEMS;
-  readonly emailCopied = model<boolean>(false);
-  private copyTimeoutId: ReturnType<typeof setTimeout> | null = null;
 
   readonly whatsappLink = computed(() => {
     this.i18n.currentLocale();
     const text = this.translate.instant('landing.pilot.whatsappMessage');
     return `https://wa.me/${environment.salesWhatsapp}?text=${encodeURIComponent(text)}`;
   });
-
-  copyEmail(): void {
-    this.clipboard.copy(this.salesEmail);
-    this.emailCopied.set(true);
-    if (this.copyTimeoutId) {
-      clearTimeout(this.copyTimeoutId);
-    }
-    this.copyTimeoutId = setTimeout(() => {
-      this.emailCopied.set(false);
-    }, 2000);
-  }
-
-  ngOnDestroy(): void {
-    if (this.copyTimeoutId) {
-      clearTimeout(this.copyTimeoutId);
-    }
-  }
 }

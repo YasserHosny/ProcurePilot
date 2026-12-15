@@ -39,16 +39,19 @@ describe('LandingEvidenceComponent', () => {
     expect(component).toBeTruthy();
   });
 
-  it('evidence excerpt shows the four rows with the verified row marked', () => {
-    const excerptRows = fixture.debugElement.queryAll(By.css('.excerpt-row'));
-    expect(excerptRows.length).toBe(4);
+  it('sets the accent on the second half of the heading and shows the ledger as demonstration data', () => {
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('#evidence-heading')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      'Calculated saving is not yet verified saving.'
+    );
+    expect(el.querySelector('.evidence-accent')?.textContent?.trim()).toBe('verified saving.');
+    expect(el.querySelector('.evidence-second-point')?.textContent?.trim()).toBe(
+      'Automation prepares the comparison. A person on your team approves the purchase.'
+    );
 
-    const verifiedRow = fixture.debugElement.query(By.css('.excerpt-row.verified-row'));
-    expect(verifiedRow).toBeTruthy();
-
-    const verifiedChip = verifiedRow.query(By.css('.excerpt-chip.verified'));
-    expect(verifiedChip).toBeTruthy();
-    expect(verifiedChip.nativeElement.textContent.trim()).toBe('Verified');
-    expect(verifiedRow.nativeElement.textContent).toContain('560');
+    const img = fixture.debugElement.query(By.css('.evidence-shot-image')).nativeElement as HTMLImageElement;
+    expect(img.getAttribute('src')).toBe('/landing/general/step-ledger.png');
+    expect(img.getAttribute('alt')).toContain('demonstration data');
+    expect(el.querySelector('.shot-caption')?.textContent?.trim()).toBe('Savings ledger · Demonstration data');
   });
 });
