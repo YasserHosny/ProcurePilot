@@ -52,7 +52,7 @@ channels:
   facebook:
     type: owned-social
     paid: false
-    account: unknown           # no page found in the workspace
+    account: https://www.facebook.com/profile.php?id=61597638089712   # "Iron Systems" page, created 2026-12-15 from Omar Medhat Sabaa's Facebook login at Yasser's choice; Yasser to be added as admin
     formats: [image-post, carousel, short-video, reel]
     content_types: [educational, brand-awareness, product-use-case, repurposed-campaign-message]
     upstream_skills: [social, copywriting]

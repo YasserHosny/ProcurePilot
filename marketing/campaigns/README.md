@@ -26,7 +26,7 @@ Stages: `brief` → `strategy` → `production` → `review` → `approved` → 
 ## Existing channel assets (before the Marketing OS)
 
 Kept in place with their own versioning:
-- `LinkedIn/company-page/` (company page kit: v1.0 logos and setup, v1.2 page copy, v1.3 cover (live), v1.4 About without the product paragraph, v1.5 the record of the live About (rewrite not used; em dashes removed 2026-11-12)). v1.1 (cover replaced by v1.3) was moved to `_archive/LinkedIn/company-page/` on 2026-12-14
+- `LinkedIn/company-page/` (company page kit: v1.0 logos and setup, v1.2 page copy, v1.3 cover (live until 2026-12-15), v1.6 and v1.7 cover options (not chosen), v1.8 cover (live on LinkedIn and Facebook since 2026-12-15), v1.4 About without the product paragraph, v1.5 the record of the live About (rewrite not used; em dashes removed 2026-11-12)). v1.1 (cover replaced by v1.3) was moved to `_archive/LinkedIn/company-page/` on 2026-12-14
 - `ProcurePilot/demo-video/` (`VERSIONS.md`: v2.2 approved; v2.5 cuts approved 2026-10-27 and used in the posts, kept in `../docs/gtm/video/cuts/`; v2.3 never approved, archived 2026-12-14)
 - `ProcurePilot/design-system/` (product brand reference)
 
