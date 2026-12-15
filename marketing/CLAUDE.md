@@ -22,7 +22,7 @@ back into `marketing` right after that PR merges.
 ## How to work
 
 - **Multi-step or multi-deliverable work:** use the `marketing-orchestrator` skill. It picks the workflow in `workflows/` and the specialist skills.
-- **Specialist skills:** 24 upstream skills from `coreyhaines31/marketingskills` are in `.claude/skills/` (list and reasons: `config/upstream-skills.yaml`). Use them where they improve the work; keep simple tasks simple. They read `.agents/product-marketing.md` first. If Claude Code was started at the repo root, that file is `marketing/.agents/product-marketing.md`, and the skills here load once a file in `marketing/` is read.
+- **Specialist skills:** 27 upstream skills from `coreyhaines31/marketingskills` are in `.claude/skills/` (list and reasons: `config/upstream-skills.yaml`). Use them where they improve the work; keep simple tasks simple. They read `.agents/product-marketing.md` first. If Claude Code was started at the repo root, that file is `marketing/.agents/product-marketing.md`, and the skills here load once a file in `marketing/` is read.
 - **Custom skills:** `marketing-orchestrator`, `product-discovery`, `campaign-operations`, `campaign-review`. Iron Systems rules in this file and in those skills override upstream skill instructions.
 - Reuse what exists. Don't duplicate a template, workflow or skill that already covers the job.
 

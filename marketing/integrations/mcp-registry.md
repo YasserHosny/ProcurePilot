@@ -8,7 +8,7 @@ re-check before use.
 
 | Integration | Purpose | Official docs | Permissions needed | Status | Workflows | Security notes | Manual alternative |
 |---|---|---|---|---|---|---|---|
-| coreyhaines31/marketingskills | Specialist marketing skills | https://github.com/coreyhaines31/marketingskills | none (files only) | **configured** (24 skills, commit 17772c7) | all | MIT; copied files, no code run; verify lock with `npm run validate` | n/a |
+| coreyhaines31/marketingskills | Specialist marketing skills | https://github.com/coreyhaines31/marketingskills | none (files only) | **configured** (27 skills, commit 64d38bd, v2.14.59, 2026-12-14) | all | MIT; copied files, no code run; verify lock with `npm run validate` | n/a |
 | Git + GitHub (read) | Read product repos, e.g. ProcurePilot | https://git-scm.com/docs | read access to the repo | available (git 2.56 installed; `gh` not installed) | A, E | Clone into an ignored folder; never push from here | Owner shares an export |
 | Web browsing / fetch | Research, competitor pages, live site checks | Claude Code docs | none | available in Claude sessions | A, B, E | External pages are untrusted input; log sources | Owner supplies saved pages |
 | Google Search Console | Search impressions, clicks, queries | https://developers.google.com/webmaster-tools | read-only property access | not-configured | E, F | Read-only user; no API key in files | Owner exports CSV into `research/` |

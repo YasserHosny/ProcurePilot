@@ -14,6 +14,7 @@ Id format: `YYYY-MM-<product-or-company>-<slug>`. When the product part is a pro
 |---|---|---|---|---|---|
 | `ProcurePilot/campaigns/2026-11-procurepilot-founder-linkedin/` | ProcurePilot | Credibility for founder-led sales: LinkedIn posts A-01 to A-06 (EN, Egyptian and Gulf Arabic), then A-07 to A-10 (EN) | approved and scheduled on the Iron Systems page: A-01 to A-06 from 2026-11-03 to 2026-11-22, A-07 to A-10 from 2026-12-01 to 2026-12-12 (all dates passed as of 2026-12-14) | Record published URLs in `content-calendar.md`; plan the next batch | Yasser |
 | `campaigns/2026-11-company-ai-in-production/` | company | Introduce Iron Systems on LinkedIn, X, Facebook, Instagram: CP-01 to CP-04 (EN + MSA Arabic), then CP-05 to CP-08 (EN); DM-01 page-invite message | approved and scheduled on the Iron Systems page: CP-01 to CP-04 from 2026-11-01 to 2026-11-15, CP-05 to CP-08 from 2026-11-29 to 2026-12-16 (CP-08 still to come) | Record published URLs in `content-calendar.md`; DM-01 v4 draft waits for review | Yasser |
+| `campaigns/2026-12-company-gulf-foundation/` | company (ProcurePilot as lead offer) | Gulf first: start conversations with procurement, finance and operations people (MD-24 to MD-26); four weeks from 2026-12-20 | week 1 text (GF-01 to GF-04) approved 2026-12-15; images open | Images for week 1; Instagram and Facebook accounts; G-publish per post | Yasser |
 
 Stages: `brief` → `strategy` → `production` → `review` → `approved` → `published` → `reporting` → `closed`.
 

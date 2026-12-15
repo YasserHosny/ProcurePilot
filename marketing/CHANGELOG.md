@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Campaign `campaigns/2026-12-company-gulf-foundation/` (2026-12-14): week 1 posts GF-01 to GF-04 (20 to 24 Dec), text approved by Yasser 2026-12-15 (images open). Decision MD-27 (outreach messages on hold; grow the pages and the content; Facebook and Instagram set up with Claude's help).
+
+- Upstream skills updated (2026-12-14): `coreyhaines31/marketingskills` from v2.13.5 (`17772c7`) to v2.14.59 (`64d38bd`), 560 upstream commits; all 24 installed skills changed upstream (biggest: marketing-plan, ai-seo, social). Added `prospecting`, `cold-email` and `offers` for founder-led Gulf outreach and the pilot offer, drafting only (Yasser sends). `scripts/sync-upstream-skills.mjs` no longer installs upstream `scripts/` folders.
+
 - Gulf foundation (2026-12-14, approved by Yasser the same day): `strategy/gulf-foundation-2026-12/` holds the company-level brand, audience, channels and 4-week calendar (20 Dec 2026 to 14 Jan 2027), with ProcurePilot as the lead offer. Owner decisions MD-24 to MD-26 (software and AI solutions company; Gulf first, mainly Saudi Arabia, then Egypt; LinkedIn, Instagram and Facebook) in `ProcurePilot/planning/decisions.md`; `strategy/channel-strategy.md` and `strategy/company-marketing-plan.md` (CD-07) updated; D-14 (landing still says restaurants in Egypt) logged.
 
 - Archive (2026-12-14, Yasser: "don't delete just arrange"): superseded and unused material moved to `_archive/` under its original path, nothing deleted (`_archive/README.md` lists each item, the reason and the references updated). Moved: the unused website prompt, the LinkedIn texts v2 working file, LinkedIn page kit v1.1, demo video v2.3, the v1 draft renders of both campaigns, and the duplicate light demo videos from `research/_sources/` (local only). `campaigns/README.md` status board brought up to date.
