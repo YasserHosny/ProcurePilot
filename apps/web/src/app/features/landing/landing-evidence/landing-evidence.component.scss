@@ -1,130 +1,105 @@
+@use '../landing-kit' as kit;
+
 :host {
+  @include kit.tokens;
+
   display: block;
 }
 
 .evidence-section {
-  background: var(--pp-inverse-surface);
-  color: var(--pp-on-inverse-surface);
-  padding-block: var(--pp-space-12);
+  @include kit.section;
+
+  background: var(--lp-night);
+  color: var(--pp-paper-0);
 }
 
 .evidence-container {
-  max-inline-size: 1120px;
-  margin-inline: auto;
-  padding-inline: var(--pp-space-4);
-  box-sizing: border-box;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  align-items: center;
-  gap: var(--pp-space-8);
+  @include kit.wrap;
 }
 
-.evidence-text-col {
-  display: flex;
-  flex-direction: column;
-  gap: var(--pp-space-4);
-  text-align: start;
+.evidence-label {
+  @include kit.label;
+
+  color: var(--lp-teal-on-night);
 }
 
 .evidence-title {
-  margin: 0;
-  font-size: var(--pp-text-24);
-  font-weight: var(--pp-weight-strong);
-  color: var(--pp-on-inverse-surface);
-  line-height: var(--pp-leading-tight);
+  @include kit.section-title;
+
+  max-inline-size: 15em;
+  font-size: clamp(34px, 4.4vw, 60px);
+}
+
+.evidence-accent {
+  color: var(--lp-teal-on-night);
+}
+
+.evidence-grid {
+  display: grid;
+  grid-template-columns: 4fr 8fr;
+  gap: 40px 64px;
+  align-items: start;
+  margin-block-start: 64px;
 }
 
 .evidence-body,
 .evidence-second-point {
   margin: 0;
-  font-size: var(--pp-text-16);
-  line-height: var(--pp-leading);
-  color: var(--pp-navy-200);
+  font-size: var(--pp-text-18);
+  line-height: 1.65;
+  color: var(--lp-mist);
 }
 
-.evidence-card-col {
-  display: flex;
-  justify-content: center;
+.evidence-second-point {
+  margin-block-start: 24px;
+  padding-block-start: 24px;
+  border-block-start: 1px solid var(--lp-night-line);
+  color: var(--pp-paper-0);
 }
 
-.ledger-excerpt-card {
-  inline-size: 100%;
-  max-inline-size: 440px;
-  background: var(--pp-surface-card);
-  color: var(--pp-text);
-  border-radius: var(--pp-radius-card);
-  padding: var(--pp-space-6);
-  box-shadow: var(--pp-elev-2);
-  box-sizing: border-box;
+.evidence-shot {
+  @include kit.shot;
 }
 
-.excerpt-header {
-  margin-block-end: var(--pp-space-4);
+.evidence-shot-image {
+  @include kit.shot-image;
+
+  border-color: var(--lp-night-line);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
 }
 
-.excerpt-chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px var(--pp-space-2);
-  border-radius: var(--pp-radius-chip);
-  font-size: var(--pp-text-12);
-  font-weight: var(--pp-weight-medium);
-  line-height: 1;
+.shot-caption {
+  @include kit.shot-caption;
 
-  &.demonstration {
-    background: var(--pp-surface-sunken);
-    color: var(--pp-text-muted);
-    border: 1px solid var(--pp-border);
-  }
-
-  &.verified {
-    background: var(--pp-savings-container);
-    color: var(--pp-savings);
-  }
+  color: var(--lp-on-night-muted);
 }
 
-.excerpt-rows {
-  display: flex;
-  flex-direction: column;
-  gap: var(--pp-space-3);
+@include kit.reveal;
+@include kit.rtl-headings('.evidence-title');
+
+:host-context([dir='rtl']) .evidence-label {
+  letter-spacing: 0;
 }
 
-.excerpt-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--pp-space-3);
-  font-size: var(--pp-text-14);
+// The accent takes its colour a moment after the heading has risen into view.
+.evidence-title.lp-reveal .evidence-accent {
+  color: var(--pp-paper-0);
+  transition: color 0.7s ease 1s;
 }
 
-.excerpt-label {
-  color: var(--pp-text);
+.evidence-title.lp-reveal.is-in .evidence-accent {
+  color: var(--lp-teal-on-night);
 }
 
-.excerpt-amount {
-  font-weight: var(--pp-weight-medium);
-  color: var(--pp-text-strong);
-}
-
-.verified-row {
-  border-block-start: 3px double var(--pp-savings-rule);
-  padding-block-start: var(--pp-space-3);
-
-  .excerpt-label,
-  .excerpt-amount {
-    color: var(--pp-savings);
-    font-weight: var(--pp-weight-strong);
+@media (prefers-reduced-motion: reduce) {
+  .evidence-title.lp-reveal .evidence-accent {
+    color: var(--lp-teal-on-night);
+    transition: none;
   }
 }
 
-.verified-label-group {
-  display: flex;
-  align-items: center;
-  gap: var(--pp-space-2);
-}
-
-@media (max-width: 900px) {
-  .evidence-container {
-    grid-template-columns: 1fr;
+@media (max-width: 860px) {
+  .evidence-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

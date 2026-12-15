@@ -1,5 +1,4 @@
-import { Clipboard } from '@angular/cdk/clipboard';
-import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { TranslateService, provideTranslateService } from '@ngx-translate/core';
 
@@ -41,38 +40,34 @@ describe('LandingPilotComponent', () => {
     expect(component).toBeTruthy();
   });
 
-  it('copy-email uses Clipboard and announces "Copied"', fakeAsync(() => {
-    const clipboard = TestBed.inject(Clipboard);
-    const copySpy = spyOn(clipboard, 'copy').and.returnValue(true);
+  it('heads the panel with its label, title and body', () => {
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('.pilot-label')?.textContent?.trim()).toBe('Pilot');
+    expect(el.querySelector('#pilot-heading')?.textContent?.trim()).toBe('Run a pilot with your purchasing team');
+    expect(el.querySelector('.pilot-body')?.textContent).toContain('Pilot access is by invitation');
+    expect(el.querySelector('section')?.getAttribute('aria-labelledby')).toBe('pilot-heading');
+  });
 
-    const copyBtn = fixture.debugElement.query(By.css('.copy-email-btn'));
-    expect(copyBtn).toBeTruthy();
+  it('links the plain email address to the sales mailbox', () => {
+    const link = fixture.debugElement.query(By.css('.pilot-email-link'));
+    expect(link.nativeElement.getAttribute('href')).toBe(`mailto:${environment.salesEmail}`);
+    expect(link.nativeElement.textContent).toContain('Or email');
+    expect(link.nativeElement.textContent).toContain(environment.salesEmail);
+  });
 
-    copyBtn.triggerEventHandler('click', null);
-    fixture.detectChanges();
-
-    expect(copySpy).toHaveBeenCalledWith(environment.salesEmail);
-    expect(component.emailCopied()).toBeTrue();
-
-    const liveRegion = fixture.debugElement.query(By.css('[aria-live="polite"]'));
-    expect(liveRegion.nativeElement.textContent.trim()).toBe('Copied');
-    expect(copyBtn.nativeElement.textContent).toContain('Copied');
-
-    tick(2000);
-    fixture.detectChanges();
-    expect(component.emailCopied()).toBeFalse();
-  }));
-
-  it('renders Q&A with 4 items using native details and summary', () => {
+  it('renders the four questions in full, each as a heading with its answer', () => {
     const faqRows = fixture.debugElement.queryAll(By.css('.faq-row'));
     expect(faqRows.length).toBe(4);
+    expect(faqRows.length).toBe(component.faqItems.length);
     for (const row of faqRows) {
-      expect(row.nativeElement.tagName.toLowerCase()).toBe('details');
-      const summary = row.query(By.css('summary'));
-      expect(summary).toBeTruthy();
-      const answer = row.query(By.css('.faq-answer'));
+      const question = row.query(By.css('h3.faq-question'));
+      expect(question).toBeTruthy();
+      expect(question.nativeElement.textContent.trim().endsWith('?')).toBeTrue();
+      const answer = row.query(By.css('p.faq-answer'));
       expect(answer).toBeTruthy();
+      expect(answer.nativeElement.textContent.trim().length).toBeGreaterThan(0);
     }
+    expect(faqRows[2].nativeElement.textContent).toContain('a person on your team approves every purchase');
   });
 
   it('links WhatsApp to the sales number with a prefilled message', () => {
@@ -81,8 +76,8 @@ describe('LandingPilotComponent', () => {
       `https://wa.me/${environment.salesWhatsapp}?text=${encodeURIComponent(enCatalog.landing.pilot.whatsappMessage)}`,
     );
     expect(btn.nativeElement.getAttribute('target')).toBe('_blank');
+    expect(btn.nativeElement.getAttribute('rel')).toContain('noopener');
     expect(btn.nativeElement.textContent).toContain('Message us on WhatsApp');
-    expect(btn.query(By.css('svg.pilot-whatsapp-icon'))).toBeTruthy();
   });
 
   it('opens a menu of mail options, each carrying the same draft', () => {
@@ -91,7 +86,9 @@ describe('LandingPilotComponent', () => {
     const body = encodeURIComponent(emailBody);
     const to = encodeURIComponent(environment.salesEmail);
 
-    fixture.debugElement.query(By.css('.pilot-primary-btn')).nativeElement.click();
+    const cta = fixture.debugElement.query(By.css('.pilot-primary-btn'));
+    expect(cta.nativeElement.textContent).toContain('Talk to us about a pilot');
+    cta.nativeElement.click();
     fixture.detectChanges();
 
     const items = Array.from(document.querySelectorAll<HTMLAnchorElement>('a[mat-menu-item]'));
