@@ -270,13 +270,18 @@
   margin: 0;
   font-size: clamp(24px, 2.7vw, 36px);
   font-weight: var(--pp-weight-medium);
-  line-height: 1.35;
+  line-height: 1.4;
   letter-spacing: -0.015em;
-  color: var(--pp-navy-400);
+  color: var(--lp-navy);
 }
 
+// The closing sentence is the point of the section: its own line, in the savings teal.
 .problem-close {
-  color: var(--lp-navy);
+  display: block;
+  margin-block-start: 0.55em;
+  font-weight: var(--pp-weight-strong);
+  color: var(--lp-teal-text);
+  text-wrap: balance;
 }
 
 /* Built by Iron Systems. The symbol keeps the company's own ink and orange. */
@@ -415,7 +420,7 @@
 
   .problem-statement {
     letter-spacing: 0;
-    line-height: 1.45;
+    line-height: 1.7;
   }
 
   .lp-label {
