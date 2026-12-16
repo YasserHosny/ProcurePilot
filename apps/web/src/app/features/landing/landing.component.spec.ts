@@ -1,5 +1,4 @@
-import { Clipboard } from '@angular/cdk/clipboard';
-import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { By } from '@angular/platform-browser';
 import { provideRouter } from '@angular/router';
@@ -9,8 +8,11 @@ import arCatalog from '../../../../../../packages/i18n/ar.json';
 import enCatalog from '../../../../../../packages/i18n/en.json';
 import { environment } from '../../../environments/environment';
 import { I18nService } from '../../core/i18n/i18n.service';
-import { LandingComponent } from './landing.component';
+import { CONTROL_FACTS, LANDING_SHOTS, LandingComponent, WORKFLOW_STEPS } from './landing.component';
 import { ScreenshotDialogComponent } from './screenshot-dialog/screenshot-dialog.component';
+
+/** U+2014 and U+2013: the page carries neither, in copy, alternative text or labels. */
+const DASHES = /[—–]/;
 
 describe('LandingComponent', () => {
   let component: LandingComponent;
@@ -18,6 +20,15 @@ describe('LandingComponent', () => {
   let translate: TranslateService;
   let i18nService: I18nService;
   let dialogSpy: jasmine.SpyObj<MatDialog>;
+
+  const text = (selector: string): string =>
+    (fixture.debugElement.query(By.css(selector)).nativeElement as HTMLElement).textContent?.replace(/\s+/g, ' ').trim() ?? '';
+
+  const useArabic = (): void => {
+    i18nService.setLocale('ar');
+    translate.use('ar');
+    fixture.detectChanges();
+  };
 
   beforeEach(async () => {
     localStorage.clear();
@@ -53,21 +64,53 @@ describe('LandingComponent', () => {
     expect(component).toBeTruthy();
   });
 
-  it('establishes hero CTA hierarchy with request access as primary button opening the mail menu', () => {
+  it('leads with the audience, the headline and the lede', () => {
+    expect(text('.hero-eyebrow')).toBe(
+      'For multi-branch companies and purchasing teams in Saudi Arabia and Egypt'
+    );
+    expect(text('.hero-headline')).toBe("The cheapest quote isn't always the cheapest order.");
+    expect(text('.hero-lede')).toContain('A person on your team approves every purchase.');
+    expect(text('.hero-note')).toBe('Invitation-only pilot. Free for the agreed pilot period.');
+  });
+
+  it('establishes the hero CTA hierarchy: pilot first, product screens second', () => {
     const primaryBtn = fixture.debugElement.query(By.css('.hero-primary-btn'));
     expect(primaryBtn).toBeTruthy();
-    expect(primaryBtn.nativeElement.textContent).toContain('Request pilot access');
-
-    primaryBtn.nativeElement.click();
-    fixture.detectChanges();
-    const mailto = document.querySelector('a[mat-menu-item][href^="mailto:"]');
-    expect(mailto?.getAttribute('href')).toContain(`mailto:${environment.salesEmail}`);
-    expect(mailto?.getAttribute('href')).toContain('subject=ProcurePilot%20pilot%20access%20request');
+    expect(primaryBtn.nativeElement.textContent.trim()).toBe('Talk to us about a pilot');
+    expect(primaryBtn.nativeElement.getAttribute('href')).toBe('#pilot');
 
     const secondaryBtn = fixture.debugElement.query(By.css('.hero-secondary-btn'));
     expect(secondaryBtn).toBeTruthy();
     expect(secondaryBtn.nativeElement.textContent.trim()).toBe('See the product screens');
-    expect(secondaryBtn.nativeElement.getAttribute('href')).toBe('#gallery');
+    expect(secondaryBtn.nativeElement.getAttribute('href')).toBe('#product');
+
+    expect(fixture.debugElement.query(By.css('#product'))).toBeTruthy();
+    expect(fixture.debugElement.query(By.css('app-landing-pilot#pilot'))).toBeTruthy();
+  });
+
+  it('offers the three section links and the pilot button in the navigation', () => {
+    const links = fixture.debugElement.queryAll(By.css('.header-nav-link'));
+    expect(links.map((link) => link.nativeElement.getAttribute('href'))).toEqual(['#product', '#how', '#pilot']);
+    expect(links.map((link) => link.nativeElement.textContent.trim())).toEqual(['Product', 'How it works', 'Pilot']);
+    expect(fixture.debugElement.query(By.css('#how'))).toBeTruthy();
+
+    const pilotBtn = fixture.debugElement.query(By.css('.header-pilot-btn'));
+    expect(pilotBtn.nativeElement.getAttribute('href')).toBe('#pilot');
+    expect(pilotBtn.nativeElement.textContent.trim()).toBe('Talk to us about a pilot');
+  });
+
+  it('takes the compact navigation form once the page is scrolled', () => {
+    const header = fixture.debugElement.query(By.css('.landing-header')).nativeElement as HTMLElement;
+    const scrollY = spyOnProperty(window, 'scrollY', 'get').and.returnValue(0);
+
+    component.onWindowScroll();
+    fixture.detectChanges();
+    expect(header.classList).not.toContain('is-scrolled');
+
+    scrollY.and.returnValue(400);
+    component.onWindowScroll();
+    fixture.detectChanges();
+    expect(header.classList).toContain('is-scrolled');
   });
 
   it('points all Iron Systems links to https://www.iron-sys.com/ with rel noopener', () => {
@@ -79,195 +122,142 @@ describe('LandingComponent', () => {
     }
   });
 
-  it('gallery renders 5 steps with numbered labels and captions', () => {
-    const steps = fixture.debugElement.queryAll(By.css('.gallery-step'));
-    expect(steps.length).toBe(5);
-    for (let i = 0; i < steps.length; i++) {
-      const step = steps[i];
-      const badge = step.query(By.css('.gallery-step-badge'));
-      expect(badge).toBeTruthy();
-      expect(badge.nativeElement.textContent).toContain(component.galleryCards[i].num);
+  it('shows the hero screen from the general demonstration set with its size and a caption', () => {
+    const heroImg = fixture.debugElement.query(By.css('.hero-preview-image')).nativeElement as HTMLImageElement;
+    expect(heroImg.getAttribute('src')).toBe('/landing/general/hero-compare.png');
+    expect(heroImg.getAttribute('width')).toBe(String(LANDING_SHOTS.hero.width));
+    expect(heroImg.getAttribute('height')).toBe(String(LANDING_SHOTS.hero.height));
+    expect(heroImg.getAttribute('alt')).toContain('demonstration data');
+    expect(text('.hero-shot-label')).toBe('Compare responses · Demonstration data');
+    expect(text('.hero-shot-note')).toBe('Real screens with synthetic data');
+  });
 
-      const label = step.query(By.css('.gallery-step-label'));
-      expect(label).toBeTruthy();
-      expect(label.nativeElement.textContent.trim().length).toBeGreaterThan(0);
+  it('states the problem in two parts, the second one emphasised', () => {
+    expect(text('.problem-statement')).toContain('Someone copies them into Excel by hand.');
+    expect(text('.problem-close')).toBe('When a saving is reported, nobody can check it.');
+  });
 
-      const caption = step.query(By.css('.gallery-step-caption'));
-      expect(caption).toBeTruthy();
-      expect(caption.nativeElement.textContent.trim().length).toBeGreaterThan(0);
+  it('renders the four workflow steps, each with its number, copy and screen', () => {
+    const steps = fixture.debugElement.queryAll(By.css('.workflow-step'));
+    expect(steps.length).toBe(4);
+    expect(WORKFLOW_STEPS.length).toBe(4);
+
+    steps.forEach((step, i) => {
+      expect(step.query(By.css('.workflow-step-num')).nativeElement.textContent.trim()).toBe(`Step 0${i + 1}`);
+      expect(step.query(By.css('.step-title')).nativeElement.textContent.trim().length).toBeGreaterThan(0);
+      expect(step.query(By.css('.step-description')).nativeElement.textContent.trim().length).toBeGreaterThan(0);
+
+      const shot = LANDING_SHOTS[WORKFLOW_STEPS[i].shot];
+      const img = step.query(By.css('.step-shot-image')).nativeElement as HTMLImageElement;
+      expect(img.getAttribute('src')).toBe(`/landing/general/${shot.file}`);
+      expect(img.getAttribute('width')).toBe(String(shot.width));
+      expect(img.getAttribute('height')).toBe(String(shot.height));
+      expect(img.getAttribute('alt')?.length).toBeGreaterThan(20);
+    });
+    expect(steps.map((step) => step.query(By.css('.step-title')).nativeElement.textContent.trim())).toEqual([
+      'Quotes arrive',
+      'Compare pack for pack',
+      'A person approves',
+      'The saving is checked',
+    ]);
+  });
+
+  it('labels every product screen as demonstration data, in English and in Arabic', () => {
+    const captions = (): string[] =>
+      fixture.debugElement
+        .queryAll(By.css('.shot-caption, .hero-shot-label'))
+        .map((caption) => caption.nativeElement.textContent.trim());
+
+    // hero + four steps + verified savings + phone
+    expect(captions().length).toBe(7);
+    for (const caption of captions()) {
+      expect(caption).toContain('Demonstration data');
+    }
+    expect(fixture.debugElement.queryAll(By.css('figure img')).length).toBe(7);
+
+    useArabic();
+    expect(captions().length).toBe(7);
+    for (const caption of captions()) {
+      expect(caption).toContain('بيانات توضيحية');
     }
   });
 
-  it('disables next/prev at ends', () => {
-    const prevBtn = fixture.debugElement.query(By.css('.gallery-nav-btn.prev-btn'));
-    const nextBtn = fixture.debugElement.query(By.css('.gallery-nav-btn.next-btn'));
+  it('enlarge opens the dialog on the step that was clicked, with all four screens', () => {
+    const enlargeBtns = fixture.debugElement.queryAll(By.css('.shot-enlarge-btn'));
+    expect(enlargeBtns.length).toBe(4);
+    expect(enlargeBtns[1].nativeElement.getAttribute('aria-label')).toBe(
+      'Enlarge screenshot: Basket split · Demonstration data'
+    );
 
-    expect(component.activeCardIndex()).toBe(0);
-    expect(prevBtn.nativeElement.disabled).toBeTrue();
-    expect(nextBtn.nativeElement.disabled).toBeFalse();
-
-    component.scrollToCard(4);
-    fixture.detectChanges();
-    expect(component.activeCardIndex()).toBe(4);
-    expect(prevBtn.nativeElement.disabled).toBeFalse();
-    expect(nextBtn.nativeElement.disabled).toBeTrue();
-  });
-
-  it('step index marks the active card and clicking scrolls to it', () => {
-    const stepBtns = fixture.debugElement.queryAll(By.css('.gallery-step-btn'));
-    expect(stepBtns.length).toBe(5);
-
-    const stepItems = fixture.debugElement.queryAll(By.css('.gallery-step'));
-    expect(stepItems[0].nativeElement.classList).toContain('active');
-    expect(stepBtns[0].nativeElement.getAttribute('aria-selected')).toBe('true');
-    expect(stepBtns[1].nativeElement.getAttribute('aria-selected')).toBe('false');
-
-    stepBtns[1].nativeElement.click();
-    fixture.detectChanges();
-
-    expect(component.activeCardIndex()).toBe(1);
-    expect(stepItems[1].nativeElement.classList).toContain('active');
-    expect(stepItems[0].nativeElement.classList).toContain('done');
-    expect(stepBtns[1].nativeElement.getAttribute('aria-selected')).toBe('true');
-    expect(stepBtns[0].nativeElement.getAttribute('aria-selected')).toBe('false');
-  });
-
-  it('moves active card with ArrowDown/Up and ArrowRight/Left (mirrored when dir=rtl)', () => {
-    const getActiveBtn = () => fixture.debugElement.query(By.css('.gallery-step-btn[aria-selected="true"]'));
-
-    expect(component.isRtl()).toBeFalse();
-    expect(component.activeCardIndex()).toBe(0);
-
-    // ArrowDown moves next
-    getActiveBtn().triggerEventHandler('keydown', { key: 'ArrowDown', preventDefault: jasmine.createSpy() });
-    fixture.detectChanges();
-    expect(component.activeCardIndex()).toBe(1);
-
-    // ArrowUp moves prev
-    getActiveBtn().triggerEventHandler('keydown', { key: 'ArrowUp', preventDefault: jasmine.createSpy() });
-    fixture.detectChanges();
-    expect(component.activeCardIndex()).toBe(0);
-
-    // ArrowRight moves next in LTR
-    getActiveBtn().triggerEventHandler('keydown', { key: 'ArrowRight', preventDefault: jasmine.createSpy() });
-    fixture.detectChanges();
-    expect(component.activeCardIndex()).toBe(1);
-
-    // ArrowLeft moves prev in LTR
-    getActiveBtn().triggerEventHandler('keydown', { key: 'ArrowLeft', preventDefault: jasmine.createSpy() });
-    fixture.detectChanges();
-    expect(component.activeCardIndex()).toBe(0);
-
-    // End jumps to last
-    getActiveBtn().triggerEventHandler('keydown', { key: 'End', preventDefault: jasmine.createSpy() });
-    fixture.detectChanges();
-    expect(component.activeCardIndex()).toBe(4);
-
-    // Home jumps to first
-    getActiveBtn().triggerEventHandler('keydown', { key: 'Home', preventDefault: jasmine.createSpy() });
-    fixture.detectChanges();
-    expect(component.activeCardIndex()).toBe(0);
-
-    // RTL switch
-    i18nService.setLocale('ar');
-    translate.use('ar');
-    fixture.detectChanges();
-
-    expect(component.isRtl()).toBeTrue();
-    component.scrollToCard(1);
-    fixture.detectChanges();
-    expect(component.activeCardIndex()).toBe(1);
-
-    // In RTL: ArrowRight moves prev (1 -> 0)
-    getActiveBtn().triggerEventHandler('keydown', { key: 'ArrowRight', preventDefault: jasmine.createSpy() });
-    fixture.detectChanges();
-    expect(component.activeCardIndex()).toBe(0);
-
-    // In RTL: ArrowLeft moves next (0 -> 1)
-    getActiveBtn().triggerEventHandler('keydown', { key: 'ArrowLeft', preventDefault: jasmine.createSpy() });
-    fixture.detectChanges();
-    expect(component.activeCardIndex()).toBe(1);
-  });
-
-  it('switches hero image src between /landing/en/ and /landing/ar/ with the locale', () => {
-    expect(component.currentLocale()).toBe('en');
-    let heroImg = fixture.debugElement.query(By.css('.hero-preview-image'));
-    expect(heroImg.nativeElement.getAttribute('src')).toBe('/landing/en/hero-recommendation.jpg');
-
-    i18nService.setLocale('ar');
-    translate.use('ar');
-    fixture.detectChanges();
-
-    expect(component.currentLocale()).toBe('ar');
-    heroImg = fixture.debugElement.query(By.css('.hero-preview-image'));
-    expect(heroImg.nativeElement.getAttribute('src')).toBe('/landing/ar/hero-recommendation.jpg');
-  });
-
-  it('enlarge opens the dialog at the right index and dialog prev/next change the image', () => {
-    component.scrollToCard(1);
-    fixture.detectChanges();
-
-    const enlargeBtn = fixture.debugElement.query(By.css('.gallery-enlarge-btn'));
-    expect(enlargeBtn).toBeTruthy();
-
-    enlargeBtn.triggerEventHandler('click', { stopPropagation: jasmine.createSpy() });
+    enlargeBtns[1].nativeElement.click();
 
     expect(dialogSpy.open).toHaveBeenCalledWith(
       ScreenshotDialogComponent,
       jasmine.objectContaining({
         data: jasmine.objectContaining({
           initialIndex: 1,
+          src: '/landing/general/step-split.png',
+          caption: 'Basket split · Demonstration data',
         }),
         restoreFocus: true,
       })
     );
+    const data = dialogSpy.open.calls.mostRecent().args[1]?.data as { items: { src: string }[] };
+    expect(data.items.map((item) => item.src)).toEqual(
+      WORKFLOW_STEPS.map((step) => `/landing/general/${LANDING_SHOTS[step.shot].file}`)
+    );
   });
 
-  it('copy-email uses Clipboard and announces "Copied"', fakeAsync(() => {
-    const clipboard = TestBed.inject(Clipboard);
-    const copySpy = spyOn(clipboard, 'copy').and.returnValue(true);
-
-    const copyBtn = fixture.debugElement.query(By.css('.copy-email-btn'));
-    expect(copyBtn).toBeTruthy();
-
-    copyBtn.triggerEventHandler('click', null);
-    fixture.detectChanges();
-
-    expect(copySpy).toHaveBeenCalledWith(environment.salesEmail);
-    expect(component.emailCopied()).toBeTrue();
-
-    const liveRegion = fixture.debugElement.query(By.css('[aria-live="polite"]'));
-    expect(liveRegion.nativeElement.textContent.trim()).toBe('Copied');
-    expect(copyBtn.nativeElement.textContent).toContain('Copied');
-
-    tick(2000);
-    fixture.detectChanges();
-    expect(component.emailCopied()).toBeFalse();
-  }));
-
-  it('evidence excerpt shows the four rows with the verified row marked', () => {
-    const excerptRows = fixture.debugElement.queryAll(By.css('.excerpt-row'));
-    expect(excerptRows.length).toBe(4);
-
-    const verifiedRow = fixture.debugElement.query(By.css('.excerpt-row.verified-row'));
-    expect(verifiedRow).toBeTruthy();
-
-    const verifiedChip = verifiedRow.query(By.css('.excerpt-chip.verified'));
-    expect(verifiedChip).toBeTruthy();
-    expect(verifiedChip.nativeElement.textContent.trim()).toBe('Verified');
-    expect(verifiedRow.nativeElement.textContent).toContain('560');
+  it('sets verified savings apart: the accent on the second half of the heading, the ledger beside it', () => {
+    expect(text('#evidence-heading')).toBe('Calculated saving is not yet verified saving.');
+    expect(text('.evidence-accent')).toBe('verified saving.');
+    expect(text('.evidence-body')).toContain('only after someone on your team checks the evidence');
+    expect(text('.evidence-second-point')).toBe(
+      'Automation prepares the comparison. A person on your team approves the purchase.'
+    );
+    const img = fixture.debugElement.query(By.css('.evidence-shot-image')).nativeElement as HTMLImageElement;
+    expect(img.getAttribute('src')).toBe('/landing/general/step-ledger.png');
   });
 
-  it('renders Q&A with 4 items using native details and summary', () => {
-    const faqRows = fixture.debugElement.queryAll(By.css('.faq-row'));
-    expect(faqRows.length).toBe(4);
-    for (const row of faqRows) {
-      expect(row.nativeElement.tagName.toLowerCase()).toBe('details');
-      const summary = row.query(By.css('summary'));
-      expect(summary).toBeTruthy();
-      const answer = row.query(By.css('.faq-answer'));
-      expect(answer).toBeTruthy();
+  it('lists the six control facts as terms with their descriptions, and the phone screen', () => {
+    const facts = fixture.debugElement.queryAll(By.css('.control-fact'));
+    expect(facts.length).toBe(6);
+    expect(CONTROL_FACTS.length).toBe(6);
+    expect(facts.map((fact) => fact.query(By.css('dt')).nativeElement.textContent.trim())).toEqual([
+      'Approval',
+      'Budget',
+      'Phone',
+      'Languages',
+      'Currencies',
+      'Data',
+    ]);
+    for (const fact of facts) {
+      expect(fact.query(By.css('dd')).nativeElement.textContent.trim().length).toBeGreaterThan(0);
     }
+    const phone = fixture.debugElement.query(By.css('.control-phone-image')).nativeElement as HTMLImageElement;
+    expect(phone.getAttribute('src')).toBe('/landing/general/phone-approval.jpg');
+  });
+
+  it('names Iron Systems as the maker, with its line and link', () => {
+    expect(text('.maker-name')).toBe('Iron Systems');
+    expect(text('.maker-tagline')).toBe('Intelligence, Engineered.');
+    expect(text('.byline-text')).toContain('ProcurePilot is built by Iron Systems, an engineering-first software house');
+    expect(text('.byline-link')).toBe('iron-sys.com');
+  });
+
+  it('closes with the pilot panel: the mail options and the four questions', () => {
+    const pilotBtn = fixture.debugElement.query(By.css('.pilot-primary-btn'));
+    expect(pilotBtn.nativeElement.textContent).toContain('Talk to us about a pilot');
+
+    pilotBtn.nativeElement.click();
+    fixture.detectChanges();
+    const mailto = document.querySelector('a[mat-menu-item][href^="mailto:"]');
+    expect(mailto?.getAttribute('href')).toContain(`mailto:${environment.salesEmail}`);
+    expect(mailto?.getAttribute('href')).toContain('subject=ProcurePilot%20pilot%20access%20request');
+
+    const faqRows = fixture.debugElement.queryAll(By.css('.faq-row'));
+    expect(faqRows.length).toBe(component.faqItems.length);
+    expect(faqRows.length).toBe(4);
   });
 
   it('points the sign-in links to /auth/sign-in', () => {
@@ -299,8 +289,41 @@ describe('LandingComponent', () => {
     expect(legalLinks[1].nativeElement.getAttribute('routerLink') ?? legalLinks[1].nativeElement.getAttribute('href')).toMatch(/\/terms/);
     expect(legalLinks[1].nativeElement.textContent.trim()).toBe('Terms');
 
+    expect(fixture.debugElement.query(By.css('.footer-maker-link')).nativeElement.textContent).toContain('Built by');
+
     const copyright = fixture.debugElement.query(By.css('.footer-copyright'));
     expect(copyright).toBeTruthy();
     expect(copyright.nativeElement.textContent.trim()).toBe('© 2026 ProcurePilot. All rights reserved.');
+  });
+
+  it('renders the Arabic copy and keeps the same screens when the language changes', () => {
+    useArabic();
+
+    expect(component.currentLocale()).toBe('ar');
+    expect(component.isRtl()).toBeTrue();
+    expect(text('.hero-headline')).toBe('أرخص عرض سعر ليس دائمًا أرخص طلبية.');
+    expect(text('.hero-primary-btn')).toBe('تواصل معنا عن التجربة');
+    expect(text('#evidence-heading')).toBe('التوفير المحتسب لا يعني أنه تم التحقق منه.');
+
+    const heroImg = fixture.debugElement.query(By.css('.hero-preview-image')).nativeElement as HTMLImageElement;
+    expect(heroImg.getAttribute('src')).toBe('/landing/general/hero-compare.png');
+    expect(heroImg.getAttribute('alt')).toContain('بيانات توضيحية');
+  });
+
+  it('carries no em dash or en dash in its copy, alternative text or labels, in either language', () => {
+    const offenders = (): string[] => {
+      const root = fixture.nativeElement as HTMLElement;
+      const strings = [
+        root.textContent ?? '',
+        ...Array.from(root.querySelectorAll('[alt]')).map((el) => el.getAttribute('alt') ?? ''),
+        ...Array.from(root.querySelectorAll('[aria-label]')).map((el) => el.getAttribute('aria-label') ?? ''),
+        ...Array.from(root.querySelectorAll('[title]')).map((el) => el.getAttribute('title') ?? ''),
+      ];
+      return strings.filter((value) => DASHES.test(value));
+    };
+
+    expect(offenders()).toEqual([]);
+    useArabic();
+    expect(offenders()).toEqual([]);
   });
 });

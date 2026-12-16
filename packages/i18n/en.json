@@ -5248,17 +5248,27 @@
       "byIronSystemsPrefix": "By",
       "byIronSystemsSuffix": "↗",
       "productScreens": "Product screens",
-      "signIn": "Sign in"
+      "signIn": "Sign in",
+      "primaryNav": "Primary",
+      "product": "Product",
+      "howItWorks": "How it works",
+      "pilot": "Pilot"
     },
     "hero": {
-      "eyebrow": "For multi-branch companies and purchasing teams in Egypt",
-      "headline": "Every supplier price, traced to the quote it came from.",
-      "lede": "ProcurePilot reads the quotations your suppliers send by email or upload, compares them pack for pack with delivery fees included, and recommends an offer with its scoring shown. A person on your team approves every purchase.",
+      "eyebrow": "For multi-branch companies and purchasing teams in Saudi Arabia and Egypt",
+      "headline": "The cheapest quote isn't always the cheapest order.",
+      "lede": "ProcurePilot reads the quotations your suppliers send. It compares them pack for pack, with delivery fees included. A person on your team approves every purchase.",
       "requestAccess": "Request pilot access",
       "exploreScreens": "See the product screens",
       "note": "Invitation-only pilot. Free for the agreed pilot period.",
-      "visualLabel": "Smart Compare · Demonstration data",
-      "visualAlt": "Demonstration screen: the recommended offer, Golden Crescent Foodstuff, at a total landed cost of SAR 1,480 for 10 tins of sunflower oil."
+      "visualLabel": "Compare responses · Demonstration data",
+      "visualAlt": "ProcurePilot compare screen: one supplier response with the lowest landed cost lines marked and a note that splitting the order would cost less, demonstration data",
+      "visualNote": "Real screens with synthetic data"
+    },
+    "problem": {
+      "label": "The problem",
+      "lead": "Suppliers send quotes as PDFs, photos and spreadsheets. Someone copies them into Excel by hand. Pack sizes differ. Delivery fees sit apart from the price.",
+      "close": "When a saving is reported, nobody can check it."
     },
     "workflow": {
       "title": "From a supplier's quote to a verified saving",
@@ -5270,7 +5280,21 @@
       "step3Title": "A person approves",
       "step3Description": "Branch requests reach the approver with the remaining budget shown. Nothing is ordered before that approval.",
       "step4Title": "The saving is checked",
-      "step4Description": "After purchase, the saving is calculated against the last quoted price. It counts only once someone verifies it."
+      "step4Description": "After purchase, the saving is calculated against the last quoted price. It counts only once someone verifies it.",
+      "label": "How it works",
+      "step1Num": "Step 01",
+      "step2Num": "Step 02",
+      "step3Num": "Step 03",
+      "step4Num": "Step 04",
+      "step1Shot": "Supplier responses · Demonstration data",
+      "step2Shot": "Basket split · Demonstration data",
+      "step3Shot": "Approval queue · Demonstration data",
+      "step4Shot": "Savings ledger · Demonstration data",
+      "step1Alt": "Supplier responses screen: one supplier's quoted lines with quantity, unit price and total, and the next response below it, demonstration data",
+      "step2Alt": "Basket split screen: the order total from each supplier beside the split total, demonstration data",
+      "step3Alt": "Approval queue screen: a request waiting for a decision with the remaining budget shown, demonstration data",
+      "step4Alt": "Savings ledger screen: verified savings with their evidence, demonstration data",
+      "fine": "Real screens with synthetic data: the companies, suppliers and prices are made up for this demonstration."
     },
     "gallery": {
       "title": "Five screens from the working product",
@@ -5313,19 +5337,42 @@
       "rowPaid": "Paid",
       "rowCalculated": "Calculated saving",
       "rowVerified": "Verified saving",
-      "statusVerified": "Verified"
+      "statusVerified": "Verified",
+      "label": "Verified savings",
+      "titleLead": "Calculated saving is not yet",
+      "titleAccent": "verified saving.",
+      "shotCaption": "Savings ledger · Demonstration data",
+      "shotAlt": "Savings ledger screen: each saving listed with its verification status, demonstration data"
+    },
+    "control": {
+      "label": "Control",
+      "title": "A person on your team stays in control.",
+      "fact1Term": "Approval",
+      "fact1Body": "A person on your team approves every purchase. Nothing is ordered before that approval.",
+      "fact2Term": "Budget",
+      "fact2Body": "Branch requests reach the approver with the remaining budget shown.",
+      "fact3Term": "Phone",
+      "fact3Body": "Approve purchase requests from your phone.",
+      "fact4Term": "Languages",
+      "fact4Body": "Works in Arabic and English, including Arabic supplier quotes.",
+      "fact5Term": "Currencies",
+      "fact5Body": "Works in Saudi riyals and Egyptian pounds, with each country's VAT.",
+      "fact6Term": "Data",
+      "fact6Body": "We don't use your data to train AI models.",
+      "phoneCaption": "Approval on a phone · Demonstration data",
+      "phoneAlt": "Phone screen: a confirmation asking the approver to approve a purchase total for the head office, demonstration data"
     },
     "ironSystems": {
       "brandName": "Iron Systems",
       "eyebrow": "Intelligence, Engineered.",
       "textBeforeBrand": "ProcurePilot is built by",
       "textAfterBrand": ", an engineering-first software house working in AI, custom software, automation and system integration.",
-      "link": "iron-sys.com ↗"
+      "link": "iron-sys.com"
     },
     "pilot": {
       "title": "Run a pilot with your purchasing team",
       "body": "Pilot access is by invitation and free for the agreed pilot period. Tell us how many branches you run and how your suppliers send quotes.",
-      "cta": "Request pilot access",
+      "cta": "Talk to us about a pilot",
       "orEmail": "Or email",
       "copyEmail": "Copy email address",
       "copied": "Copied",
@@ -5343,13 +5390,15 @@
       "q3": "Does ProcurePilot buy anything by itself?",
       "a3": "No. It prepares comparisons and drafts; a person on your team approves every purchase.",
       "q4": "What does the pilot cost?",
-      "a4": "Nothing during the agreed pilot period."
+      "a4": "Nothing during the agreed pilot period.",
+      "label": "Pilot"
     },
     "footer": {
       "builtByPrefix": "Built by",
       "contactSupportPrefix": "Contact: ",
       "signIn": "Sign in",
-      "copyright": "© 2026 ProcurePilot. All rights reserved."
+      "copyright": "© 2026 ProcurePilot. All rights reserved.",
+      "navLabel": "Footer"
     }
   },
   "legal": {

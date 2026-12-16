@@ -1,0 +1,184 @@
+@use '../landing-kit' as kit;
+
+:host {
+  @include kit.tokens;
+
+  display: block;
+}
+
+.workflow-section {
+  @include kit.section;
+
+  background: var(--lp-paper);
+  color: var(--lp-navy);
+}
+
+.workflow-container {
+  @include kit.wrap;
+}
+
+.workflow-label {
+  @include kit.label;
+}
+
+.section-head {
+  display: grid;
+  grid-template-columns: 7fr 5fr;
+  gap: 20px 64px;
+  align-items: end;
+}
+
+.section-title {
+  @include kit.section-title;
+}
+
+.section-intro {
+  margin: 0 0 6px;
+  font-size: var(--pp-text-18);
+  line-height: 1.65;
+  color: var(--lp-soft);
+}
+
+.workflow-sequence {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  margin: 64px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.workflow-step {
+  display: grid;
+  grid-template-columns: 5fr 7fr;
+  gap: 32px 56px;
+  align-items: center;
+  padding: 40px;
+  border: 1px solid var(--lp-line);
+  border-radius: var(--lp-radius-card);
+  background: var(--lp-card);
+
+  &:nth-child(even) .step-text {
+    order: 2;
+  }
+
+  &:last-child .workflow-step-num {
+    background: var(--pp-savings-container);
+    color: var(--lp-teal-text);
+  }
+}
+
+.workflow-step-num {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 14px;
+  border-radius: var(--pp-radius-pill);
+  background: var(--lp-paper);
+  font-size: 13px;
+  font-weight: var(--pp-weight-medium);
+  color: var(--lp-soft);
+}
+
+.step-title {
+  margin: 22px 0 0;
+  font-size: 26px;
+  font-weight: var(--pp-weight-strong);
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+}
+
+.step-description {
+  margin: 14px 0 0;
+  max-inline-size: 26em;
+  font-size: 17px;
+  line-height: 1.65;
+  color: var(--lp-soft);
+}
+
+.step-shot {
+  @include kit.shot;
+}
+
+.step-shot-image {
+  @include kit.shot-image;
+
+  &.is-whole {
+    aspect-ratio: auto;
+  }
+}
+
+.shot-caption {
+  @include kit.shot-caption;
+}
+
+.shot-enlarge-btn {
+  position: relative;
+  display: block;
+  inline-size: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--lp-radius-shot);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: zoom-in;
+
+  @include kit.focus-ring;
+}
+
+.shot-enlarge-icon {
+  position: absolute;
+  inset-block-end: 12px;
+  inset-inline-end: 12px;
+  display: grid;
+  place-items: center;
+  inline-size: 36px;
+  block-size: 36px;
+  border: 1px solid var(--lp-line);
+  border-radius: 50%;
+  background: var(--lp-card);
+  color: var(--lp-navy);
+  box-shadow: var(--pp-elev-2);
+
+  mat-icon {
+    inline-size: 20px;
+    block-size: 20px;
+    font-size: 20px;
+  }
+}
+
+.workflow-fine {
+  margin: 28px 0 0;
+  font-size: var(--pp-text-14);
+  color: var(--lp-soft);
+}
+
+@include kit.reveal;
+@include kit.rtl-headings('.section-title', '.step-title');
+
+:host-context([dir='rtl']) .workflow-label {
+  letter-spacing: 0;
+}
+
+@media (max-width: 860px) {
+  .section-head,
+  .workflow-step {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workflow-step:nth-child(even) .step-text {
+    order: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .workflow-step {
+    padding: 24px;
+  }
+
+  .shot-enlarge-icon {
+    inline-size: 32px;
+    block-size: 32px;
+  }
+}

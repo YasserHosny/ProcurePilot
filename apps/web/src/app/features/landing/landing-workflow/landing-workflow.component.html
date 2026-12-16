@@ -1,0 +1,50 @@
+<section class="workflow-section" id="how" aria-labelledby="workflow-heading">
+  <div class="workflow-container">
+    <div class="section-head">
+      <div appReveal>
+        <p class="workflow-label">{{ 'landing.workflow.label' | translate }}</p>
+        <h2 id="workflow-heading" class="section-title">
+          {{ 'landing.workflow.title' | translate }}
+        </h2>
+      </div>
+      <p class="section-intro" appReveal>
+        {{ 'landing.workflow.intro' | translate }}
+      </p>
+    </div>
+    <ol class="workflow-sequence">
+      @for (step of steps; track step.id; let i = $index) {
+        <li class="workflow-step step-card" appReveal>
+          <div class="step-text">
+            <span class="workflow-step-num">{{ step.numKey | translate }}</span>
+            <h3 class="step-title">{{ step.titleKey | translate }}</h3>
+            <p class="step-description">{{ step.descriptionKey | translate }}</p>
+          </div>
+          <figure class="step-shot">
+            <button
+              type="button"
+              class="shot-enlarge-btn"
+              (click)="openShot(i)"
+              [attr.aria-label]="('landing.gallery.enlarge' | translate) + ': ' + (step.shotKey | translate)"
+            >
+              <img
+                [src]="shotSrc(step.shot)"
+                [alt]="step.altKey | translate"
+                [attr.width]="shots[step.shot].width"
+                [attr.height]="shots[step.shot].height"
+                class="step-shot-image"
+                [class.is-whole]="step.shot === 'split'"
+                loading="lazy"
+                decoding="async"
+              />
+              <span class="shot-enlarge-icon" aria-hidden="true">
+                <mat-icon>zoom_in</mat-icon>
+              </span>
+            </button>
+            <figcaption class="shot-caption">{{ step.shotKey | translate }}</figcaption>
+          </figure>
+        </li>
+      }
+    </ol>
+    <p class="workflow-fine" appReveal>{{ 'landing.workflow.fine' | translate }}</p>
+  </div>
+</section>
