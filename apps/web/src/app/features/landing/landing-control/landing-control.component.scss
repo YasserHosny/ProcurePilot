@@ -41,6 +41,15 @@
   margin: 0;
 }
 
+// Without the phone screen the facts take the full width, three to a row.
+.control-grid.is-facts-only {
+  grid-template-columns: minmax(0, 1fr);
+
+  .control-facts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 .control-fact {
   padding: 28px;
   border: 1px solid var(--lp-line);
@@ -90,9 +99,16 @@
   }
 }
 
+@media (max-width: 1020px) {
+  .control-grid.is-facts-only .control-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 860px) {
   .control-grid,
-  .control-facts {
+  .control-facts,
+  .control-grid.is-facts-only .control-facts {
     grid-template-columns: minmax(0, 1fr);
   }
 

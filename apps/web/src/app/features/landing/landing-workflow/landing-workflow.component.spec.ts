@@ -53,10 +53,10 @@ describe('LandingWorkflowComponent', () => {
     expect(steps.length).toBe(4);
 
     steps.forEach((step, i) => {
-      const shot = LANDING_SHOTS[WORKFLOW_STEPS[i].shot];
+      const shot = LANDING_SHOTS.en[WORKFLOW_STEPS[i].shot];
       expect(step.query(By.css('.workflow-step-num')).nativeElement.textContent.trim()).toBe(`Step 0${i + 1}`);
       const img = step.query(By.css('img')).nativeElement as HTMLImageElement;
-      expect(img.getAttribute('src')).toBe(`/landing/general/${shot.file}`);
+      expect(img.getAttribute('src')).toBe(`/landing/real/en/${shot.file}`);
       expect(img.getAttribute('width')).toBe(String(shot.width));
       expect(img.getAttribute('height')).toBe(String(shot.height));
       expect(img.getAttribute('loading')).toBe('lazy');
@@ -79,7 +79,7 @@ describe('LandingWorkflowComponent', () => {
       jasmine.objectContaining({
         data: jasmine.objectContaining({
           initialIndex: 3,
-          src: '/landing/general/step-ledger.png',
+          src: '/landing/real/en/step-ledger.webp',
           caption: 'Savings ledger · Demonstration data',
         }),
         restoreFocus: true,
@@ -97,7 +97,7 @@ describe('LandingWorkflowComponent', () => {
     );
   });
 
-  it('translates the captions and the dialog items to Arabic', () => {
+  it('translates the captions and the dialog items to Arabic, and shows the Arabic captures', () => {
     translate.use('ar');
     fixture.detectChanges();
 
@@ -105,14 +105,22 @@ describe('LandingWorkflowComponent', () => {
       .queryAll(By.css('figcaption'))
       .map((caption) => caption.nativeElement.textContent.trim());
     expect(captions).toEqual([
-      'ردود الموردين · بيانات توضيحية',
+      'مراجعة عرض السعر · بيانات توضيحية',
       'تقسيم السلة · بيانات توضيحية',
-      'قائمة الاعتماد · بيانات توضيحية',
+      'طلب الشراء · بيانات توضيحية',
       'سجل التوفيرات · بيانات توضيحية',
     ]);
 
+    const images = fixture.debugElement.queryAll(By.css('.step-shot-image'));
+    images.forEach((image, i) => {
+      const shot = LANDING_SHOTS.ar[WORKFLOW_STEPS[i].shot];
+      expect(image.nativeElement.getAttribute('src')).toBe(`/landing/real/ar/${shot.file}`);
+      expect(image.nativeElement.getAttribute('height')).toBe(String(shot.height));
+    });
+
     component.openShot(1);
-    const data = dialogSpy.open.calls.mostRecent().args[1]?.data as { caption: string; alt: string };
+    const data = dialogSpy.open.calls.mostRecent().args[1]?.data as { caption: string; alt: string; src: string };
+    expect(data.src).toBe('/landing/real/ar/step-split.webp');
     expect(data.caption).toBe('تقسيم السلة · بيانات توضيحية');
     expect(data.alt).toContain('بيانات توضيحية');
   });

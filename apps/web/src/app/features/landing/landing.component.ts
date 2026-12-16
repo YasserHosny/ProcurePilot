@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, HostListener, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, HostListener, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { TranslatePipe } from '@ngx-translate/core';
 
@@ -8,8 +8,15 @@ import { BrandLogoComponent } from '../../layout/brand-logo/brand-logo.component
 import { LanguageToggleComponent } from '../../layout/language-toggle/language-toggle.component';
 import { CONTROL_FACTS, type ControlFact, LandingControlComponent } from './landing-control/landing-control.component';
 import { LandingEvidenceComponent } from './landing-evidence/landing-evidence.component';
+import { LandingGuideComponent } from './landing-guide/landing-guide.component';
 import { FAQ_ITEMS, type FaqItem, LandingPilotComponent } from './landing-pilot/landing-pilot.component';
-import { LANDING_SHOTS, type LandingShot, type LandingShotId, landingShotSrc } from './landing-shots';
+import {
+  LANDING_SHOTS,
+  type LandingShot,
+  type LandingShotId,
+  injectLandingLocale,
+  landingShot,
+} from './landing-shots';
 import {
   LandingWorkflowComponent,
   WORKFLOW_STEPS,
@@ -25,7 +32,8 @@ const NAV_SCROLLED_AT_PX = 160;
 
 /**
  * The public landing page (the Ledger redesign): navigation, hero, the problem and the maker card
- * here; how it works, verified savings, control and the pilot panel each in their own component.
+ * here; how it works, the guide video, verified savings, control and the pilot panel each in their
+ * own component.
  */
 @Component({
   selector: 'app-landing',
@@ -35,6 +43,7 @@ const NAV_SCROLLED_AT_PX = 160;
     LanguageToggleComponent,
     LandingControlComponent,
     LandingEvidenceComponent,
+    LandingGuideComponent,
     LandingPilotComponent,
     LandingWorkflowComponent,
     RevealDirective,
@@ -54,8 +63,9 @@ export class LandingComponent {
   readonly isRtl = this.i18n.isRtl;
 
   readonly faqItems = FAQ_ITEMS;
-  readonly heroShot = LANDING_SHOTS.hero;
-  readonly heroShotSrc = landingShotSrc('hero');
+  private readonly shotLocale = injectLandingLocale();
+  /** The hero screen, captured in the language the page is shown in. */
+  readonly heroShot = computed(() => landingShot('hero', this.shotLocale()));
 
   readonly navScrolled = signal(false);
 

@@ -1,9 +1,9 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 
-import { LANDING_SHOTS, type LandingShotId, landingShotSrc } from '../landing-shots';
+import { type LandingShotId, type LandingShotView, injectLandingLocale, landingShot } from '../landing-shots';
 import { RevealDirective } from '../reveal.directive';
 import {
   ScreenshotDialogComponent,
@@ -23,7 +23,7 @@ export interface WorkflowStep {
 export const WORKFLOW_STEPS: readonly WorkflowStep[] = [
   {
     id: 'quotes',
-    shot: 'responses',
+    shot: 'quote',
     numKey: 'landing.workflow.step1Num',
     titleKey: 'landing.workflow.step1Title',
     descriptionKey: 'landing.workflow.step1Description',
@@ -61,7 +61,8 @@ export const WORKFLOW_STEPS: readonly WorkflowStep[] = [
 
 /**
  * "How it works": the four steps from a supplier's quote to a verified saving, each beside the
- * product screen that does it. A screen opens at full size in the screenshot dialog.
+ * product screen that does it, captured in the language the page is shown in. A screen opens at
+ * full size in the screenshot dialog.
  */
 @Component({
   selector: 'app-landing-workflow',
@@ -75,15 +76,20 @@ export class LandingWorkflowComponent {
   private readonly translate = inject(TranslateService);
   private readonly dialog = inject(MatDialog);
 
+  private readonly locale = injectLandingLocale();
+
   readonly steps = WORKFLOW_STEPS;
-  readonly shots = LANDING_SHOTS;
-  readonly shotSrc = landingShotSrc;
+  /** Each step's screen for the current language, in step order. */
+  readonly shots = computed<readonly LandingShotView[]>(() =>
+    WORKFLOW_STEPS.map((step) => landingShot(step.shot, this.locale()))
+  );
 
   /** Opens the step's screen at full size; the dialog steps through all four. */
   openShot(index: number): void {
-    const items: ScreenshotDialogItem[] = this.steps.map((step) => ({
+    const shots = this.shots();
+    const items: ScreenshotDialogItem[] = this.steps.map((step, stepIndex) => ({
       id: step.id,
-      src: landingShotSrc(step.shot),
+      src: shots[stepIndex].src,
       alt: this.translate.instant(step.altKey),
       caption: this.translate.instant(step.shotKey),
     }));

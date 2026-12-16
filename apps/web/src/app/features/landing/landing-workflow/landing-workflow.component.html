@@ -27,12 +27,11 @@
               [attr.aria-label]="('landing.gallery.enlarge' | translate) + ': ' + (step.shotKey | translate)"
             >
               <img
-                [src]="shotSrc(step.shot)"
+                [src]="shots()[i].src"
                 [alt]="step.altKey | translate"
-                [attr.width]="shots[step.shot].width"
-                [attr.height]="shots[step.shot].height"
+                [attr.width]="shots()[i].width"
+                [attr.height]="shots()[i].height"
                 class="step-shot-image"
-                [class.is-whole]="step.shot === 'split'"
                 loading="lazy"
                 decoding="async"
               />

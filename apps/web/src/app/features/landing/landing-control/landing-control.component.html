@@ -4,7 +4,7 @@
     <h2 id="control-heading" class="control-title" appReveal>
       {{ 'landing.control.title' | translate }}
     </h2>
-    <div class="control-grid">
+    <div class="control-grid" [class.is-facts-only]="!showPhone()">
       <dl class="control-facts">
         @for (fact of facts; track fact.id) {
           <div class="control-fact" appReveal>
@@ -13,9 +13,10 @@
           </div>
         }
       </dl>
+      @if (showPhone()) {
       <figure class="control-phone" appReveal>
         <img
-          [src]="phoneSrc"
+          [src]="phone.src"
           [alt]="'landing.control.phoneAlt' | translate"
           [attr.width]="phone.width"
           [attr.height]="phone.height"
@@ -25,6 +26,7 @@
         />
         <figcaption class="shot-caption">{{ 'landing.control.phoneCaption' | translate }}</figcaption>
       </figure>
+      }
     </div>
   </div>
 </section>

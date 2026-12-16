@@ -159,8 +159,10 @@ test.describe('Guest Landing Page (PPS-35, PPS-36, PPS-45)', () => {
       await expect(page.locator('.hero-headline')).toBeVisible();
       await loadAllScreens(page);
 
+      // The phone screen exists as an English capture only, so the Arabic page has one screen fewer.
+      const screenCount = locale === 'en' ? 7 : 6;
       const screens = page.locator('figure img');
-      await expect(screens).toHaveCount(7);
+      await expect(screens).toHaveCount(screenCount);
       const state = await screens.evaluateAll((imgs) =>
         (imgs as HTMLImageElement[]).map((img) => ({
           src: img.getAttribute('src'),
@@ -170,18 +172,46 @@ test.describe('Guest Landing Page (PPS-35, PPS-36, PPS-45)', () => {
         }))
       );
       for (const screen of state) {
-        expect(screen.src).toMatch(/^\/landing\/general\//);
+        expect(screen.src).toMatch(
+          screen.src?.includes('phone') ? /^\/landing\/general\/phone-approval\.jpg$/ : new RegExp(`^/landing/real/${locale}/`)
+        );
         expect(screen.loaded, `${screen.src} loaded`).toBe(true);
         expect(screen.sized, `${screen.src} has width and height`).toBe(true);
         expect(screen.alt, `${screen.src} has alternative text`).toBeGreaterThan(20);
       }
 
       const captions = page.locator('.shot-caption, .hero-shot-label');
-      await expect(captions).toHaveCount(7);
+      await expect(captions).toHaveCount(screenCount);
       const label = locale === 'en' ? 'Demonstration data' : 'بيانات توضيحية';
       for (const caption of await captions.allTextContents()) {
         expect(caption).toContain(label);
       }
+    });
+
+    test(`the guide video follows the four steps in ${locale}, with its own recording and no autoplay`, async ({ page }) => {
+      await useLocale(page, locale);
+      await page.goto('/');
+      await expect(page.locator('.hero-headline')).toBeVisible();
+
+      const video = page.locator('#guide video.guide-video');
+      await video.scrollIntoViewIfNeeded();
+      await expect(page.locator('#guide-heading')).toHaveText(locale === 'en' ? 'See it step by step' : 'شاهد الخطوات');
+      await expect(video).toHaveAttribute('src', `/landing/guide/guide-${locale}.mp4`);
+      await expect(video).toHaveAttribute('poster', `/landing/guide/guide-${locale}.webp`);
+      await expect(video).toHaveAttribute('preload', 'metadata');
+      await expect(page.locator('#guide .guide-caption')).toContainText(
+        locale === 'en' ? 'Demonstration data' : 'بيانات توضيحية'
+      );
+
+      // It waits for the visitor: paused, silent, and the recording itself is reachable.
+      await expect
+        .poll(() => video.evaluate((el) => (el as HTMLVideoElement).readyState), { timeout: 15_000 })
+        .toBeGreaterThanOrEqual(1);
+      const state = await video.evaluate((el) => {
+        const media = el as HTMLVideoElement;
+        return { paused: media.paused, muted: media.muted, autoplay: media.autoplay, duration: Math.round(media.duration) };
+      });
+      expect(state).toEqual({ paused: true, muted: true, autoplay: false, duration: 76 });
     });
 
     test(`the page carries no em dash or en dash in ${locale}`, async ({ page }) => {
@@ -252,7 +282,7 @@ test.describe('Guest Landing Page (PPS-35, PPS-36, PPS-45)', () => {
       await loadAllScreens(page);
 
       const blocks = page.locator(
-        '.landing-header, .landing-hero, .problem-section, .workflow-step, .evidence-section, .control-fact, .control-phone, .maker-card, .pilot-panel, .landing-footer'
+        '.landing-header, .landing-hero, .problem-section, .workflow-step, .guide-section, .evidence-section, .control-fact, .control-phone, .maker-card, .pilot-panel, .landing-footer'
       );
       const count = await blocks.count();
       expect(count).toBeGreaterThanOrEqual(18);
@@ -291,7 +321,7 @@ test.describe('Guest Landing Page (PPS-35, PPS-36, PPS-45)', () => {
     const enlargeBtn = page.locator('.shot-enlarge-btn').first();
     await enlargeBtn.scrollIntoViewIfNeeded();
     await expect(enlargeBtn).toBeVisible();
-    await expect(enlargeBtn).toHaveAttribute('aria-label', 'Enlarge screenshot: Supplier responses · Demonstration data');
+    await expect(enlargeBtn).toHaveAttribute('aria-label', 'Enlarge screenshot: Quotation review · Demonstration data');
     await enlargeBtn.focus();
     await enlargeBtn.click();
 
@@ -302,8 +332,8 @@ test.describe('Guest Landing Page (PPS-35, PPS-36, PPS-45)', () => {
     // Verify dialog is named by caption
     const dialogTitle = dialog.locator('[mat-dialog-title]');
     await expect(dialogTitle).toBeVisible();
-    await expect(dialogTitle).toHaveText('Supplier responses · Demonstration data');
-    await expect(dialog.locator('.dialog-image')).toHaveAttribute('src', '/landing/general/step-responses.png');
+    await expect(dialogTitle).toHaveText('Quotation review · Demonstration data');
+    await expect(dialog.locator('.dialog-image')).toHaveAttribute('src', /^\/landing\/real\/(en|ar)\/step-quote\.webp$/);
 
     // Run axe scan while dialog is open
     const results = await new AxeBuilder({ page })
@@ -331,21 +361,21 @@ test.describe('Guest Landing Page (PPS-35, PPS-36, PPS-45)', () => {
     const nextBtn = dialog.locator('.dialog-nav-btn.next-btn');
 
     await expect(title).toHaveText('Basket split · Demonstration data');
-    await expect(image).toHaveAttribute('src', '/landing/general/step-split.png');
+    await expect(image).toHaveAttribute('src', /^\/landing\/real\/(en|ar)\/step-split\.webp$/);
 
     await nextBtn.click();
-    await expect(title).toHaveText('Approval queue · Demonstration data');
+    await expect(title).toHaveText('Purchase request · Demonstration data');
     await nextBtn.focus();
     await page.keyboard.press('ArrowRight');
     await expect(title).toHaveText('Savings ledger · Demonstration data');
-    await expect(image).toHaveAttribute('src', '/landing/general/step-ledger.png');
+    await expect(image).toHaveAttribute('src', /^\/landing\/real\/(en|ar)\/step-ledger\.webp$/);
     await expect(nextBtn).toBeDisabled();
 
     await page.keyboard.press('ArrowLeft');
-    await expect(title).toHaveText('Approval queue · Demonstration data');
+    await expect(title).toHaveText('Purchase request · Demonstration data');
     await prevBtn.click();
     await prevBtn.click();
-    await expect(title).toHaveText('Supplier responses · Demonstration data');
+    await expect(title).toHaveText('Quotation review · Demonstration data');
     await expect(prevBtn).toBeDisabled();
   });
 
@@ -360,22 +390,22 @@ test.describe('Guest Landing Page (PPS-35, PPS-36, PPS-45)', () => {
     await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
 
     const captions = page.locator('.workflow-step .shot-caption');
-    await expect(captions.nth(0)).toContainText('ردود الموردين');
+    await expect(captions.nth(0)).toContainText('مراجعة عرض السعر');
     await expect(captions.nth(1)).toContainText('تقسيم السلة');
 
     await page.locator('.shot-enlarge-btn').first().click();
     const dialog = page.locator('mat-dialog-container');
     const title = dialog.locator('[mat-dialog-title]');
-    await expect(title).toContainText('ردود الموردين');
+    await expect(title).toContainText('مراجعة عرض السعر');
 
     // In RTL, ArrowLeft moves forward to the next screen
     await dialog.locator('.dialog-nav-btn.next-btn').focus();
     await page.keyboard.press('ArrowLeft');
     await expect(title).toContainText('تقسيم السلة');
-    await expect(dialog.locator('.dialog-image')).toHaveAttribute('src', '/landing/general/step-split.png');
+    await expect(dialog.locator('.dialog-image')).toHaveAttribute('src', '/landing/real/ar/step-split.webp');
 
     await page.keyboard.press('ArrowRight');
-    await expect(title).toContainText('ردود الموردين');
+    await expect(title).toContainText('مراجعة عرض السعر');
   });
 
   test('header Sign in button navigates to /auth/sign-in', async ({ page }) => {

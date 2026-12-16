@@ -1,0 +1,64 @@
+@use '../landing-kit' as kit;
+
+:host {
+  @include kit.tokens;
+
+  display: block;
+}
+
+.guide-section {
+  @include kit.section;
+
+  background: var(--lp-card);
+  color: var(--lp-navy);
+}
+
+.guide-container {
+  @include kit.wrap;
+}
+
+.guide-label {
+  @include kit.label;
+}
+
+.guide-title {
+  @include kit.section-title;
+}
+
+.guide-intro {
+  margin: 16px 0 0;
+  max-inline-size: 36em;
+  font-size: var(--pp-text-18);
+  line-height: 1.65;
+  color: var(--lp-soft);
+}
+
+.guide-figure {
+  @include kit.shot;
+
+  margin-block-start: 48px;
+}
+
+.guide-video {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  aspect-ratio: 16 / 9;
+  border: 1px solid var(--lp-line);
+  border-radius: var(--lp-radius-card);
+  background: var(--lp-paper);
+  box-shadow: var(--pp-elev-3);
+
+  @include kit.focus-ring;
+}
+
+.guide-caption {
+  @include kit.shot-caption;
+}
+
+@include kit.reveal;
+@include kit.rtl-headings('.guide-title');
+
+:host-context([dir='rtl']) .guide-label {
+  letter-spacing: 0;
+}
