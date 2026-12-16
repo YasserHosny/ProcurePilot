@@ -1,0 +1,283 @@
+Skip to content
+SERVICES
+AI
+PRODUCTS
+PROCESS
+CONTACT
+العربية
+START A PROJECT
+
+AI SOLUTIONS · CUSTOM SOFTWARE · AUTOMATION
+
+I
+R
+O
+N
+S
+Y
+S
+T
+E
+M
+S
+
+Powering Businesses with Intelligent Technologies.
+
+START A PROJECT
+
+We design, build and run AI solutions, custom software and automation that take on real operational work.
+
+ABOUT
+
+Iron Systems is an engineering-first software house. We build AI and custom software end to end, from the first idea to a system running in production.
+Problem first
+
+We understand the work before we choose the technology.
+
+AI where it helps
+
+We test whether a model adds value before we ship it.
+
+Built to last
+
+Clean, documented code your team can own.
+
+SERVICES
+
+What we build.
+
+Four disciplines, one engineering team. AI is one of them, built on the same software foundations as everything else we ship.
+
+AI solutions
+
+The problem:
+Hours lost reading documents, answering repeat questions and making calls on incomplete data.
+
+Assistants, document processing and predictions built on your own data, evaluated before launch and monitored after.
+
+COPILOTS
+DOCUMENT AI
+MODEL EVALUATION
+Custom software
+
+The problem:
+Off-the-shelf tools don’t fit how the operation runs, or a spreadsheet has quietly become the system.
+
+Web platforms, internal tools and APIs designed around your process, and easy to run and maintain.
+
+WEB & MOBILE APPS
+APIS
+CLOUD
+Automation
+
+The problem:
+Skilled people spend their week on repetitive, rule-based steps.
+
+Workflows that handle the routine and route exceptions to a person, with every step visible and open to override.
+
+WORKFLOWS
+HUMAN REVIEW
+ALERTS
+System integration
+
+The problem:
+Data is re-typed between ERP, CRM, accounting and spreadsheets, and the copies drift apart.
+
+Connections between the systems you already use, so data moves cleanly and stays consistent.
+
+ERP & CRM
+DATA PIPELINES
+MODERNISATION
+
+ACROSS THE STACK
+
+Backend & APIs
+Web & mobile
+Data & machine learning
+LLM integration
+Cloud & DevOps
+Quality & security
+
+AI CAPABILITIES
+
+AI that works in production.
+
+Where AI earns its place, and how we keep it dependable: evaluated against real data, with people in the loop where decisions matter.
+
+TYPICAL USES
+AI assistants
+
+Copilots inside the tools your team already uses, answering from your own data.
+
+TYPICAL USES
+Internal help desks, sales and support copilots, onboarding guides.
+
+Document intelligence
+
+Read, classify and check contracts, invoices, emails and forms.
+
+TYPICAL USES
+Invoices, contracts, forms and supplier quotations, the same engine that reads quotations in ProcurePilot.
+
+Decision support
+
+Options compared on the measures that matter, with the evidence behind each recommendation.
+
+TYPICAL USES
+Supplier selection, pricing, scheduling and resource planning.
+
+Intelligent automation
+
+Routine decisions handled automatically, exceptions passed to a person.
+
+TYPICAL USES
+Approvals, onboarding, ticket triage and back-office workflows.
+
+Predictive analytics
+
+Forecasts and scores measured against real outcomes, with uncertainty shown.
+
+TYPICAL USES
+Demand and reorder forecasts, churn and risk scoring.
+
+Knowledge search
+
+Answers from your own documents and content, with sources you can check.
+
+TYPICAL USES
+Policies, manuals, technical documentation and past project files.
+
+OUR PRODUCTS
+
+Software built for the real world.
+
+Each one starts from a real workflow and is built to be used every day.
+
+PROCUREMENT INTELLIGENCE
+ProcurePilot
+Procurement intelligence for teams that buy from multiple suppliers.
+LIVE · INVITATION-ONLY PILOT
+VIEW PRODUCT
+
+COMING NEXT
+We are building more products of our own. Each one appears here when it is ready to use.
+
+BUILT TO SOLVE.
+ENGINEERED TO SCALE.
+
+INTELLIGENT SYSTEMS. REAL BUSINESS IMPACT.
+
+PROCESS
+
+Working software at every step, with AI built in.
+
+How a project moves from the first conversation to an AI-powered system running in production.
+
+START A PROJECT
+01
+Understand
+
+We map the problem, the people involved and how success will be measured, before choosing any technology.
+
+YOU GETA shared problem brief
+
+02
+Architect
+
+We design the system, its data and its integrations, and agree a delivery plan.
+
+YOU GETArchitecture and delivery plan
+
+03
+Build
+
+Short cycles with regular demos, so you see working software early and often.
+
+YOU GETWorking software every cycle
+
+04
+Validate
+
+Automated tests and security checks, and for AI, evaluation against your real data.
+
+YOU GETEvidence that it works
+
+05
+Launch
+
+Deployed to production with monitoring in place from the first day.
+
+YOU GETA live, monitored system
+
+06
+Improve
+
+We measure real use and keep improving the system as the business grows.
+
+YOU GETContinued improvement
+
+CONTACT
+
+Tell us what you’re building.
+
+Describe the problem you want to solve. A few sentences is enough to start the conversation.
+
+PREFER TO WRITE DIRECTLY?
+
+hello@iron-sys.com
+COPY
+
+OR MESSAGE US ON WHATSAPP
+
+CHAT ON WHATSAPP
+(OPENS IN A NEW TAB)
+
+Already using ProcurePilot? Write to support@iron-sys.com
+
+NAME
+EMAIL
+COMPANY optional
+INTERESTED IN
+A new project
+AI solutions
+Custom software
+Automation
+System integration
+ProcurePilot pilot access
+Something else
+PROJECT DETAILS optional
+SEND INQUIRY
+
+Sending opens your email app with everything filled in, so you can review it before it goes.
+
+We use what you send only to reply to you. Privacy Policy
+
+Intelligence, Engineered.
+
+COMPANY
+About
+Services
+AI
+Process
+Contact
+LinkedIn
+(opens in a new tab)
+PRODUCTS
+ProcurePilot
+ProcurePilot sign in
+(opens in a new tab)
+CONTACT
+hello@iron-sys.com
+WhatsApp +20 10 5087 8238
+(opens in a new tab)
+Support
+support@iron-sys.com
+Security
+security@iron-sys.com
+LEGAL
+Privacy Policy
+Terms of Use
+Privacy
+privacy@iron-sys.com
+© 2026 Iron Systems. All rights reserved.
+AI · Software · Automation · Integration
