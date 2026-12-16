@@ -58,8 +58,13 @@
   border-radius: var(--lp-radius-card);
   background: var(--lp-card);
 
-  &:nth-child(even) .step-text {
-    order: 2;
+  // The screen always takes the wider column, on alternating sides.
+  &:nth-child(even) {
+    grid-template-columns: 7fr 5fr;
+
+    .step-text {
+      order: 2;
+    }
   }
 
   &:last-child .workflow-step-num {
@@ -101,10 +106,6 @@
 
 .step-shot-image {
   @include kit.shot-image;
-
-  &.is-whole {
-    aspect-ratio: auto;
-  }
 }
 
 .shot-caption {
@@ -163,7 +164,8 @@
 
 @media (max-width: 860px) {
   .section-head,
-  .workflow-step {
+  .workflow-step,
+  .workflow-step:nth-child(even) {
     grid-template-columns: minmax(0, 1fr);
   }
 

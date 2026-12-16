@@ -1,0 +1,24 @@
+<section class="guide-section" id="guide" aria-labelledby="guide-heading">
+  <div class="guide-container">
+    <div class="guide-head" appReveal>
+      <p class="guide-label">{{ 'landing.guide.label' | translate }}</p>
+      <h2 id="guide-heading" class="guide-title">{{ 'landing.guide.title' | translate }}</h2>
+      <p class="guide-intro">{{ 'landing.guide.intro' | translate }}</p>
+    </div>
+    <figure class="guide-figure" appReveal>
+      <video
+        class="guide-video"
+        controls
+        playsinline
+        preload="metadata"
+        [muted]="true"
+        [src]="guide().video"
+        [poster]="guide().poster"
+        [attr.width]="guide().width"
+        [attr.height]="guide().height"
+        [attr.aria-label]="'landing.guide.videoLabel' | translate"
+      ></video>
+      <figcaption class="guide-caption">{{ 'landing.guide.caption' | translate }}</figcaption>
+    </figure>
+  </div>
+</section>

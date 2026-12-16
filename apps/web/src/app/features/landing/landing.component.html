@@ -57,10 +57,10 @@
         <figure class="hero-frame">
           <div class="hero-crop">
             <img
-              [src]="heroShotSrc"
+              [src]="heroShot().src"
               [alt]="'landing.hero.visualAlt' | translate"
-              [attr.width]="heroShot.width"
-              [attr.height]="heroShot.height"
+              [attr.width]="heroShot().width"
+              [attr.height]="heroShot().height"
               class="hero-preview-image"
               fetchpriority="high"
             />
@@ -80,6 +80,8 @@
     </section>
 
     <app-landing-workflow />
+
+    <app-landing-guide />
 
     <app-landing-evidence />
 

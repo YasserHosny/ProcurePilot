@@ -5261,8 +5261,8 @@
       "requestAccess": "Request pilot access",
       "exploreScreens": "See the product screens",
       "note": "Invitation-only pilot. Free for the agreed pilot period.",
-      "visualLabel": "Compare responses · Demonstration data",
-      "visualAlt": "ProcurePilot compare screen: one supplier response with the lowest landed cost lines marked and a note that splitting the order would cost less, demonstration data",
+      "visualLabel": "Basket split · Demonstration data",
+      "visualAlt": "ProcurePilot basket split screen: the recommended allocation with the split total, the total from each supplier alone and the saving against a single supplier, above the items given to each supplier, demonstration data",
       "visualNote": "Real screens with synthetic data"
     },
     "problem": {
@@ -5286,15 +5286,22 @@
       "step2Num": "Step 02",
       "step3Num": "Step 03",
       "step4Num": "Step 04",
-      "step1Shot": "Supplier responses · Demonstration data",
+      "step1Shot": "Quotation review · Demonstration data",
       "step2Shot": "Basket split · Demonstration data",
-      "step3Shot": "Approval queue · Demonstration data",
+      "step3Shot": "Purchase request · Demonstration data",
       "step4Shot": "Savings ledger · Demonstration data",
-      "step1Alt": "Supplier responses screen: one supplier's quoted lines with quantity, unit price and total, and the next response below it, demonstration data",
-      "step2Alt": "Basket split screen: the order total from each supplier beside the split total, demonstration data",
-      "step3Alt": "Approval queue screen: a request waiting for a decision with the remaining budget shown, demonstration data",
+      "step1Alt": "Quotation review screen: a photographed supplier quote beside the details read from it, demonstration data",
+      "step2Alt": "Basket split screen: the items and the landed cost given to each of three suppliers, demonstration data",
+      "step3Alt": "Purchase request screen: the estimated total, the remaining budget and the recorded approval, demonstration data",
       "step4Alt": "Savings ledger screen: verified savings with their evidence, demonstration data",
       "fine": "Real screens with synthetic data: the companies, suppliers and prices are made up for this demonstration."
+    },
+    "guide": {
+      "label": "Guide",
+      "title": "See it step by step",
+      "intro": "Seven steps in a little over a minute, from the request for quotes to the verified saving.",
+      "videoLabel": "ProcurePilot guide video: seven steps from the request for quotes to the verified saving, demonstration data, no sound",
+      "caption": "Product guide · Demonstration data"
     },
     "gallery": {
       "title": "Five screens from the working product",
@@ -5341,8 +5348,8 @@
       "label": "Verified savings",
       "titleLead": "Calculated saving is not yet",
       "titleAccent": "verified saving.",
-      "shotCaption": "Savings ledger · Demonstration data",
-      "shotAlt": "Savings ledger screen: each saving listed with its verification status, demonstration data"
+      "shotCaption": "Saving evidence · Demonstration data",
+      "shotAlt": "Saving evidence screen: one verified saving with its baseline, the amount paid and the purchase details, demonstration data"
     },
     "control": {
       "label": "Control",

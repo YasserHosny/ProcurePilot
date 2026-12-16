@@ -4,7 +4,7 @@ import { TranslateService, provideTranslateService } from '@ngx-translate/core';
 
 import arCatalog from '../../../../../../../packages/i18n/ar.json';
 import enCatalog from '../../../../../../../packages/i18n/en.json';
-import { LANDING_SHOTS } from '../landing-shots';
+import { LANDING_PHONE_SHOT } from '../landing-shots';
 import { CONTROL_FACTS, LandingControlComponent } from './landing-control.component';
 
 describe('LandingControlComponent', () => {
@@ -61,15 +61,26 @@ describe('LandingControlComponent', () => {
     expect(pairs.map((pair) => pair[0])).toEqual(['Approval', 'Budget', 'Phone', 'Languages', 'Currencies', 'Data']);
   });
 
-  it('shows the phone screen with its size and a demonstration caption', () => {
+  it('shows the phone screen with its size and a demonstration caption on the English page', () => {
     const img = fixture.debugElement.query(By.css('.control-phone-image')).nativeElement as HTMLImageElement;
     expect(img.getAttribute('src')).toBe('/landing/general/phone-approval.jpg');
-    expect(img.getAttribute('width')).toBe(String(LANDING_SHOTS.phone.width));
-    expect(img.getAttribute('height')).toBe(String(LANDING_SHOTS.phone.height));
+    expect(img.getAttribute('width')).toBe(String(LANDING_PHONE_SHOT.width));
+    expect(img.getAttribute('height')).toBe(String(LANDING_PHONE_SHOT.height));
     expect(img.getAttribute('alt')).toContain('demonstration data');
     expect(fixture.nativeElement.querySelector('figcaption').textContent.trim()).toBe(
       'Approval on a phone · Demonstration data'
     );
+  });
+
+  it('leaves the phone screen out on the Arabic page, where no Arabic capture exists', () => {
+    expect(fixture.debugElement.query(By.css('.control-grid')).nativeElement.classList).not.toContain('is-facts-only');
+
+    translate.use('ar');
+    fixture.detectChanges();
+
+    expect(fixture.debugElement.query(By.css('.control-phone'))).toBeNull();
+    expect(fixture.debugElement.query(By.css('.control-grid')).nativeElement.classList).toContain('is-facts-only');
+    expect(fixture.debugElement.queryAll(By.css('.control-fact')).length).toBe(6);
   });
 
   it('translates the facts to Arabic', () => {

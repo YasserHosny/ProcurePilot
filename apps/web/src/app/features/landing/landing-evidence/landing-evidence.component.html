@@ -12,10 +12,10 @@
       </div>
       <figure class="evidence-shot" appReveal>
         <img
-          [src]="ledgerSrc"
+          [src]="shot().src"
           [alt]="'landing.evidence.shotAlt' | translate"
-          [attr.width]="ledger.width"
-          [attr.height]="ledger.height"
+          [attr.width]="shot().width"
+          [attr.height]="shot().height"
           class="evidence-shot-image"
           loading="lazy"
           decoding="async"

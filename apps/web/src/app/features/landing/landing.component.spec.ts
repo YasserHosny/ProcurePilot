@@ -122,13 +122,13 @@ describe('LandingComponent', () => {
     }
   });
 
-  it('shows the hero screen from the general demonstration set with its size and a caption', () => {
+  it('shows the hero screen, a real capture in the page language, with its size and a caption', () => {
     const heroImg = fixture.debugElement.query(By.css('.hero-preview-image')).nativeElement as HTMLImageElement;
-    expect(heroImg.getAttribute('src')).toBe('/landing/general/hero-compare.png');
-    expect(heroImg.getAttribute('width')).toBe(String(LANDING_SHOTS.hero.width));
-    expect(heroImg.getAttribute('height')).toBe(String(LANDING_SHOTS.hero.height));
+    expect(heroImg.getAttribute('src')).toBe('/landing/real/en/hero-split.webp');
+    expect(heroImg.getAttribute('width')).toBe(String(LANDING_SHOTS.en.hero.width));
+    expect(heroImg.getAttribute('height')).toBe(String(LANDING_SHOTS.en.hero.height));
     expect(heroImg.getAttribute('alt')).toContain('demonstration data');
-    expect(text('.hero-shot-label')).toBe('Compare responses · Demonstration data');
+    expect(text('.hero-shot-label')).toBe('Basket split · Demonstration data');
     expect(text('.hero-shot-note')).toBe('Real screens with synthetic data');
   });
 
@@ -147,9 +147,9 @@ describe('LandingComponent', () => {
       expect(step.query(By.css('.step-title')).nativeElement.textContent.trim().length).toBeGreaterThan(0);
       expect(step.query(By.css('.step-description')).nativeElement.textContent.trim().length).toBeGreaterThan(0);
 
-      const shot = LANDING_SHOTS[WORKFLOW_STEPS[i].shot];
+      const shot = LANDING_SHOTS.en[WORKFLOW_STEPS[i].shot];
       const img = step.query(By.css('.step-shot-image')).nativeElement as HTMLImageElement;
-      expect(img.getAttribute('src')).toBe(`/landing/general/${shot.file}`);
+      expect(img.getAttribute('src')).toBe(`/landing/real/en/${shot.file}`);
       expect(img.getAttribute('width')).toBe(String(shot.width));
       expect(img.getAttribute('height')).toBe(String(shot.height));
       expect(img.getAttribute('alt')?.length).toBeGreaterThan(20);
@@ -174,12 +174,35 @@ describe('LandingComponent', () => {
       expect(caption).toContain('Demonstration data');
     }
     expect(fixture.debugElement.queryAll(By.css('figure img')).length).toBe(7);
+    expect(text('.guide-caption')).toBe('Product guide · Demonstration data');
 
+    // The Arabic page has no phone screen: there is no Arabic capture of it.
     useArabic();
-    expect(captions().length).toBe(7);
+    expect(captions().length).toBe(6);
     for (const caption of captions()) {
       expect(caption).toContain('بيانات توضيحية');
     }
+    expect(fixture.debugElement.queryAll(By.css('figure img')).length).toBe(6);
+    expect(text('.guide-caption')).toBe('شرح المنتج · بيانات توضيحية');
+  });
+
+  it('places the guide video after the four steps, one recording per language, started only by the visitor', () => {
+    const sections = fixture.debugElement
+      .queryAll(By.css('main > section, main > * > section'))
+      .map((section) => section.nativeElement.id);
+    expect(sections.indexOf('guide')).toBe(sections.indexOf('how') + 1);
+    expect(text('#guide-heading')).toBe('See it step by step');
+
+    const video = (): HTMLVideoElement =>
+      fixture.debugElement.query(By.css('video.guide-video')).nativeElement as HTMLVideoElement;
+    expect(video().getAttribute('src')).toBe('/landing/guide/guide-en.mp4');
+    expect(video().getAttribute('poster')).toBe('/landing/guide/guide-en.webp');
+    expect(video().hasAttribute('autoplay')).toBeFalse();
+
+    useArabic();
+    expect(text('#guide-heading')).toBe('شاهد الخطوات');
+    expect(video().getAttribute('src')).toBe('/landing/guide/guide-ar.mp4');
+    expect(video().getAttribute('poster')).toBe('/landing/guide/guide-ar.webp');
   });
 
   it('enlarge opens the dialog on the step that was clicked, with all four screens', () => {
@@ -196,7 +219,7 @@ describe('LandingComponent', () => {
       jasmine.objectContaining({
         data: jasmine.objectContaining({
           initialIndex: 1,
-          src: '/landing/general/step-split.png',
+          src: '/landing/real/en/step-split.webp',
           caption: 'Basket split · Demonstration data',
         }),
         restoreFocus: true,
@@ -204,11 +227,11 @@ describe('LandingComponent', () => {
     );
     const data = dialogSpy.open.calls.mostRecent().args[1]?.data as { items: { src: string }[] };
     expect(data.items.map((item) => item.src)).toEqual(
-      WORKFLOW_STEPS.map((step) => `/landing/general/${LANDING_SHOTS[step.shot].file}`)
+      WORKFLOW_STEPS.map((step) => `/landing/real/en/${LANDING_SHOTS.en[step.shot].file}`)
     );
   });
 
-  it('sets verified savings apart: the accent on the second half of the heading, the ledger beside it', () => {
+  it('sets verified savings apart: the accent on the second half of the heading, the evidence screen beside it', () => {
     expect(text('#evidence-heading')).toBe('Calculated saving is not yet verified saving.');
     expect(text('.evidence-accent')).toBe('verified saving.');
     expect(text('.evidence-body')).toContain('only after someone on your team checks the evidence');
@@ -216,7 +239,7 @@ describe('LandingComponent', () => {
       'Automation prepares the comparison. A person on your team approves the purchase.'
     );
     const img = fixture.debugElement.query(By.css('.evidence-shot-image')).nativeElement as HTMLImageElement;
-    expect(img.getAttribute('src')).toBe('/landing/general/step-ledger.png');
+    expect(img.getAttribute('src')).toBe('/landing/real/en/evidence.webp');
   });
 
   it('lists the six control facts as terms with their descriptions, and the phone screen', () => {
@@ -296,7 +319,7 @@ describe('LandingComponent', () => {
     expect(copyright.nativeElement.textContent.trim()).toBe('© 2026 ProcurePilot. All rights reserved.');
   });
 
-  it('renders the Arabic copy and keeps the same screens when the language changes', () => {
+  it('renders the Arabic copy and the Arabic captures when the language changes', () => {
     useArabic();
 
     expect(component.currentLocale()).toBe('ar');
@@ -306,8 +329,10 @@ describe('LandingComponent', () => {
     expect(text('#evidence-heading')).toBe('التوفير المحتسب لا يعني أنه تم التحقق منه.');
 
     const heroImg = fixture.debugElement.query(By.css('.hero-preview-image')).nativeElement as HTMLImageElement;
-    expect(heroImg.getAttribute('src')).toBe('/landing/general/hero-compare.png');
+    expect(heroImg.getAttribute('src')).toBe('/landing/real/ar/hero-split.webp');
     expect(heroImg.getAttribute('alt')).toContain('بيانات توضيحية');
+    expect(text('.hero-shot-label')).toBe('تقسيم السلة · بيانات توضيحية');
+    expect(fixture.debugElement.query(By.css('.control-phone'))).toBeNull();
   });
 
   it('carries no em dash or en dash in its copy, alternative text or labels, in either language', () => {

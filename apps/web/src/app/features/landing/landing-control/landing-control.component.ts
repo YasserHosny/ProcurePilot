@@ -1,7 +1,7 @@
-import { ChangeDetectionStrategy, Component } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed } from '@angular/core';
 import { TranslatePipe } from '@ngx-translate/core';
 
-import { LANDING_SHOTS, landingShotSrc } from '../landing-shots';
+import { LANDING_PHONE_SHOT, injectLandingLocale } from '../landing-shots';
 import { RevealDirective } from '../reveal.directive';
 
 export interface ControlFact {
@@ -19,7 +19,10 @@ export const CONTROL_FACTS: readonly ControlFact[] = [
   { id: 'data', termKey: 'landing.control.fact6Term', bodyKey: 'landing.control.fact6Body' },
 ];
 
-/** "Control": six plain facts about who decides and what the product works with, and the phone screen. */
+/**
+ * "Control": six plain facts about who decides and what the product works with. The English page
+ * adds the phone screen; there is no Arabic capture of it, so the Arabic page shows the facts alone.
+ */
 @Component({
   selector: 'app-landing-control',
   standalone: true,
@@ -30,6 +33,8 @@ export const CONTROL_FACTS: readonly ControlFact[] = [
 })
 export class LandingControlComponent {
   readonly facts = CONTROL_FACTS;
-  readonly phone = LANDING_SHOTS.phone;
-  readonly phoneSrc = landingShotSrc('phone');
+  private readonly locale = injectLandingLocale();
+
+  readonly phone = LANDING_PHONE_SHOT;
+  readonly showPhone = computed(() => this.locale() === 'en');
 }

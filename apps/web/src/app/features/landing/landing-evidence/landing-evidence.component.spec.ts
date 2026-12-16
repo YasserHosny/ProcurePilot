@@ -39,7 +39,7 @@ describe('LandingEvidenceComponent', () => {
     expect(component).toBeTruthy();
   });
 
-  it('sets the accent on the second half of the heading and shows the ledger as demonstration data', () => {
+  it('sets the accent on the second half of the heading and shows the evidence screen as demonstration data', () => {
     const el = fixture.nativeElement as HTMLElement;
     expect(el.querySelector('#evidence-heading')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
       'Calculated saving is not yet verified saving.'
@@ -50,8 +50,22 @@ describe('LandingEvidenceComponent', () => {
     );
 
     const img = fixture.debugElement.query(By.css('.evidence-shot-image')).nativeElement as HTMLImageElement;
-    expect(img.getAttribute('src')).toBe('/landing/general/step-ledger.png');
+    expect(img.getAttribute('src')).toBe('/landing/real/en/evidence.webp');
+    expect(img.getAttribute('width')).toBe('1572');
+    expect(img.getAttribute('height')).toBe('944');
     expect(img.getAttribute('alt')).toContain('demonstration data');
-    expect(el.querySelector('.shot-caption')?.textContent?.trim()).toBe('Savings ledger · Demonstration data');
+    expect(el.querySelector('.shot-caption')?.textContent?.trim()).toBe('Saving evidence · Demonstration data');
+  });
+
+  it('shows the Arabic capture and caption when the page is in Arabic', () => {
+    translate.use('ar');
+    fixture.detectChanges();
+
+    const img = fixture.debugElement.query(By.css('.evidence-shot-image')).nativeElement as HTMLImageElement;
+    expect(img.getAttribute('src')).toBe('/landing/real/ar/evidence.webp');
+    expect(img.getAttribute('alt')).toContain('بيانات توضيحية');
+    expect((fixture.nativeElement as HTMLElement).querySelector('.shot-caption')?.textContent?.trim()).toBe(
+      'أدلة التوفير · بيانات توضيحية'
+    );
   });
 });
