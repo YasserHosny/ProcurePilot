@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Week 1 visuals and the website post (2026-12-15/16): `campaigns/2026-12-company-gulf-foundation/visual-plan.md`, `image-brief-for-agents.md` and Claude's baseline images; decisions MD-30 and MD-31; GF-01/GF-04 v2 and v3 texts (waiting for approval). WEB-01, the iron-sys.com restyle post, approved and scheduled on LinkedIn for 16 Dec 2026, 2:00 PM Cairo (`assets/drafts/website-launch-post/v6/`).
+
 - Instagram (2026-12-15): `@iron.sys` (https://www.instagram.com/iron.sys/) set up as a business account with the approved icon and minimal bio, connected to the Iron Systems Facebook page (MD-29).
 
 - Pages and cover (2026-12-15): Iron Systems Facebook page created (https://www.facebook.com/profile.php?id=61597638089712; picture and bio approved by Yasser, automatic posts hidden). New cover for LinkedIn and Facebook: options v1.6 (A, B) and v1.7 (C, D, E), Yasser chose C without "AI SOLUTIONS", centred; final v1.8 set on both pages (MD-28). Rule 5 in `CLAUDE.md`: every profile picture, cover, bio or description is shown to Yasser before it is set. Page growth plan draft `strategy/gulf-foundation-2026-12/growth-plan.md` (MD-27).
