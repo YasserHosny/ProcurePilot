@@ -8,6 +8,7 @@ on:
       - 'apps/api/**'
       - 'packages/i18n/**'
       - 'infra/docker/email-ingestion-worker.Dockerfile'
+      - 'infra/redis/client-entrypoint.sh'
       - '.github/workflows/deploy-email-ingestion-worker.yml'
   workflow_dispatch:
 
