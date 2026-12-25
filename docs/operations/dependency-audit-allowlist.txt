@@ -32,6 +32,7 @@
 | PYSEC-2026-2280 | starlette   | 0.41.3    | 1.1.0           | orchestrator/BE  | Same FastAPI-pin blocker as PYSEC-2026-1941. |
 | PYSEC-2026-249  | starlette   | 0.41.3    | 1.3.1           | orchestrator/BE  | Same FastAPI-pin blocker as PYSEC-2026-1941. |
 | PYSEC-2026-248  | starlette   | 0.41.3    | 1.3.0           | orchestrator/BE  | Same FastAPI-pin blocker as PYSEC-2026-1941. |
+| CVE-2026-137940 | pillow      | 13.0.0    | none            | owner            | Added 2026-12-26 with the owner's approval. A crafted `ImageMath` expression can crash the process. 13.0.0 is the newest release and has no fix. Not reachable here: pillow comes in only through reportlab, and neither reportlab 4.5.1 nor this repo uses `ImageMath`. **Remove this entry and upgrade pillow as soon as a fixed release ships.** |
 
 ## JavaScript (pnpm audit) — GHSA IDs, mirrored in `package.json`'s `pnpm.auditConfig.ignoreGhsas`
 
@@ -56,7 +57,7 @@ is fixed or added back here with an owner and reason.
 | GHSA-62vg-58rm-qff7        | @angular/router   | 19.2.25   | none            | FE/Agy | SSR-only DoS via unmatched empty-path outlet route matching. This app has no SSR, so it is not exposed; no fix on 19.x; added 2026-10-21. |
 | GHSA-jfgx-762w-99vr        | @angular/common   | 19.2.25   | none            | FE/Agy | XSRF token leakage via URL parsing in the HttpClient XSRF handling. Unlike the SSR-only entries this one is not SSR-specific, but this app authenticates with a bearer `Authorization` header (`auth.interceptor.ts`), configures no XSRF handling, and the API issues no XSRF cookie, so there is no token to leak; exposure is theoretical. No fix on 19.x; added 2026-10-21. |
 
-The 12 Python entries share one root-cause category: **no usable upstream fix** at the line this
+Apart from pillow, the 12 Python entries share one root-cause category: **no usable upstream fix** at the line this
 project is pinned to (FastAPI 0.115.6 / Starlette 0.41.3, python-jose 3.3.0 and its ecdsa
 dependency). None were introduced by this repo's own code. The Angular upgrade to 22 cleared all
 the JS entries; the remaining work is the same kind of upgrade on the Python side — FastAPI to a
