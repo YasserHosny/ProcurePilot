@@ -17,8 +17,13 @@ write "${REDIS_TLS_KEY_B64:-}" server.key
 write "${REDIS_ACL_B64:-}" users.acl
 unset REDIS_TLS_CA_B64 REDIS_TLS_CERT_B64 REDIS_TLS_KEY_B64 REDIS_ACL_B64
 
-grep -q '^user default off' "$dir/users.acl" || fail "the default user is not off"
-if grep -qw nopass "$dir/users.acl"; then fail "a user has no password"; fi
+# Accept only the lines make-credentials.sh writes: the default user off, and app users with a
+# password hash, one key prefix and plain command rules. Anything else (nopass in any case, a second
+# prefix, a selector) stops the start.
+app='user [a-z][a-z0-9-]* on #[0-9a-f]{64} resetchannels ~[a-z][a-z0-9_-]*:\* &[a-z][a-z0-9_-]*:\*( [+-][@a-z|]+)+'
+[ "$(grep -c '^user default' "$dir/users.acl")" = 1 ] || fail "the ACL must hold the default user once"
+grep -qx 'user default off' "$dir/users.acl" || fail "the default user is not off"
+if grep -qvxE "user default off|$app" "$dir/users.acl"; then fail "the ACL has a line we do not allow"; fi
 
 # --port 0 turns the unencrypted port off. --save "" because the container has no volume.
 exec redis-server --port 0 --tls-port "${REDIS_TLS_PORT:-6379}" --bind '*' \

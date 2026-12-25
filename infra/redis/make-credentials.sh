@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Makes the certificates, passwords and ACL of the shared Redis (ADR-030, runbook §7.2).
 #
-#   make-credentials.sh <dir> init                    # own CA and the server certificate
+#   make-credentials.sh <dir> init                    # own CA, and a server certificate for localhost
+#   make-credentials.sh <dir> server-address <host>.. # server certificate for these names or IPs too
 #   make-credentials.sh <dir> add-app <name> <prefix> # one app: its certificate, password, ACL user
 #
 # <dir> must be outside any git checkout. Values are written to files, never printed. Paste
@@ -10,7 +11,7 @@ set -euo pipefail
 umask 077
 
 die() { echo "$1" >&2; exit 1; }
-[ $# -ge 2 ] || die "usage: $0 <dir> init | add-app <name> <key-prefix>"
+[ $# -ge 2 ] || die "usage: $0 <dir> init | server-address <host>... | add-app <name> <key-prefix>"
 dir=$1 action=$2
 days=730
 
@@ -22,13 +23,28 @@ fi
 
 b64() { base64 < "$1" | tr -d '\r\n'; }
 
-issue() { # <file-name> <common-name> <serverAuth|clientAuth>
+issue() { # <file-name> <common-name> <serverAuth|clientAuth> [<subjectAltName>]
     printf '%s\n' '[req]' 'distinguished_name=dn' 'prompt=no' '[dn]' "CN=$2" \
         '[ext]' 'basicConstraints=critical,CA:FALSE' "extendedKeyUsage=critical,$3" > "$1.cnf"
+    if [ -n "${4:-}" ]; then echo "subjectAltName=$4" >> "$1.cnf"; fi
     openssl req -new -newkey rsa:3072 -nodes -config "$1.cnf" -keyout "$1.key" -out "$1.csr" 2>/dev/null
     openssl x509 -req -in "$1.csr" -CA ca.crt -CAkey ca.key -CAcreateserial -days "$days" \
         -extfile "$1.cnf" -extensions ext -out "$1.crt" 2>/dev/null
     rm -f "$1.csr" "$1.cnf"
+}
+
+issue_server() { # <host>...: clients check that the host they connect to is one of these
+    local host names="DNS:localhost"
+    for host in "$@"; do
+        if [[ $host =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ || $host =~ ^[0-9a-f]*:[0-9a-f:]+$ ]]; then
+            names+=",IP:$host"
+        elif [[ $host =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]]; then
+            names+=",DNS:$host"
+        else
+            die "not a host name or IP address: $host"
+        fi
+    done
+    issue server shared-redis serverAuth "$names"
 }
 
 write_server_env() {
@@ -49,10 +65,17 @@ init)
     openssl req -x509 -newkey rsa:3072 -nodes -config ca.cnf -days "$days" \
         -keyout ca.key -out ca.crt 2>/dev/null
     rm -f ca.cnf
-    issue server shared-redis serverAuth
+    issue_server
     echo 'user default off' > users.acl
     write_server_env
     echo "Done. Now run add-app for each app. Keep ca.key here only; no container needs it."
+    ;;
+server-address)
+    [ $# -ge 3 ] || die "usage: $0 <dir> server-address <host>..."
+    [ -e ca.key ] || die "run init first"
+    issue_server "${@:3}"
+    write_server_env
+    echo "Done. redis.env changed: update the shared-redis container. The apps' files stay valid."
     ;;
 add-app)
     [ $# -eq 4 ] || die "usage: $0 <dir> add-app <name> <key-prefix>"
@@ -68,9 +91,14 @@ add-app)
     hash=$(printf '%s' "$password" | openssl dgst -sha256 -r | cut -d' ' -f1)
     # No admin or dangerous commands, no way to list other apps' keys, and Lua only through
     # EVALSHA, which RQ needs; EVAL and SCRIPT DEBUG stay refused.
+    extra=
+    if [ "$prefix" = rq: ]; then
+        # RQ reads the Redis version and, from 6.2 on, takes jobs with BLMOVE, which survives a worker
+        # crash. Without the version it falls back to BLPOP, which can lose the job.
+        extra=' +info|server'
+    fi
     echo "user $name on #$hash resetchannels ~$prefix* &$prefix* +@all -@admin -@dangerous" \
-        "-@scripting -scan -randomkey -dbsize +evalsha +script|load +script|exists +info" \
-        "+client|list" >> users.acl
+        "-@scripting -scan -randomkey -dbsize +evalsha +script|load +script|exists$extra" >> users.acl
     {
         echo "REDIS_URL=rediss://$name:$password@<redis-host>:6379/0"
         echo "REDIS_TLS_CA_B64=$(b64 ca.crt)"

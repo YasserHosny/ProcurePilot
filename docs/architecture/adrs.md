@@ -915,11 +915,15 @@
 - **Decision:** (c). An image of our own (`infra/docker/redis.Dockerfile`) that
   - speaks TLS only and asks every client for a certificate signed by our own CA;
   - gives each app its own ACL user and password, limited to its own key prefix, without admin or
-    dangerous commands and without `EVAL` or `SCRIPT DEBUG`;
+    dangerous commands and without `EVAL` or `SCRIPT DEBUG`. One exception: the RQ app may run
+    `INFO server`, because RQ picks its crash-safe way of taking jobs by the Redis version;
+  - has a certificate that names its hosts, which every client checks before it logs in;
   - refuses to start if a certificate or the ACL is missing, or if a user has no password.
 - **Consequences:**
   - The port stays visible on the internet, but a client without our certificate gets no answer.
-  - The owner looks after the certificates (two years) and Redis updates.
+  - The owner looks after the certificates (two years, and again when the address changes) and Redis
+    updates.
+  - Replacing the container drops its jobs, so it follows runbook §7.2.1.
   - RQ always uses the prefix `rq:`, so two apps that both use RQ cannot be kept apart in one Redis.
     A second RQ app needs a second Redis container.
   - CI starts the image and checks these rules, and fails a change that exposes Redis

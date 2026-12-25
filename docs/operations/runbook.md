@@ -219,21 +219,30 @@ infra/redis/make-credentials.sh ~/shared-redis add-app procurepilot rq:
    is on `main`), then set the `shared-redis` container to
    `ghcr.io/<owner>/procurepilot-shared-redis:<commit-sha>`, with no start command.
 2. Replace all of that container's variables with the four in `~/shared-redis/redis.env`. This also
-   drops `SKIP_DROP_PRIVS`: the image does not run as root.
-3. Give the container one Anycast endpoint: port 6379, **TCP only**.
-4. The backend and the three workers need images that start through
-   `infra/redis/client-entrypoint.sh`. Merge that change only after steps 1 to 3, because it deploys
-   all four. Then put the four variables of `~/shared-redis/procurepilot.env` on the backend and on
-   the extraction, optimiser and email-ingestion workers. In `REDIS_URL`, replace `<redis-host>` with
-   `localhost` for the workers (same app) and with the endpoint's address for the backend.
-5. Run the checks in §9.1.
+   drops `SKIP_DROP_PRIVS`: the image does not run as root. Deploy the workers app.
+3. Give the container one Anycast endpoint: port 6379, **TCP only**, and note its address.
+4. Clients refuse a server whose certificate does not name the host they connect to. `init` covers
+   `localhost`; add the endpoint's address, then replace the container's variables with the new
+   `redis.env` and deploy again:
+
+   ```
+   infra/redis/make-credentials.sh ~/shared-redis server-address <endpoint-address>
+   ```
+
+   Never write the address in this public repository. If it ever changes, repeat this step.
+5. The backend and the three workers need images that start through
+   `infra/redis/client-entrypoint.sh`. Merge that change only now, because it deploys all four. Then
+   put the four variables of `~/shared-redis/procurepilot.env` on the backend and on the extraction,
+   optimiser and email-ingestion workers. In `REDIS_URL`, replace `<redis-host>` with `localhost` for
+   the workers (same app) and with the endpoint's address for the backend.
+6. Run the checks in §9.1, then look for jobs left over from before the change (§7.2.1, steps 4 to 6).
 
 Keep `~/shared-redis` private and backed up. `ca.key` never goes to bunny.net.
 
-**Another app.** Run `add-app <name> <prefix>:`, update `shared-redis` from the new `redis.env`, and
-give the app its own `.env` file; it needs `infra/redis/client-entrypoint.sh` or its own way to load
-the certificate files. It can only use keys that start with its prefix. RQ's prefix is always `rq:`, so
-a second app that uses RQ needs a Redis container of its own.
+**Another app.** Run `add-app <name> <prefix>:`, update `shared-redis` from the new `redis.env` as in
+§7.2.1, and give the app its own `.env` file; it needs `infra/redis/client-entrypoint.sh` or its own
+way to load the certificate files and check the host name. It can only use keys that start with its
+prefix. RQ's prefix is always `rq:`, so a second app that uses RQ needs a Redis container of its own.
 
 **If a password or certificate leaks:** start over with a new directory and replace the variables
 everywhere; the old certificates stop working because the CA is new. Do the same before the
@@ -242,9 +251,60 @@ certificates expire, two years after `init`.
 **If Redis is unreachable:**
 1. A `shared-redis: ... refusing to start` line in its log names the missing variable.
 2. `certificate` errors in a client's log: its three `REDIS_TLS_*_B64` variables are missing or come
-   from another `init`.
+   from another `init`. `Hostname mismatch` or `IP address mismatch`: repeat step 4.
 3. `WRONGPASS` or `NOPERM`: the client has an old password, or uses a key or command it may not.
 4. Do not work around it by opening an unprotected port.
+
+#### 7.2.1 Replacing Redis Without Losing Jobs
+
+Redis keeps the queues in memory only. Every new image, `redis.env` or deploy of the workers app
+replaces the container and **drops the jobs in it**, and so does `add-app`. A dropped extraction job
+stays `queued` in the database: its quotation shows as extracting, and both the retry button and
+`requeue_extraction` refuse it. So:
+
+1. Pick a quiet moment and stop the production app in bunny.net, so nobody can start a job. The email
+   worker may still add one, which step 5 finds.
+2. In the Supabase SQL editor, repeat this until both counts are 0. If a count does not fall, that
+   job is already lost or its worker is down; go on, and step 4 finds it:
+
+   ```sql
+   select 'extraction' as queue, count(*) from extraction_job where status in ('queued', 'running')
+   union all
+   select 'basket split', count(*) from basket_split_job where status in ('queued', 'running');
+   ```
+
+3. Note the time, replace Redis and wait until the worker logs show `Listening on`. Then start the
+   production app again.
+4. Look for extraction jobs that were lost. Put the time from step 3 in place of `<time>`, for example
+   `2027-01-15 21:30+02`:
+
+   ```sql
+   select id, quotation_id, tenant_id, status, created_at
+   from extraction_job
+   where status in ('queued', 'running') and created_at < '<time>';
+   ```
+
+5. No rows: done. Otherwise mark exactly those as failed. This prints the quotation ids:
+
+   ```sql
+   begin;
+   set local role service_role;
+   with lost as (
+     update extraction_job
+     set status = 'failed', completed_at = now(),
+         error = '{"code": "extraction_failed", "message": "Lost when Redis was replaced."}'
+     where status in ('queued', 'running') and created_at < '<time>'
+     returning quotation_id
+   )
+   update quotation set status = 'refused'
+   where id in (select quotation_id from lost) and status = 'extracting'
+   returning id, tenant_id;
+   commit;
+   ```
+
+6. Queue them again with `requeue_extraction --quotation-id <uuid>`, first with `--dry-run` (§3.7).
+
+Basket splits need no repair: a lost one times out by itself and can be started again.
 
 ### 7.3 Extraction Worker Environment Variables
 

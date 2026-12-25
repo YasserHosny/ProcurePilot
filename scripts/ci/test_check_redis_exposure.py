@@ -1,8 +1,14 @@
-"""Stdlib-only tests for the Redis exposure check (ADR-030)."""
+"""Tests for the Redis exposure check (ADR-030). Needs PyYAML, like the check itself."""
 
+import subprocess
 import unittest
+from unittest import mock
 
 import check_redis_exposure as check
+
+
+def compose(ports: str) -> str:
+    return f"services:\n  redis:\n    image: redis\n    ports:\n{ports}"
 
 
 class CheckRedisExposureTests(unittest.TestCase):
@@ -19,12 +25,39 @@ class CheckRedisExposureTests(unittest.TestCase):
             self.assertEqual(check.problems("docs/x.md", f"REDIS_URL={url}"), [], url)
 
     def test_a_data_port_published_on_every_interface_fails(self) -> None:
-        for entry in ('- "6379:6379"', "- 6379:6379", '- "0.0.0.0:6379:6379/tcp"', "- '5432:5432'"):
-            self.assertTrue(check.problems("docker-compose.yml", f"      {entry}"), entry)
+        for ports in (
+            '      - "6379:6379"',
+            "      - 6379:6379",
+            '      - "6379"',
+            "      - 6379",
+            '      - "0.0.0.0:6379:6379/tcp"',
+            '      - "${REDIS_PORT:-6379}:6379"',
+            '      - "6370-6380:6370-6380"',
+            "      - '5432:5432'",
+            '      - target: 6379\n        published: "6379"',
+            "      - target: 6379\n        host_ip: 0.0.0.0",
+        ):
+            for name in ("docker-compose.yml", "infra/compose.prod.yaml"):
+                self.assertTrue(check.problems(name, compose(ports)), ports)
 
     def test_loopback_and_web_ports_pass(self) -> None:
-        for entry in ('- "127.0.0.1:6379:6379"', '- "8000:8000"', '- "4200:80"'):
-            self.assertEqual(check.problems("docker-compose.yml", f"      {entry}"), [], entry)
+        for ports in (
+            '      - "127.0.0.1:6379:6379"',
+            '      - "127.0.0.1:${REDIS_PORT:-6379}:6379"',
+            '      - "[::1]:6379:6379"',
+            '      - target: 6379\n        published: "6379"\n        host_ip: 127.0.0.1',
+            '      - "8000:8000"',
+            '      - "4200:80"',
+            '      - "6379:8000"',
+        ):
+            self.assertEqual(check.problems("docker-compose.yml", compose(ports)), [], ports)
+
+    def test_file_names_are_read_as_utf8_on_every_system(self) -> None:
+        listed = "docs/عرض.md\0docs/x.md\0".encode()
+        done = subprocess.CompletedProcess([], 0, stdout=listed)
+        with mock.patch.object(check.subprocess, "run", return_value=done) as run:
+            self.assertEqual(check.tracked_files()[:2], ["docs/عرض.md", "docs/x.md"])
+        self.assertNotIn("text", run.call_args.kwargs)
 
     def test_a_public_address_fails(self) -> None:
         self.assertTrue(check.problems("docs/x.md", "the Anycast IP (e.g. `8.8.8.8`)"))

@@ -154,10 +154,13 @@ jobs:
             /*
             !/docs/gtm/video/
           sparse-checkout-cone-mode: false
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
       - name: Nothing in the repository exposes Redis
         run: |
-          python3 -m unittest discover -s scripts/ci -p 'test_check_redis_exposure.py' -v
-          python3 scripts/ci/check_redis_exposure.py
+          uv run --no-project --with pyyaml==6.0.3 python -m unittest discover -s scripts/ci -p 'test_check_redis_exposure.py' -v
+          uv run --no-project --with pyyaml==6.0.3 python scripts/ci/check_redis_exposure.py
 
   redis-access:
     name: Shared Redis access control

@@ -18,7 +18,14 @@ import time
 from pathlib import Path
 
 from redis import Redis
-from redis.exceptions import RedisError
+from redis.exceptions import (
+    AuthenticationError,
+    NoPermissionError,
+    RedisError,
+)
+from redis.exceptions import (
+    ConnectionError as RedisConnectionError,
+)
 from rq import Queue, Worker
 
 HERE = Path(__file__).resolve().parent
@@ -34,11 +41,14 @@ def check(label: str, ok: bool, detail: object = "") -> None:
         failures.append(label)
 
 
-def refused(label: str, call) -> None:
+def expect(label: str, error: type[Exception], call) -> None:
+    """The call must fail with this very error; any other failure proves nothing."""
     try:
         result = call()
-    except (RedisError, OSError):
+    except error:
         check(label, True)
+    except (RedisError, OSError) as exc:
+        check(label, False, f"failed with {type(exc).__name__}: {exc}")
     else:
         check(label, False, f"was allowed: {result!r}")
 
@@ -55,9 +65,9 @@ def read_env(path: Path) -> dict[str, str]:
     return dict(line.split("=", 1) for line in path.read_text().splitlines())
 
 
-def client_url(env: dict[str, str]) -> str:
+def client_url(env: dict[str, str], host: str = "localhost") -> str:
     """REDIS_URL exactly as the real client entrypoint hands it to the app."""
-    env = env | {"REDIS_URL": env["REDIS_URL"].replace("<redis-host>:6379", f"localhost:{PORT}")}
+    env = env | {"REDIS_URL": env["REDIS_URL"].replace("<redis-host>:6379", f"{host}:{PORT}")}
     command = ["sh", str(HERE / "client-entrypoint.sh"), "printenv", "REDIS_URL"]
     out = subprocess.run(command, env=os.environ | env, check=True, capture_output=True, text=True)
     return out.stdout.strip()
@@ -71,6 +81,15 @@ def start(env_file: Path) -> None:
         check=True,
         stdout=subprocess.DEVNULL,
     )
+
+
+def wait_for(client: Redis) -> bool:
+    for _ in range(50):
+        try:
+            return client.ping()
+        except (RedisError, OSError):
+            time.sleep(0.2)
+    return False
 
 
 def refuses_to_start(label: str, env: dict[str, str], directory: Path) -> None:
@@ -100,36 +119,45 @@ def main() -> None:
     for key in server_env:
         broken = {name: value for name, value in server_env.items() if name != key}
         refuses_to_start(f"does not start without {key}", broken, directory)
-    open_acl = base64.b64encode(b"user default on nopass ~* &* +@all\n").decode()
-    refuses_to_start(
-        "does not start with an open default user",
-        server_env | {"REDIS_ACL_B64": open_acl},
-        directory,
-    )
+    good_acl = (directory / "users.acl").read_text()
+    hashed = "#" + "0" * 64
+    for label, acl in {
+        "an open default user": "user default on nopass ~* &* +@all\n",
+        "no line for the default user": good_acl.replace("user default off\n", ""),
+        "a second line for the default user": good_acl + f"user default on {hashed} ~* &* +@all\n",
+        "a user without a password": good_acl + "user demo on nopass ~demo:* +get\n",
+        "NOPASS in capitals": good_acl + "user demo on NOPASS ~demo:* +get\n",
+        "a password in plain text": good_acl + "user demo on >secret ~demo:* +get\n",
+        "a user for every key": good_acl + f"user demo on {hashed} resetchannels ~* &* +@all\n",
+        "nopass behind valid rules": good_acl
+        + f"user demo on {hashed} resetchannels ~demo:* &demo:* +@all NoPass\n",
+    }.items():
+        encoded = base64.b64encode(acl.encode()).decode()
+        refuses_to_start(
+            f"does not start with {label}", server_env | {"REDIS_ACL_B64": encoded}, directory
+        )
 
     start(directory / "redis.env")
     app = Redis.from_url(client_url(app_env))
     other = Redis.from_url(client_url(read_env(directory / "otherapp.env")))
-    for _ in range(50):
-        try:
-            app.ping()
-            break
-        except (RedisError, OSError):
-            time.sleep(0.2)
-    check("the app gets in with its certificate and password", app.ping())
+    check("the app gets in with its certificate and password", wait_for(app))
+    by_address = Redis.from_url(client_url(app_env, "127.0.0.1"))
+    expect("a server certificate for another host", RedisConnectionError, by_address.ping)
 
     ca, cert, key = (str(directory / name) for name in ("ca.crt", "otherapp.crt", "otherapp.key"))
     secret = app_env["REDIS_URL"].split(":")[2].split("@")[0]
     tls = {"host": "localhost", "port": PORT, "ssl": True, "ssl_ca_certs": ca}
     known = tls | {"ssl_certfile": cert, "ssl_keyfile": key}
-    refused("no TLS", lambda: Redis(host="localhost", port=PORT).ping())
-    refused(
+    expect("no TLS", RedisConnectionError, lambda: Redis(host="localhost", port=PORT).ping())
+    expect(
         "password but no certificate",
+        RedisConnectionError,
         lambda: Redis(**tls, username="procurepilot", password=secret).ping(),
     )
-    refused("certificate but no password", lambda: Redis(**known).ping())
-    refused(
+    expect("certificate but no password", AuthenticationError, lambda: Redis(**known).ping())
+    expect(
         "certificate and a wrong password",
+        AuthenticationError,
         lambda: Redis(**known, username="procurepilot", password="wrong").ping(),
     )
     make(directory / "stranger", "init")
@@ -138,8 +166,9 @@ def main() -> None:
         "ssl_certfile": str(directory / "stranger/procurepilot.crt"),
         "ssl_keyfile": str(directory / "stranger/procurepilot.key"),
     }
-    refused(
+    expect(
         "a certificate from another CA",
+        RedisConnectionError,
         lambda: Redis(**forged, username="procurepilot", password=secret).ping(),
     )
 
@@ -156,15 +185,18 @@ def main() -> None:
     check("worker liveness can be read", isinstance(Worker.all(connection=app), list))
 
     for command in (
-        ("CONFIG", "SET", "dir", "/tmp"),
-        ("SLAVEOF", "example.invalid", "6379"),
-        ("REPLICAOF", "example.invalid", "6379"),
+        ("CONFIG", "GET", "maxmemory"),
+        ("CONFIG", "SET", "maxmemory", "0"),
+        ("SLAVEOF", "NO", "ONE"),
+        ("REPLICAOF", "NO", "ONE"),
         ("MODULE", "LIST"),
         ("SCRIPT", "DEBUG", "YES"),
         ("EVAL", "return 1", "0"),
         ("FUNCTION", "LIST"),
         ("ACL", "LIST"),
-        ("DEBUG", "SLEEP", "0"),
+        ("CLIENT", "LIST"),
+        ("INFO",),
+        ("INFO", "clients"),
         ("SAVE",),
         ("MONITOR",),
         ("KEYS", "*"),
@@ -173,14 +205,33 @@ def main() -> None:
         ("SHUTDOWN", "NOSAVE"),
         ("SET", "other:x", "1"),
     ):
-        refused(f"app may not run {' '.join(command)}", lambda c=command: app.execute_command(*c))
+        expect(
+            f"app may not run {' '.join(command)}",
+            NoPermissionError,
+            lambda c=command: app.execute_command(*c),
+        )
     check("another app can use its own keys", other.set("other:x", "1"))
-    refused(
+    check("RQ takes jobs the crash-safe way", queue.get_redis_server_version() >= (6, 2, 0))
+    expect("another app may not run INFO server", NoPermissionError, lambda: other.info("server"))
+    expect(
         "another app may not queue a job for our workers",
+        NoPermissionError,
         lambda: other.lpush("rq:queue:quotation-extraction", "x"),
     )
-    refused("another app may not read our keys", lambda: other.hgetall(job.key))
-    refused("another app may not signal our workers", lambda: other.publish("rq:pubsub:x", "stop"))
+    expect("another app may not read our keys", NoPermissionError, lambda: other.hgetall(job.key))
+    expect(
+        "another app may not signal our workers",
+        NoPermissionError,
+        lambda: other.publish("rq:pubsub:x", "stop"),
+    )
+
+    for client in (app, other):
+        check("the client still works after the refusals", client.ping())
+
+    make(directory, "server-address", "127.0.0.1")
+    start(directory / "redis.env")
+    check("server-address makes that address valid", wait_for(by_address))
+    check("localhost stays valid", wait_for(app))
 
     logs = subprocess.run(["docker", "logs", NAME], capture_output=True, text=True, check=False)
     check("no password in the server log", secret not in logs.stdout + logs.stderr)
