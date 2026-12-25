@@ -197,24 +197,114 @@ workflow or bunny.net container yet.
 
 Containers within the same app share a network namespace (communicate via `localhost`).
 Containers in **different** apps do not share a namespace — the backend API connects to the
-workers app's Redis via **bunny.net Anycast IP** (e.g. `109.224.230.150:6379`), not `localhost`.
+workers app's Redis via its **bunny.net Anycast endpoint**, not `localhost`. Never write that address
+in this public repository.
 
-### 7.2 Cross-App Redis Networking
+### 7.2 Shared Redis
 
-The backend API enqueues extraction jobs to Redis. Redis lives in the workers app. The
-`REDIS_URL` on the backend container must point to the workers app's Anycast IP, not
-`localhost` or a DNS hostname:
+Redis holds the RQ queues. RQ runs whatever function name it reads there, so anyone who can write to
+Redis can run code in the workers. `shared-redis` therefore lets in only clients that hold one of our
+certificates **and** an app password (ADR-030). Do not deploy the workers app or give Redis an endpoint
+before the steps below are done.
+
+**Set up (owner, once).** On your own computer, in Git Bash or any shell with `openssl`, choose a
+directory outside every git checkout:
 
 ```
-REDIS_URL=redis://109.224.230.150:6379/0
+infra/redis/make-credentials.sh ~/shared-redis init
+infra/redis/make-credentials.sh ~/shared-redis add-app procurepilot rq:
 ```
 
-If Redis is unreachable from the backend:
-1. Confirm the workers app is running and the `shared-redis` container is healthy.
-2. Verify the Anycast IP hasn't changed (check the workers app's endpoint in the bunny.net
-   dashboard).
-3. Check that the Redis container's port (6379) is configured as a public endpoint on the
-   workers app.
+1. Run the **Publish Shared Redis Image** workflow by hand (GitHub offers the button once the workflow
+   is on `main`), then set the `shared-redis` container to
+   `ghcr.io/<owner>/procurepilot-shared-redis:<commit-sha>`, with no start command.
+2. Replace all of that container's variables with the four in `~/shared-redis/redis.env`. This also
+   drops `SKIP_DROP_PRIVS`: the image does not run as root. Deploy the workers app.
+3. Give the container one Anycast endpoint: port 6379, **TCP only**, and note its address.
+4. Clients refuse a server whose certificate does not name the host they connect to. `init` covers
+   `localhost`; add the endpoint's address, then replace the container's variables with the new
+   `redis.env` and deploy again:
+
+   ```
+   infra/redis/make-credentials.sh ~/shared-redis server-address <endpoint-address>
+   ```
+
+   Never write the address in this public repository. If it ever changes, repeat this step.
+5. The backend and the three workers need images that start through
+   `infra/redis/client-entrypoint.sh`. Merge that change only now, because it deploys all four. Then
+   put the four variables of `~/shared-redis/procurepilot.env` on the backend and on the extraction,
+   optimiser and email-ingestion workers. In `REDIS_URL`, replace `<redis-host>` with `localhost` for
+   the workers (same app) and with the endpoint's address for the backend.
+6. Run the checks in §9.1, then look for jobs left over from before the change (§7.2.1, steps 4 to 6).
+
+Keep `~/shared-redis` private and backed up. `ca.key` never goes to bunny.net.
+
+**Another app.** Run `add-app <name> <prefix>:`, update `shared-redis` from the new `redis.env` as in
+§7.2.1, and give the app its own `.env` file; it needs `infra/redis/client-entrypoint.sh` or its own
+way to load the certificate files and check the host name. It can only use keys that start with its
+prefix. RQ's prefix is always `rq:`, so a second app that uses RQ needs a Redis container of its own.
+
+**If a password or certificate leaks:** start over with a new directory and replace the variables
+everywhere; the old certificates stop working because the CA is new. Do the same before the
+certificates expire, two years after `init`.
+
+**If Redis is unreachable:**
+1. A `shared-redis: ... refusing to start` line in its log names the missing variable.
+2. `certificate` errors in a client's log: its three `REDIS_TLS_*_B64` variables are missing or come
+   from another `init`. `Hostname mismatch` or `IP address mismatch`: repeat step 4.
+3. `WRONGPASS` or `NOPERM`: the client has an old password, or uses a key or command it may not.
+4. Do not work around it by opening an unprotected port.
+
+#### 7.2.1 Replacing Redis Without Losing Jobs
+
+Redis keeps the queues in memory only. Every new image, `redis.env` or deploy of the workers app
+replaces the container and **drops the jobs in it**, and so does `add-app`. A dropped extraction job
+stays `queued` in the database: its quotation shows as extracting, and both the retry button and
+`requeue_extraction` refuse it. So:
+
+1. Pick a quiet moment and stop the production app in bunny.net, so nobody can start a job. The email
+   worker may still add one, which step 5 finds.
+2. In the Supabase SQL editor, repeat this until both counts are 0. If a count does not fall, that
+   job is already lost or its worker is down; go on, and step 4 finds it:
+
+   ```sql
+   select 'extraction' as queue, count(*) from extraction_job where status in ('queued', 'running')
+   union all
+   select 'basket split', count(*) from basket_split_job where status in ('queued', 'running');
+   ```
+
+3. Note the time, replace Redis and wait until the worker logs show `Listening on`. Then start the
+   production app again.
+4. Look for extraction jobs that were lost. Put the time from step 3 in place of `<time>`, for example
+   `2027-01-15 21:30+02`:
+
+   ```sql
+   select id, quotation_id, tenant_id, status, created_at
+   from extraction_job
+   where status in ('queued', 'running') and created_at < '<time>';
+   ```
+
+5. No rows: done. Otherwise mark exactly those as failed. This prints the quotation ids:
+
+   ```sql
+   begin;
+   set local role service_role;
+   with lost as (
+     update extraction_job
+     set status = 'failed', completed_at = now(),
+         error = '{"code": "extraction_failed", "message": "Lost when Redis was replaced."}'
+     where status in ('queued', 'running') and created_at < '<time>'
+     returning quotation_id
+   )
+   update quotation set status = 'refused'
+   where id in (select quotation_id from lost) and status = 'extracting'
+   returning id, tenant_id;
+   commit;
+   ```
+
+6. Queue them again with `requeue_extraction --quotation-id <uuid>`, first with `--dry-run` (§3.7).
+
+Basket splits need no repair: a lost one times out by itself and can be started again.
 
 ### 7.3 Extraction Worker Environment Variables
 
@@ -226,7 +316,8 @@ must be configured on the `procurepilot-extraction-worker` container in the work
 | `SUPABASE_URL` | Supabase project URL |
 | `SUPABASE_SERVICE_ROLE_KEY` | Service-role key for storage and DB writes |
 | `DATABASE_URL` | Direct Postgres connection string |
-| `REDIS_URL` | `redis://localhost:6379/0` (same app as Redis) |
+| `REDIS_URL` | `rediss://procurepilot:<password>@localhost:6379/0` (same app as Redis, §7.2) |
+| `REDIS_TLS_CA_B64`, `REDIS_TLS_CERT_B64`, `REDIS_TLS_KEY_B64` | Client certificate for Redis (§7.2) |
 | `EXTRACTION_PROVIDER_MODE` | `stub`, `bedrock`, or `azure_di` |
 | `EXTRACTION_CONFIDENCE_THRESHOLD` | Default `0.85` |
 | `AWS_ACCESS_KEY_ID` | For Bedrock provider |
@@ -236,8 +327,8 @@ must be configured on the `procurepilot-extraction-worker` container in the work
 | `AZURE_DI_KEY` | For Azure Document Intelligence |
 | `LOG_LEVEL` | `debug`, `info` (default), `warning`, `error`, `critical` |
 
-The worker's `REDIS_URL` is `localhost` because Redis is in the same workers app. The
-backend's `REDIS_URL` is the Anycast IP because Redis is in a different app.
+The worker's `REDIS_URL` uses `localhost` because Redis is in the same workers app. The
+backend's uses the Anycast address because Redis is in a different app.
 
 ### 7.4 Extraction Provider Mode Switching
 
@@ -311,7 +402,7 @@ RQ consumer on the `basket-split` queue. If it is not running, `basket_split_job
 | Variable | Required | Value |
 |---|---|---|
 | `DATABASE_URL` | yes | Supabase pooler connection string (the worker disables prepared statements itself) |
-| `REDIS_URL` | yes | `redis://localhost:6379/0` (same workers app as `shared-redis`); must be the **same** Redis the backend's `REDIS_URL` points at |
+| `REDIS_URL` and the three `REDIS_TLS_*_B64` | yes | From §7.2, with `localhost` (same workers app as `shared-redis`); must be the **same** Redis the backend's `REDIS_URL` points at |
 | `BASKET_SPLIT_QUEUE_NAME` | yes | `basket-split` (must equal the backend's value) |
 
 No other variables are read (`services/optimiser/.../settings.py`). Then **Save Changes** at the
@@ -353,7 +444,7 @@ API setting is present. Copy them from the backend container:
 | `API_HOST`, `API_PORT`, `API_ENV`, `API_LOG_LEVEL`, `API_CORS_ORIGINS` | yes | Same values as the backend; required by `Settings` |
 | `WEB_API_BASE_URL`, `WEB_DEFAULT_LOCALE` | yes | Same as the backend |
 | `PLATFORM_INVITATION_TTL_DAYS`, `MEMBER_INVITATION_TTL_DAYS`, `RATE_LIMIT_AUTH` | yes | Same as the backend; required by `Settings` |
-| `REDIS_URL` | yes in practice | `redis://localhost:6379/0` (same workers app as `shared-redis`). Defaults to that value; extraction is enqueued here, so it must be the Redis the extraction worker consumes |
+| `REDIS_URL` and the three `REDIS_TLS_*_B64` | yes in practice | From §7.2, with `localhost` (same workers app as `shared-redis`). The default has no TLS and is refused; extraction is enqueued here, so it must be the Redis the extraction worker consumes |
 | `EXTRACTION_QUEUE_NAME` | if changed | Must equal the extraction worker's queue name |
 | `INGESTION_RAW_BUCKET` | if changed | Storage bucket for raw emails (default in `config.py`) |
 
@@ -640,11 +731,41 @@ Log level is controlled by the `LOG_LEVEL` env var on the worker container (defa
 - [ ] GHCR images pushed with `latest` tag.
 - [ ] Bunny production app containers updated and healthy.
 - [ ] Bunny workers app containers updated and healthy.
-- [ ] Redis reachable from backend via Anycast IP.
+- [ ] Backend and workers reach Redis over TLS (§7.2).
+- [ ] Security checklist passed (§9.1).
 - [ ] Extraction worker `EXTRACTION_PROVIDER_MODE` set correctly (not `stub` in production).
 - [ ] RLS enabled on all tables.
 - [ ] Smoke test: onboard → upload → extract → compare → record saving.
 - [ ] Verify extraction provenance shows the expected AI provider (not `stub-provider-v1`).
+
+### 9.1 Security Checklist
+
+Go through it before every deploy that adds or changes a container, endpoint or key, and once a month.
+CI covers what is in the repository; the dashboard settings can only be checked by hand.
+
+**Endpoints (bunny.net, every app)**
+- [ ] Only web containers have an endpoint. The one exception is `shared-redis`, set up as in §7.2.
+- [ ] No database, cache, queue or admin port is open. If one must be, it needs TLS and a login first.
+- [ ] No endpoint has UDP on unless the service needs it.
+
+**Redis**
+- [ ] From a computer without the certificate, `redis-cli -h <address> ping` and
+      `redis-cli --tls --insecure -h <address> ping` both fail.
+- [ ] `shared-redis` runs our image, not the stock `redis` one.
+- [ ] Each app has its own user, and apps no longer in use are removed.
+
+**Keys**
+- [ ] Each container holds only the keys it uses.
+- [ ] No password, key or server address is in the repository, a ticket or a chat.
+- [ ] Keys that were ever exposed have been changed at the provider, not only in bunny.net.
+
+**Watching**
+- [ ] CPU and cost of every app look normal. A jump nobody caused is a reason to stop the app and read
+      its logs the same day.
+- [ ] Images and packages have no known serious hole (CI "Dependency audit").
+
+**If you suspect a break-in:** stop the app, remove the endpoint, save the logs (bunny.net keeps only a
+few days), change every key the app held, and only then deploy again.
 
 ## 10. GHCR Package Visibility
 

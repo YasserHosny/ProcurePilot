@@ -155,7 +155,7 @@
   more ops overhead.
 - **Decision:** Separate bunny.net app (`procurepilot-workers`) with the extraction worker and
   Redis in a shared network namespace. The production app's backend connects to Redis via the
-  workers app's Anycast IP.
+  workers app's Anycast IP. *ADR-030 adds how Redis is protected there.*
 - **Consequences:**
   - Worker deployments do not restart the API or frontend.
   - Cross-app communication uses bunny.net Anycast IPs, not DNS names.
@@ -902,3 +902,29 @@
   and the supplier dispute alert, all count this set (`offers/delivery_scoring.py`): a delivery is
   disputed once if its outcome, or one recorded on any of its order's lines, is `disputed`, so the
   dispute rate can't pass 100%. Scorecard rule `supplier-scorecard-v1.1`.
+
+## ADR-030 — Shared Redis Accepts Only Known Clients over TLS
+
+- **Status:** Proposed
+- **Context:** Several apps need one Redis, and bunny.net offers only public endpoints between apps
+  (ADR-011), so Redis is reachable from the internet. RQ runs the function name it reads from Redis,
+  so whoever can write there can also run code in the workers.
+- **Options considered:** (a) Redis private inside one app: safest, but no other app can use it.
+  (b) A managed Redis: least upkeep, but a new vendor holds the data. (c) Our own Redis on
+  bunny.net that only known clients can reach.
+- **Decision:** (c). An image of our own (`infra/docker/redis.Dockerfile`) that
+  - speaks TLS only and asks every client for a certificate signed by our own CA;
+  - gives each app its own ACL user and password, limited to its own key prefix, without admin or
+    dangerous commands and without `EVAL` or `SCRIPT DEBUG`. One exception: the RQ app may run
+    `INFO server`, because RQ picks its crash-safe way of taking jobs by the Redis version;
+  - has a certificate that names its hosts, which every client checks before it logs in;
+  - refuses to start if a certificate or the ACL is missing, or if a user has no password.
+- **Consequences:**
+  - The port stays visible on the internet, but a client without our certificate gets no answer.
+  - The owner looks after the certificates (two years, and again when the address changes) and Redis
+    updates.
+  - Replacing the container drops its jobs, so it follows runbook §7.2.1.
+  - RQ always uses the prefix `rq:`, so two apps that both use RQ cannot be kept apart in one Redis.
+    A second RQ app needs a second Redis container.
+  - CI starts the image and checks these rules, and fails a change that exposes Redis
+    (`scripts/ci/check_redis_exposure.py`).

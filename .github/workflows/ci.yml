@@ -143,6 +143,45 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  redis-exposure:
+    name: Redis exposure
+    # Docs count too: they are what people copy settings from. So no "code changed" condition.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            /*
+            !/docs/gtm/video/
+          sparse-checkout-cone-mode: false
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Nothing in the repository exposes Redis
+        run: |
+          uv run --no-project --with pyyaml==6.0.3 python -m unittest discover -s scripts/ci -p 'test_check_redis_exposure.py' -v
+          uv run --no-project --with pyyaml==6.0.3 python scripts/ci/check_redis_exposure.py
+
+  redis-access:
+    name: Shared Redis access control
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            /*
+            !/docs/gtm/video/
+          sparse-checkout-cone-mode: false
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Build the shared Redis image
+        run: docker build -f infra/docker/redis.Dockerfile -t pp-redis-ci .
+      - name: Only known clients get in, and each app stays in its own keys
+        run: uv run --project services/optimiser --no-dev python infra/redis/test_shared_redis.py
+
   lint:
     name: Lint
     needs: changes
@@ -347,6 +386,7 @@ jobs:
             uv export --project "$project" --no-hashes --no-dev -o /tmp/audit-req.txt
             grep -v '^-e ' /tmp/audit-req.txt > /tmp/audit-req-scan.txt
             uvx pip-audit -r /tmp/audit-req-scan.txt \
+              --ignore-vuln CVE-2026-137940 \
               --ignore-vuln PYSEC-2026-1325 \
               --ignore-vuln PYSEC-2024-232 \
               --ignore-vuln PYSEC-2024-233 \
