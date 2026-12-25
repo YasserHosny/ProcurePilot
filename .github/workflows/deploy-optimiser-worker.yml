@@ -7,6 +7,7 @@ on:
     paths:
       - 'services/optimiser/**'
       - 'infra/docker/optimiser.Dockerfile'
+      - 'infra/redis/client-entrypoint.sh'
       - '.github/workflows/deploy-optimiser-worker.yml'
   workflow_dispatch:
 

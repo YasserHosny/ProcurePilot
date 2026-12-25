@@ -26,6 +26,10 @@ ENV PATH="/workspace/services/extraction-worker/.venv/bin:$PATH" \
 COPY --chown=appuser:appgroup packages/py-logging/ /workspace/packages/py-logging/
 COPY --chown=appuser:appgroup services/extraction-worker/ /workspace/services/extraction-worker/
 
+# Loads the client certificate for the shared Redis, when one is set (runbook §7.2).
+COPY --chmod=755 infra/redis/client-entrypoint.sh /usr/local/bin/redis-client-entrypoint.sh
+ENTRYPOINT ["/usr/local/bin/redis-client-entrypoint.sh"]
+
 USER appuser
 
 RUN uv pip install --no-cache -e .

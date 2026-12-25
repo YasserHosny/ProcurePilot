@@ -8,6 +8,7 @@ on:
       - 'apps/api/**'
       - 'packages/i18n/**'
       - 'infra/docker/api.Dockerfile'
+      - 'infra/redis/client-entrypoint.sh'
       - '.github/workflows/deploy-backend.yml'
   workflow_dispatch:
 
