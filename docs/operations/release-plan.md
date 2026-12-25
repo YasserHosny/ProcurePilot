@@ -332,7 +332,7 @@ environment variables for the **backend container** (`procurepilot-backend`):
 | `SUPABASE_JWT_AUDIENCE` | `authenticated` |
 | `SUPABASE_JWT_ISSUER` | `https://<ref>.supabase.co/auth/v1` |
 | `DATABASE_URL` | `postgresql://postgres:<pw>@db.<ref>.supabase.co:5432/postgres` |
-| `REDIS_URL` | `redis://<redis-host>:6379/0` (or omit if workers run separately) |
+| `REDIS_URL` | `redis://:<redis-password>@localhost:6379/0` |
 | `PLATFORM_INVITATION_TTL_DAYS` | `7` |
 | `MEMBER_INVITATION_TTL_DAYS` | `7` |
 | `RATE_LIMIT_AUTH` | `10/minute` |
@@ -344,35 +344,14 @@ variables. It serves static files via nginx, and the SPA uses relative `/api/v1`
 proxied by nginx to the backend container on `localhost:8000` in the shared Bunny network
 namespace.
 
-### 3.5 Configure the Workers App
+### 3.5 Configure the Workers and Redis
 
-The extraction worker and Redis run in a **separate** bunny.net Magic Containers app
-(`procurepilot-workers`), not in the production app. This provides independent scaling and
-resource isolation.
+Add the four workers and `shared-redis` to the **production** app, next to the backend, with no
+endpoint of their own (ADR-030). The layout, the `REDIS_URL` form and the Redis password are in
+runbook §7.1 and §7.2; each worker's environment is in §7.3, §7.7, §7.8 and §7.9.
 
-Create the workers app in bunny.net and add these five containers:
-
-| Container | Image | Port | Purpose |
-|---|---|---|---|
-| `procurepilot-extraction-worker` | `ghcr.io/<org>/procurepilot-extraction-worker:latest` | — | RQ worker consuming extraction jobs |
-| `procurepilot-email-ingestion-worker` | `ghcr.io/<org>/procurepilot-email-ingestion-worker:latest` | — | Processes inbound supplier emails *(added 2026-10-18)* |
-| `procurepilot-optimiser-worker` | `ghcr.io/<org>/procurepilot-optimiser-worker:latest` | — | RQ worker for basket splits (runbook §7.7) *(added 2026-10-18)* |
-| `procurepilot-feedback-worker` | `ghcr.io/<org>/procurepilot-feedback-worker:latest` | — | Feedback digest, retention and orphan sweep; one instance (runbook §7.9) *(added 2026-11-18)* |
-| `shared-redis` | `redis:7.4-alpine` | 6379 | Job queue for RQ |
-
-Because these containers are in the same app, the workers reach Redis at
-`redis://localhost:6379/0`.
-
-Pin the workers app to a single instance in a single region (min 1 / max 1). The feedback digest
-has no cross-process lock, and bunny.net applies the instance cap to the whole app, not one
-container. Hosted has been pinned this way (Paris) since 2026-11-19 (runbook §7.1, §7.9).
-
-The **backend API** (in the production app) connects to this Redis via the workers app's
-**Anycast IP**. Find the Anycast IP in the bunny.net dashboard under the workers app's
-endpoint configuration (e.g. `109.224.230.150`). Set `REDIS_URL=redis://<anycast-ip>:6379/0`
-on the backend container.
-
-Configure the extraction worker's environment variables per the runbook §7.3.
+Pin the app to a single instance in a single region (min 1 / max 1): each instance would start its
+own Redis, and the feedback digest has no cross-process lock.
 
 ### 3.6 Configure Domain & SSL
 
@@ -572,9 +551,8 @@ was chosen over adding workers to the production app because:
 - Independent redeployment — worker code changes do not restart the API.
 - Resource isolation — long-running AI inference calls do not contend with HTTP requests.
 
-The production app's backend connects to Redis in the workers app via **Anycast IP** (not
-`localhost`), since they are in separate Bunny apps. See Phase 3.5 and the runbook §7.2 for
-the cross-app networking details.
+**Superseded by ADR-030:** the workers and Redis run in the production app and Redis has no public
+endpoint. The diagram below still shows the old two-app layout. See runbook §7.1 and §7.2.
 
 **CI/CD:** `.github/workflows/deploy-extraction-worker.yml` deploys the worker image to
 GHCR and updates the container on the workers app using `BUNNY_WORKERS_APP_ID`.
@@ -699,7 +677,7 @@ For catastrophic failures, use Supabase's point-in-time recovery (PITR) from the
 | Terraform applied | ☐ |
 | Container env vars configured (production app) | ☐ |
 | Container env vars configured (workers app) | ☐ |
-| Cross-app Redis reachable via Anycast IP | ☐ |
+| Redis reachable at `localhost` only, with its password | ☐ |
 | Extraction provider mode set (not `stub`) | ☐ |
 | Domain DNS delegated | ☐ |
 | SSL verified | ☐ |

@@ -170,22 +170,29 @@ computable line totals; CSV/XLSX uploads are exempt). A reviewer's save clears a
 
 ### 7.1 bunny.net App Layout
 
-Production uses **two separate bunny.net Magic Container apps**, not one:
+One bunny.net Magic Containers app, `procurepilot-production`, runs everything (ADR-030). Hosted has
+not moved to this layout yet: `procurepilot-workers` is stopped with no endpoint, and stays stopped
+until its containers are recreated here.
 
-| App | Containers | Purpose |
+| Container | Public endpoint | Purpose |
 |---|---|---|
-| `procurepilot-production` | `procurepilot-backend` (port 8000), `procurepilot-frontend` (port 80) | API + SPA; shared network namespace |
-| `procurepilot-workers` | `procurepilot-extraction-worker`, `procurepilot-email-ingestion-worker`, `procurepilot-optimiser-worker`, `procurepilot-feedback-worker` (§7.9, created 2026-11-19), `shared-redis` (port 6379) | Background extraction, inbound-email ingestion, basket-split and feedback (digest, retention) jobs |
+| `procurepilot-api` | CDN, port 8000 | API |
+| `procurepilot-web` | CDN, port 80 | SPA |
+| `procurepilot-extraction-worker`, `procurepilot-email-ingestion-worker`, `procurepilot-optimiser-worker`, `procurepilot-feedback-worker` | none | Background jobs |
+| `shared-redis` | **none** | RQ queues (§7.2) |
 
-**Scaling of the workers app (2026-11-19):** `procurepilot-workers` is pinned to a single instance
-in a single region (min 1 / max 1, Paris), so the feedback digest cannot be sent twice (§7.9). The
+Where the sections below say "workers app", read this app. The GitHub secret
+`BUNNY_WORKERS_APP_ID` holds the same app ID as the backend's.
+
+**Scaling:** pin the app to a single instance in a single region (min 1 / max 1), so there is one
+Redis and the feedback digest cannot be sent twice (§7.9). The
 cap is app-wide: it applies to every container in the app, so scaling the extraction worker
 horizontally (§3.2, §4) now means raising the cap for the whole app, or first moving the feedback
 worker to an app of its own.
 
 Each worker container runs one image with its own `CMD`; there is no process manager running
 several workers in one container. Terraform (`infra/terraform/main.tf`) manages only the
-production app's backend and frontend containers; the workers app and its containers were created
+production app's backend and frontend containers; the worker and Redis containers are created
 by hand in the bunny.net dashboard. A deploy workflow only swaps the image tag of a container that
 already exists.
 
@@ -196,25 +203,35 @@ Other API-package workers run only in `docker-compose.yml` (`export_worker`, `we
 workflow or bunny.net container yet.
 
 Containers within the same app share a network namespace (communicate via `localhost`).
-Containers in **different** apps do not share a namespace — the backend API connects to the
-workers app's Redis via **bunny.net Anycast IP** (e.g. `109.224.230.150:6379`), not `localhost`.
+Containers in **different** apps do not, and bunny.net offers only public endpoints between them.
+That is why Redis, its producers and its consumers all live in one app (§7.2, ADR-030).
 
-### 7.2 Cross-App Redis Networking
+### 7.2 Redis Networking
 
-The backend API enqueues extraction jobs to Redis. Redis lives in the workers app. The
-`REDIS_URL` on the backend container must point to the workers app's Anycast IP, not
-`localhost` or a DNS hostname:
+Redis holds the RQ queues. RQ runs whatever function name it reads from Redis, so anyone who can
+write to Redis can run code in the workers. Two rules follow:
+
+1. **`shared-redis` has no public endpoint.** Containers of one app share a network namespace, so
+   the backend and the workers reach it at `localhost`. Never add an Anycast or CDN endpoint for
+   port 6379 (ADR-030).
+2. **Redis has a password anyway.** Every `REDIS_URL` is
+   `redis://:<redis-password>@localhost:6379/0`.
+
+Set the password in the `shared-redis` start command. In bunny.net each argument is its own
+entry; saved as one string, Redis fails to start:
 
 ```
-REDIS_URL=redis://109.224.230.150:6379/0
+redis-server
+--requirepass
+<redis-password>
 ```
 
-If Redis is unreachable from the backend:
-1. Confirm the workers app is running and the `shared-redis` container is healthy.
-2. Verify the Anycast IP hasn't changed (check the workers app's endpoint in the bunny.net
-   dashboard).
-3. Check that the Redis container's port (6379) is configured as a public endpoint on the
-   workers app.
+Do not set `SKIP_DROP_PRIVS` on `shared-redis`: with it, Redis runs as root in the container.
+
+If Redis is unreachable:
+1. Confirm the `shared-redis` container is running and its log says `Ready to accept connections`.
+2. `NOAUTH` or `WRONGPASS` in a client's log means its `REDIS_URL` has no password or an old one.
+3. Do not work around it by opening the port.
 
 ### 7.3 Extraction Worker Environment Variables
 
@@ -226,7 +243,7 @@ must be configured on the `procurepilot-extraction-worker` container in the work
 | `SUPABASE_URL` | Supabase project URL |
 | `SUPABASE_SERVICE_ROLE_KEY` | Service-role key for storage and DB writes |
 | `DATABASE_URL` | Direct Postgres connection string |
-| `REDIS_URL` | `redis://localhost:6379/0` (same app as Redis) |
+| `REDIS_URL` | `redis://:<redis-password>@localhost:6379/0` (same app as Redis) |
 | `EXTRACTION_PROVIDER_MODE` | `stub`, `bedrock`, or `azure_di` |
 | `EXTRACTION_CONFIDENCE_THRESHOLD` | Default `0.85` |
 | `AWS_ACCESS_KEY_ID` | For Bedrock provider |
@@ -236,14 +253,13 @@ must be configured on the `procurepilot-extraction-worker` container in the work
 | `AZURE_DI_KEY` | For Azure Document Intelligence |
 | `LOG_LEVEL` | `debug`, `info` (default), `warning`, `error`, `critical` |
 
-The worker's `REDIS_URL` is `localhost` because Redis is in the same workers app. The
-backend's `REDIS_URL` is the Anycast IP because Redis is in a different app.
+The backend uses the same `REDIS_URL`, because Redis is in the same app (§7.2).
 
 ### 7.4 Extraction Provider Mode Switching
 
 To switch the extraction provider (e.g. from `stub` to `bedrock`):
 
-1. Go to bunny.net dashboard → `procurepilot-workers` app → Container settings.
+1. Go to bunny.net dashboard → `procurepilot-production` app → Container settings.
 2. Edit `procurepilot-extraction-worker` → Environment variables tab.
 3. Change `EXTRACTION_PROVIDER_MODE` to the desired value.
 4. Click **Update Container**, then **Save Changes** (this triggers a redeployment).
@@ -305,13 +321,13 @@ RQ consumer on the `basket-split` queue. If it is not running, `basket_split_job
 (built from `infra/docker/optimiser.Dockerfile`, rolled by
 `.github/workflows/deploy-optimiser-worker.yml`, which only **updates** an existing container).
 
-**One-time owner step:** in the `procurepilot-workers` app, create a container named exactly
+**One-time owner step:** in the `procurepilot-production` app, create a container named exactly
 `procurepilot-optimiser-worker` from that image (no public port, no endpoint needed) with:
 
 | Variable | Required | Value |
 |---|---|---|
 | `DATABASE_URL` | yes | Supabase pooler connection string (the worker disables prepared statements itself) |
-| `REDIS_URL` | yes | `redis://localhost:6379/0` (same workers app as `shared-redis`); must be the **same** Redis the backend's `REDIS_URL` points at |
+| `REDIS_URL` | yes | `redis://:<redis-password>@localhost:6379/0` (same app as `shared-redis`); must be the **same** Redis the backend's `REDIS_URL` points at |
 | `BASKET_SPLIT_QUEUE_NAME` | yes | `basket-split` (must equal the backend's value) |
 
 No other variables are read (`services/optimiser/.../settings.py`). Then **Save Changes** at the
@@ -340,7 +356,7 @@ quotes pile up as `pending` jobs and never reach the Quotation Inbox. Image:
 `infra/docker/email-ingestion-worker.Dockerfile` and rolled by
 `.github/workflows/deploy-email-ingestion-worker.yml`, which only **updates** an existing container.
 
-**One-time owner step:** in the `procurepilot-workers` app, create a container named exactly
+**One-time owner step:** in the `procurepilot-production` app, create a container named exactly
 `procurepilot-email-ingestion-worker` from that image (no public port, no endpoint). It runs the
 API package and loads the API's full `Settings`, so it exits at start-up unless every required
 API setting is present. Copy them from the backend container:
@@ -353,7 +369,7 @@ API setting is present. Copy them from the backend container:
 | `API_HOST`, `API_PORT`, `API_ENV`, `API_LOG_LEVEL`, `API_CORS_ORIGINS` | yes | Same values as the backend; required by `Settings` |
 | `WEB_API_BASE_URL`, `WEB_DEFAULT_LOCALE` | yes | Same as the backend |
 | `PLATFORM_INVITATION_TTL_DAYS`, `MEMBER_INVITATION_TTL_DAYS`, `RATE_LIMIT_AUTH` | yes | Same as the backend; required by `Settings` |
-| `REDIS_URL` | yes in practice | `redis://localhost:6379/0` (same workers app as `shared-redis`). Defaults to that value; extraction is enqueued here, so it must be the Redis the extraction worker consumes |
+| `REDIS_URL` | yes in practice | `redis://:<redis-password>@localhost:6379/0` (same app as `shared-redis`). The default has no password, so set it; extraction is enqueued here, so it must be the Redis the extraction worker consumes |
 | `EXTRACTION_QUEUE_NAME` | if changed | Must equal the extraction worker's queue name |
 | `INGESTION_RAW_BUCKET` | if changed | Storage bucket for raw emails (default in `config.py`) |
 
@@ -428,7 +444,7 @@ set up; repeat them only for a new environment (such as the production pilot app
 
 **One-time owner steps:**
 
-1. In the `procurepilot-workers` app (the one `BUNNY_WORKERS_APP_ID` points at), create a container
+1. In the `procurepilot-production` app (the one `BUNNY_WORKERS_APP_ID` points at), create a container
    named exactly `procurepilot-feedback-worker` from
    `ghcr.io/<owner>/procurepilot-feedback-worker:latest`. No public port, no endpoint. Keep it at
    **one instance**: the digest has no cross-process lock, so two instances can send an operator
@@ -594,7 +610,7 @@ token is never in the audit trail. Run outside the API's venv, put `packages/py-
 
 bunny.net exposes container stdout/stderr in the dashboard:
 
-1. Go to bunny.net → select the app (`procurepilot-production` or `procurepilot-workers`).
+1. Go to bunny.net → select the app (`procurepilot-production`).
 2. Select the container → **Logs** tab.
 3. API logs are structured JSON; search for `"trace_id":"<value>"` to follow a single request.
 
@@ -639,8 +655,8 @@ Log level is controlled by the `LOG_LEVEL` env var on the worker container (defa
 - [ ] `docker compose up --build` succeeds locally.
 - [ ] GHCR images pushed with `latest` tag.
 - [ ] Bunny production app containers updated and healthy.
-- [ ] Bunny workers app containers updated and healthy.
-- [ ] Redis reachable from backend via Anycast IP.
+- [ ] Worker and `shared-redis` containers updated and healthy.
+- [ ] Redis reachable from the backend at `localhost`, with the password, and not from the internet.
 - [ ] Extraction worker `EXTRACTION_PROVIDER_MODE` set correctly (not `stub` in production).
 - [ ] RLS enabled on all tables.
 - [ ] Smoke test: onboard → upload → extract → compare → record saving.

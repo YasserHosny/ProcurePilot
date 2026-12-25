@@ -146,7 +146,7 @@
 
 ## ADR-011 — Separate bunny.net App for Background Workers
 
-- **Status:** Accepted
+- **Status:** To be superseded by ADR-030 (proposed)
 - **Context:** The extraction worker and Redis need to run alongside the API but should not
   share compute resources or restart cycles with the production app.
 - **Options considered:** (a) Add worker + Redis containers to the production app — simplest
@@ -902,3 +902,19 @@
   and the supplier dispute alert, all count this set (`offers/delivery_scoring.py`): a delivery is
   disputed once if its outcome, or one recorded on any of its order's lines, is `disputed`, so the
   dispute rate can't pass 100%. Scorecard rule `supplier-scorecard-v1.1`.
+
+## ADR-030 — Redis Has No Public Endpoint; Workers Run in the Production App
+
+- **Status:** Proposed
+- **Context:** ADR-011 put Redis in a separate app, so the backend could reach it only through a
+  public Anycast endpoint, with no password. RQ runs the function name it reads from Redis, so a
+  public Redis lets anyone run code beside the workers' credentials.
+- **Options considered:** (a) Move Redis and the workers into the production app and talk over
+  `localhost`. (b) Keep two apps and add a password; the port stays open and the password crosses
+  the internet unencrypted. (c) A managed Redis with TLS, at extra cost and with a new vendor.
+- **Decision:** (a), with a Redis password as a second layer. Supersedes ADR-011.
+- **Consequences:**
+  - Port 6379 is not reachable from outside.
+  - The backend and the workers use the same `REDIS_URL`.
+  - A worker deploy can restart the API; acceptable while hosted is a demo environment.
+  - The app must stay at one instance in one region, since each instance would have its own Redis.
