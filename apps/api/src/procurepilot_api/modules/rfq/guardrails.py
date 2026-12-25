@@ -6,6 +6,10 @@ from uuid import UUID
 GUARDRAIL_VERSION: str = "rfq-guardrail-v1"
 
 
+# A reply whose prepared prices span currencies matches no guardrail's currency (PPS-300 review).
+MIXED_CURRENCIES = "mixed"
+
+
 @dataclass
 class GuardrailCandidateLine:
     workspace_product_id: UUID
@@ -22,6 +26,9 @@ class GuardrailCandidate:
     matched_lines: list[GuardrailCandidateLine]
     captured_at: datetime | None = None
     response_state: str = "active"
+    # PPS-300: for some RFQ product every landed cost of this reply is past its `valid_to` (the
+    # Compare screen's «expired»). An expired reply can't fire; a person can still prepare from it.
+    quote_expired: bool = False
 
 
 @dataclass
@@ -128,6 +135,8 @@ def _evaluate_candidate(
     guardrail: AutoPreparationGuardrail,
     baseline: dict[UUID, Decimal],
 ) -> str | None:
+    if candidate.quote_expired:
+        return "quote_expired"
     if not candidate.all_lines_matched:
         return "partial_line_response"
     if candidate.currency != guardrail.max_order_value_currency:
@@ -169,6 +178,10 @@ def evaluate_guardrail(input: GuardrailEvaluationInput) -> GuardrailDecision:
     reasons = []
 
     for candidate in input.candidates:
+        if candidate.quote_expired:
+            # Expiry is decisive, whatever else applies (ADR-019, PPS-300).
+            reasons.append("quote_expired")
+            continue
         if (
             candidate.captured_at is not None
             and input.guardrail.created_at is not None
@@ -275,6 +288,8 @@ def explain_guardrail_evaluations(
             reason = "response_archived"
         elif candidate.response_state == "refused":
             reason = "response_refused"
+        elif candidate.quote_expired:
+            reason = "quote_expired"
         elif (
             candidate.captured_at is not None
             and guardrail.created_at is not None

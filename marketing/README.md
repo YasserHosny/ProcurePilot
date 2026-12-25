@@ -12,6 +12,7 @@ The Iron Systems brand source of truth is `<workspace>\Branding\Identity-v3`. Th
 - `ProcurePilot\design-system` — ProcurePilot brand reference page, logos, app stills.
 - `ProcurePilot\team-brief` — the idea-and-product brief for the marketing team (PDF, English and Arabic).
 - `LinkedIn\company-page` — Iron Systems LinkedIn company page kit (copy EN/AR, logo, cover, setup steps), one folder per version.
+- `_archive\` — superseded or unused material set aside on 2026-12-14 (nothing deleted), each item under its original path. See `_archive/README.md`.
 
 `Social\profiles\` holds the profile kits (names, bios, images) for the Iron Systems X, Facebook and Instagram
 accounts, one folder per version, like `LinkedIn\`. Company marketing: `strategy/company-marketing-plan.md` and
@@ -33,14 +34,16 @@ accounts, one folder per version, like `LinkedIn\`. Company marketing: `strategy
 | `knowledge/audience/`, `knowledge/glossary/` | Audience hypotheses and evidence log; approved names and terms |
 | `research/` | Source log, discrepancy log, market / competitor / customer research |
 | `strategy/` | Principles, positioning framework, content and channel strategy (drafts marked) |
+| `strategy/gulf-foundation-2026-12/` | Company marketing foundation from 2026-12-14 (approved): brand, audience, channels, 4-week calendar; Gulf first, ProcurePilot as the lead offer |
 | `workflows/` | A product onboarding · B research · C campaign strategy · D content production · E website and SEO · F review and optimisation · publishing |
 | `campaigns/` | One folder per campaign, from `campaign-template/` |
 | `templates/` | Discovery report, competitor analysis, content brief, social post, video brief, landing page, review |
 | `analytics/` | Metrics dictionary, measurement framework, reporting template |
 | `integrations/` | Integration registry, setup guides, upstream skill provenance |
-| `.claude/skills/` | 4 custom skills + 24 upstream skills |
+| `.claude/skills/` | 4 custom skills + 27 upstream skills |
 | `.agents/product-marketing.md` | Shared context file the upstream skills read first (summary of `knowledge/`) |
 | `scripts/`, `tests/` | Skill sync, scaffolding, validator and its tests |
+| `_archive/` | Superseded or unused material, kept under its original path (`_archive/README.md`); not a source for new work |
 
 ## Getting started
 
@@ -76,10 +79,11 @@ Custom (Iron Systems): `marketing-orchestrator` (coordinates multi-step work), `
 product onboarding), `campaign-operations` (structure, status, publish-ready packages), `campaign-review` (claims,
 brand, channel and approval checks).
 
-Upstream (`coreyhaines31/marketingskills` v2.13.5, commit `17772c7`, MIT): product-marketing, customer-research,
+Upstream (`coreyhaines31/marketingskills` v2.14.59, commit `64d38bd`, MIT; updated 2026-12-14): product-marketing, customer-research,
 competitor-profiling, competitors, marketing-plan, marketing-ideas, marketing-psychology, content-strategy,
 copywriting, copy-editing, social, video, image, seo-audit, ai-seo, site-architecture, schema, link-building, cro,
-analytics, ab-testing, launch, sales-enablement, lead-magnets.
+analytics, ab-testing, launch, sales-enablement, lead-magnets, and (since 2026-12-14, drafting only) prospecting,
+cold-email, offers.
 
 ## Status
 

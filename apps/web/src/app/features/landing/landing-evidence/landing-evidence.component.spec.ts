@@ -39,16 +39,33 @@ describe('LandingEvidenceComponent', () => {
     expect(component).toBeTruthy();
   });
 
-  it('evidence excerpt shows the four rows with the verified row marked', () => {
-    const excerptRows = fixture.debugElement.queryAll(By.css('.excerpt-row'));
-    expect(excerptRows.length).toBe(4);
+  it('sets the accent on the second half of the heading and shows the evidence screen as demonstration data', () => {
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('#evidence-heading')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      'Calculated saving is not yet verified saving.'
+    );
+    expect(el.querySelector('.evidence-accent')?.textContent?.trim()).toBe('verified saving.');
+    expect(el.querySelector('.evidence-second-point')?.textContent?.trim()).toBe(
+      'Automation prepares the comparison. A person on your team approves the purchase.'
+    );
 
-    const verifiedRow = fixture.debugElement.query(By.css('.excerpt-row.verified-row'));
-    expect(verifiedRow).toBeTruthy();
+    const img = fixture.debugElement.query(By.css('.evidence-shot-image')).nativeElement as HTMLImageElement;
+    expect(img.getAttribute('src')).toBe('/landing/real/en/evidence.webp');
+    expect(img.getAttribute('width')).toBe('1572');
+    expect(img.getAttribute('height')).toBe('944');
+    expect(img.getAttribute('alt')).toContain('demonstration data');
+    expect(el.querySelector('.shot-caption')?.textContent?.trim()).toBe('Saving evidence · Demonstration data');
+  });
 
-    const verifiedChip = verifiedRow.query(By.css('.excerpt-chip.verified'));
-    expect(verifiedChip).toBeTruthy();
-    expect(verifiedChip.nativeElement.textContent.trim()).toBe('Verified');
-    expect(verifiedRow.nativeElement.textContent).toContain('560');
+  it('shows the Arabic capture and caption when the page is in Arabic', () => {
+    translate.use('ar');
+    fixture.detectChanges();
+
+    const img = fixture.debugElement.query(By.css('.evidence-shot-image')).nativeElement as HTMLImageElement;
+    expect(img.getAttribute('src')).toBe('/landing/real/ar/evidence.webp');
+    expect(img.getAttribute('alt')).toContain('بيانات توضيحية');
+    expect((fixture.nativeElement as HTMLElement).querySelector('.shot-caption')?.textContent?.trim()).toBe(
+      'أدلة التوفير · بيانات توضيحية'
+    );
   });
 });

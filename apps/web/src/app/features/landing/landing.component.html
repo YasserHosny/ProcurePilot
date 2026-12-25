@@ -1,21 +1,26 @@
-<div class="landing-page">
-  <header class="landing-header">
-    <div class="header-container">
+<div class="landing-page" id="top">
+  <header class="landing-header" [class.is-scrolled]="navScrolled()">
+    <div class="lp-wrap header-container">
       <div class="header-brand-group">
         <a routerLink="/" class="brand-link" [attr.aria-label]="'common.brandName' | translate">
-          <app-brand-logo [height]="36" />
+          <app-brand-logo [height]="30" />
         </a>
         <a href="https://www.iron-sys.com/" target="_blank" rel="noopener" class="header-maker-link">
-          {{ 'landing.header.byIronSystemsPrefix' | translate }} <span class="maker-brand" dir="ltr">{{ 'landing.ironSystems.brandName' | translate }}</span> {{ 'landing.header.byIronSystemsSuffix' | translate }}
+          {{ 'landing.header.byIronSystemsPrefix' | translate }} <span class="maker-brand" dir="ltr">{{ 'landing.ironSystems.brandName' | translate }}</span>
         </a>
       </div>
+      <nav class="header-nav" [attr.aria-label]="'landing.header.primaryNav' | translate">
+        <a href="#product" class="header-nav-link">{{ 'landing.header.product' | translate }}</a>
+        <a href="#how" class="header-nav-link">{{ 'landing.header.howItWorks' | translate }}</a>
+        <a href="#pilot" class="header-nav-link">{{ 'landing.header.pilot' | translate }}</a>
+      </nav>
       <div class="header-actions">
-        <a href="#gallery" class="header-nav-link">
-          {{ 'landing.header.productScreens' | translate }}
-        </a>
         <app-language-toggle />
-        <a mat-button routerLink="/auth/sign-in" class="header-signin-btn">
+        <a routerLink="/auth/sign-in" class="header-signin-btn">
           {{ 'landing.header.signIn' | translate }}
+        </a>
+        <a href="#pilot" class="lp-btn lp-btn-sm header-pilot-btn">
+          {{ 'landing.pilot.cta' | translate }}
         </a>
       </div>
     </div>
@@ -23,106 +28,98 @@
 
   <main class="landing-main">
     <section class="landing-hero" aria-labelledby="hero-headline">
-      <div class="hero-container">
-        <div class="hero-content">
-          <p class="hero-eyebrow">{{ 'landing.hero.eyebrow' | translate }}</p>
-          <h1 id="hero-headline" class="hero-headline">
-            {{ 'landing.hero.headline' | translate }}
-          </h1>
-          <p class="hero-lede">
-            {{ 'landing.hero.lede' | translate }}
-          </p>
-          <div class="hero-actions">
-            <button
-              mat-flat-button
-              color="primary"
-              type="button"
-              class="hero-primary-btn"
-              [matMenuTriggerFor]="heroMailMenu.menu"
-            >
-              {{ 'landing.hero.requestAccess' | translate }}
-              <mat-icon iconPositionEnd aria-hidden="true">expand_more</mat-icon>
-            </button>
-            <app-landing-mail-menu #heroMailMenu />
-            <a mat-stroked-button href="#gallery" class="hero-secondary-btn">
-              {{ 'landing.hero.exploreScreens' | translate }}
-            </a>
-          </div>
-          <p class="hero-note">{{ 'landing.hero.note' | translate }}</p>
+      <div class="lp-wrap">
+        <p class="hero-eyebrow">
+          <span class="lp-dot" aria-hidden="true"></span>{{ 'landing.hero.eyebrow' | translate }}
+        </p>
+        <h1 id="hero-headline" class="hero-headline">
+          {{ 'landing.hero.headline' | translate }}
+        </h1>
+        <p class="hero-lede">
+          {{ 'landing.hero.lede' | translate }}
+        </p>
+        <div class="hero-actions">
+          <a href="#pilot" class="lp-btn hero-primary-btn">
+            {{ 'landing.pilot.cta' | translate }}
+          </a>
+          <a href="#product" class="lp-btn lp-btn-ghost hero-secondary-btn">
+            {{ 'landing.hero.exploreScreens' | translate }}
+          </a>
         </div>
-        <div class="hero-preview">
-          <div class="hero-chip-wrapper">
-            <span class="hero-chip">{{ 'landing.hero.visualLabel' | translate }}</span>
-          </div>
-          <figure class="hero-preview-figure">
+        <p class="hero-note">{{ 'landing.hero.note' | translate }}</p>
+
+        <div class="hero-shot-head" id="product">
+          <span class="hero-shot-label">
+            <span class="lp-dot" aria-hidden="true"></span>{{ 'landing.hero.visualLabel' | translate }}
+          </span>
+          <span class="hero-shot-note">{{ 'landing.hero.visualNote' | translate }}</span>
+        </div>
+        <figure class="hero-frame">
+          <div class="hero-crop">
             <img
-              [src]="heroImageSrc()"
-              [alt]="heroImageAlt()"
-              width="2304"
-              height="478"
+              [src]="heroShot().src"
+              [alt]="'landing.hero.visualAlt' | translate"
+              [attr.width]="heroShot().width"
+              [attr.height]="heroShot().height"
               class="hero-preview-image"
+              fetchpriority="high"
             />
-          </figure>
-        </div>
+          </div>
+        </figure>
       </div>
     </section>
 
-    <section class="workflow-section" aria-labelledby="workflow-heading">
-      <div class="section-container">
-        <div class="section-header">
-          <h2 id="workflow-heading" class="section-title">
-            {{ 'landing.workflow.title' | translate }}
-          </h2>
-          <p class="section-subtitle">
-            {{ 'landing.workflow.intro' | translate }}
-          </p>
-        </div>
-        <ol class="workflow-sequence">
-          <li class="workflow-step step-card">
-            <span class="workflow-step-num">01</span>
-            <h3 class="step-title">{{ 'landing.workflow.step1Title' | translate }}</h3>
-            <p class="step-description">{{ 'landing.workflow.step1Description' | translate }}</p>
-          </li>
-          <li class="workflow-step step-card">
-            <span class="workflow-step-num">02</span>
-            <h3 class="step-title">{{ 'landing.workflow.step2Title' | translate }}</h3>
-            <p class="step-description">{{ 'landing.workflow.step2Description' | translate }}</p>
-          </li>
-          <li class="workflow-step step-card">
-            <span class="workflow-step-num">03</span>
-            <h3 class="step-title">{{ 'landing.workflow.step3Title' | translate }}</h3>
-            <p class="step-description">{{ 'landing.workflow.step3Description' | translate }}</p>
-          </li>
-          <li class="workflow-step step-card">
-            <span class="workflow-step-num">04</span>
-            <h3 class="step-title">{{ 'landing.workflow.step4Title' | translate }}</h3>
-            <p class="step-description">{{ 'landing.workflow.step4Description' | translate }}</p>
-          </li>
-        </ol>
+    <section class="problem-section" aria-labelledby="problem-label">
+      <div class="lp-wrap problem-grid">
+        <p id="problem-label" class="lp-label" appReveal>{{ 'landing.problem.label' | translate }}</p>
+        <p class="problem-statement" appReveal>
+          {{ 'landing.problem.lead' | translate }}
+          <span class="problem-close">{{ 'landing.problem.close' | translate }}</span>
+        </p>
       </div>
     </section>
 
-    <app-landing-gallery [(activeCardIndex)]="activeCardIndex" />
+    <app-landing-workflow />
+
+    <app-landing-guide />
 
     <app-landing-evidence />
 
-    <section class="maker-byline-band" aria-label="Iron Systems">
-      <div class="section-container byline-container">
-        <div class="byline-content">
-          <span class="byline-eyebrow">{{ 'landing.ironSystems.eyebrow' | translate }}</span>
-          <p class="byline-text">{{ 'landing.ironSystems.textBeforeBrand' | translate }} <span class="maker-brand" dir="ltr">{{ 'landing.ironSystems.brandName' | translate }}</span>{{ 'landing.ironSystems.textAfterBrand' | translate }}</p>
+    <app-landing-control />
+
+    <section class="maker-section" aria-label="Iron Systems">
+      <div class="lp-wrap">
+        <div class="maker-card" appReveal>
+          <div class="maker-identity">
+            <svg class="maker-symbol" viewBox="0 0 35.64 48" aria-hidden="true" focusable="false">
+              <path d="M2.52 8.47L17.19 0L25.81 4.98L5.66 16.61L1.29 29.86L0 29.45Z" class="maker-symbol-ink" />
+              <path d="M13.21 18.54L31.26 8.12L35.64 10.65L35.64 15.55L20.54 24.26L13.37 35.95L8.93 35.95Z" class="maker-symbol-ink" />
+              <path d="M8.81 36.47L13.05 36.47L5.98 48Z" class="maker-symbol-spark" />
+              <path d="M19.34 32.61L28.37 27.39L28.93 22.78L33.64 20.05L33.64 28.65L15.26 39.26Z" class="maker-symbol-spark" />
+            </svg>
+            <div class="maker-wordmark" dir="ltr">
+              <strong class="maker-name">{{ 'landing.ironSystems.brandName' | translate }}</strong>
+              <small class="maker-tagline">{{ 'landing.ironSystems.eyebrow' | translate }}</small>
+            </div>
+          </div>
+          <div class="maker-text">
+            <p class="byline-text">{{ 'landing.ironSystems.textBeforeBrand' | translate }} <span class="maker-brand" dir="ltr">{{ 'landing.ironSystems.brandName' | translate }}</span>{{ 'landing.ironSystems.textAfterBrand' | translate }}</p>
+            <a href="https://www.iron-sys.com/" target="_blank" rel="noopener" class="byline-link" dir="ltr">
+              {{ 'landing.ironSystems.link' | translate }}
+            </a>
+          </div>
         </div>
-        <a href="https://www.iron-sys.com/" target="_blank" rel="noopener" class="byline-link">
-          {{ 'landing.ironSystems.link' | translate }}
-        </a>
       </div>
     </section>
 
-    <app-landing-pilot [(emailCopied)]="emailCopied" />
+    <app-landing-pilot id="pilot" />
   </main>
 
   <footer class="landing-footer">
-    <div class="footer-container">
+    <div class="lp-wrap footer-container">
+      <a routerLink="/" class="footer-brand-link" [attr.aria-label]="'common.brandName' | translate">
+        <app-brand-logo [height]="24" />
+      </a>
       <div class="footer-identity">
         <span class="footer-product-name">{{ 'common.brandName' | translate }}</span>
         <span class="footer-separator" aria-hidden="true">·</span>
@@ -130,24 +127,20 @@
           {{ 'landing.footer.builtByPrefix' | translate }} <span class="maker-brand" dir="ltr">{{ 'landing.ironSystems.brandName' | translate }}</span>
         </a>
       </div>
-      <div class="footer-links">
+      <nav class="footer-links" [attr.aria-label]="'landing.footer.navLabel' | translate">
         <a routerLink="/privacy" class="footer-legal-link">
           {{ 'legal.links.privacy' | translate }}
         </a>
-        <span class="footer-separator" aria-hidden="true">·</span>
         <a routerLink="/terms" class="footer-legal-link">
           {{ 'legal.links.terms' | translate }}
         </a>
-        <span class="footer-separator" aria-hidden="true">·</span>
         <a [href]="salesMailto" class="footer-support-link">
-          <mat-icon aria-hidden="true" class="footer-icon">support_agent</mat-icon>
           <span>{{ 'landing.footer.contactSupportPrefix' | translate }}<bdi class="email-bdi">{{ salesEmail }}</bdi></span>
         </a>
-        <span class="footer-separator" aria-hidden="true">·</span>
         <a routerLink="/auth/sign-in" class="footer-signin-link">
           {{ 'landing.footer.signIn' | translate }}
         </a>
-      </div>
+      </nav>
       <p class="footer-copyright">{{ 'landing.footer.copyright' | translate }}</p>
     </div>
   </footer>

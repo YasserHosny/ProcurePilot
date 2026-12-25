@@ -318,9 +318,7 @@ def test_a_retry_after_midnight_returns_the_rfq_it_already_saved(
                     f"/api/v1/rfq/{rfq_id}", json=body, headers={"Idempotency-Key": key}
                 )
             # A new save with the same date and a fresh key is refused, as before.
-            fresh = client.post(
-                "/api/v1/rfq", json=body, headers={"Idempotency-Key": str(uuid4())}
-            )
+            fresh = client.post("/api/v1/rfq", json=body, headers={"Idempotency-Key": str(uuid4())})
 
     assert retry.status_code == first.status_code, retry.text
     assert retry.json()["rfq"]["id"] == first.json()["rfq"]["id"]
@@ -404,6 +402,8 @@ def test_a_request_prepared_from_an_rfq_names_its_supplier_and_source(
     member = _current_member(ws, ws)
     expected = {
         "rfq_id": rfq_id,
+        # The workspace's first RFQ; the owner can read it, so the number is there (PPS-297).
+        "rfq_reference_number": 1,
         "rfq_response_id": response_id,
         "quotation_id": quote.quotation_id,
         "supplier_id": quote.supplier_id,

@@ -1,0 +1,32 @@
+<section class="control-section" id="control" aria-labelledby="control-heading">
+  <div class="control-container">
+    <p class="control-label" appReveal>{{ 'landing.control.label' | translate }}</p>
+    <h2 id="control-heading" class="control-title" appReveal>
+      {{ 'landing.control.title' | translate }}
+    </h2>
+    <div class="control-grid" [class.is-facts-only]="!showPhone()">
+      <dl class="control-facts">
+        @for (fact of facts; track fact.id) {
+          <div class="control-fact" appReveal>
+            <dt class="fact-term">{{ fact.termKey | translate }}</dt>
+            <dd class="fact-body">{{ fact.bodyKey | translate }}</dd>
+          </div>
+        }
+      </dl>
+      @if (showPhone()) {
+      <figure class="control-phone" appReveal>
+        <img
+          [src]="phone.src"
+          [alt]="'landing.control.phoneAlt' | translate"
+          [attr.width]="phone.width"
+          [attr.height]="phone.height"
+          class="control-phone-image"
+          loading="lazy"
+          decoding="async"
+        />
+        <figcaption class="shot-caption">{{ 'landing.control.phoneCaption' | translate }}</figcaption>
+      </figure>
+      }
+    </div>
+  </div>
+</section>

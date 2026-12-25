@@ -32,3 +32,6 @@ whatsapp/*.zip
 
 # LinkedIn page invites: lists of Yasser's connections (names, profile links, scores); personal data, the repo is public
 linkedin-invites/
+
+# Archive (2026-12-14): set-aside downloaded source videos stay local, like research/_sources/
+_archive/research/_sources/

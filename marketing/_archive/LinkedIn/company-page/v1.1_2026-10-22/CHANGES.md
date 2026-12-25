@@ -8,5 +8,5 @@ Cover redesigned on Yasser's request ("more professional").
 - Thin measured hairlines (ruler ticks) frame the copy for an engineered feel.
 - Left ~370 px kept clear for LinkedIn's logo overlay.
 
-Logo images and all copy are unchanged: use them from ../v1.0_2026-10-22/.
+Logo images and all copy are unchanged: use them from `LinkedIn/company-page/v1.0_2026-10-22/` (this folder was moved to `_archive/` on 2026-12-14).
 Rebuild: node source/render-cover-v1.1.js <outdir> (Node + Playwright with Chromium; edit the symbol PNG path at the top).

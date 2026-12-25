@@ -146,7 +146,7 @@ export class OrderCreateComponent implements OnInit {
 
   /** Quantities are in packs when the line has a pack; say so, so they are not read as base units. */
   quantityLabelKey(line: FormGroup<OrderLineForm>): string {
-    return this.packHint(line) ? 'orders.create.quantityPacks' : 'orders.create.quantity';
+    return this.hasPack(line) ? 'orders.create.quantityPacks' : 'orders.create.quantity';
   }
 
   /** The currencies on offer: a quoted request fixes one; otherwise the usual ones plus the current value. */
@@ -192,6 +192,15 @@ export class OrderCreateComponent implements OnInit {
 
   packDescription(product: Product | undefined): string | null {
     return packLabel(product?.pack, product?.base_unit ?? '', this.translate, this.formatService).label;
+  }
+
+  /** A pack of one unit is still ordered in packs; only its "pack of N" hint is left out. */
+  private hasPack(line: FormGroup<OrderLineForm>): boolean {
+    const product = this.products().find(p => p.id === line.controls.workspace_product_id.value);
+    const requestLine = this.sourceRequest()?.lines.find(
+      candidate => candidate.id === line.controls.source_request_line_id.value,
+    );
+    return requestLine?.pack_base_quantity != null || product?.pack != null;
   }
 
   packHint(line: FormGroup<OrderLineForm>): string | null {

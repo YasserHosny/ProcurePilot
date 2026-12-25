@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Week 1 visuals and the website post (2026-12-15/16): `campaigns/2026-12-company-gulf-foundation/visual-plan.md`, `image-brief-for-agents.md` and Claude's baseline images; decisions MD-30 and MD-31; GF-01/GF-04 v2 and v3 texts (waiting for approval). WEB-01, the iron-sys.com restyle post, approved and scheduled on LinkedIn for 16 Dec 2026, 2:00 PM Cairo (`assets/drafts/website-launch-post/v6/`).
+
+- Instagram (2026-12-15): `@iron.sys` (https://www.instagram.com/iron.sys/) set up as a business account with the approved icon and minimal bio, connected to the Iron Systems Facebook page (MD-29).
+
+- Pages and cover (2026-12-15): Iron Systems Facebook page created (https://www.facebook.com/profile.php?id=61597638089712; picture and bio approved by Yasser, automatic posts hidden). New cover for LinkedIn and Facebook: options v1.6 (A, B) and v1.7 (C, D, E), Yasser chose C without "AI SOLUTIONS", centred; final v1.8 set on both pages (MD-28). Rule 5 in `CLAUDE.md`: every profile picture, cover, bio or description is shown to Yasser before it is set. Page growth plan draft `strategy/gulf-foundation-2026-12/growth-plan.md` (MD-27).
+
+- Campaign `campaigns/2026-12-company-gulf-foundation/` (2026-12-14): week 1 posts GF-01 to GF-04 (20 to 24 Dec), text approved by Yasser 2026-12-15 (images open). Decision MD-27 (outreach messages on hold; grow the pages and the content; Facebook and Instagram set up with Claude's help).
+
+- Upstream skills updated (2026-12-14): `coreyhaines31/marketingskills` from v2.13.5 (`17772c7`) to v2.14.59 (`64d38bd`), 560 upstream commits; all 24 installed skills changed upstream (biggest: marketing-plan, ai-seo, social). Added `prospecting`, `cold-email` and `offers` for founder-led Gulf outreach and the pilot offer, drafting only (Yasser sends). `scripts/sync-upstream-skills.mjs` no longer installs upstream `scripts/` folders.
+
+- Gulf foundation (2026-12-14, approved by Yasser the same day): `strategy/gulf-foundation-2026-12/` holds the company-level brand, audience, channels and 4-week calendar (20 Dec 2026 to 14 Jan 2027), with ProcurePilot as the lead offer. Owner decisions MD-24 to MD-26 (software and AI solutions company; Gulf first, mainly Saudi Arabia, then Egypt; LinkedIn, Instagram and Facebook) in `ProcurePilot/planning/decisions.md`; `strategy/channel-strategy.md` and `strategy/company-marketing-plan.md` (CD-07) updated; D-14 (landing still says restaurants in Egypt) logged.
+
+- Archive (2026-12-14, Yasser: "don't delete just arrange"): superseded and unused material moved to `_archive/` under its original path, nothing deleted (`_archive/README.md` lists each item, the reason and the references updated). Moved: the unused website prompt, the LinkedIn texts v2 working file, LinkedIn page kit v1.1, demo video v2.3, the v1 draft renders of both campaigns, and the duplicate light demo videos from `research/_sources/` (local only). `campaigns/README.md` status board brought up to date.
+
 - WhatsApp kit (2026-11-13, Yasser): `whatsapp/` is now committed (messages, plan, roadmap, contacts, images, PDFs). The videos and `ProcurePilot-whatsapp-kit.zip` stay local only (`.gitignore`).
 
 - Team brief (2026-11-13): `ProcurePilot/team-brief/` holds a 10-page PDF on the ProcurePilot idea and product for the marketing team, in English and Arabic, built from the approved claims, positioning and campaign images.
@@ -12,7 +26,7 @@
 ## 2.1.0 · 2026-11-02
 
 - PR #326 merged into `main`. Marketing work now goes on the long-lived `marketing` branch, kept up to date with `main` (rule in `CLAUDE.md`).
-- B2B focus (G-15, PPS-153): `strategy/b2b-focus-2026-11.md` with decisions B-1 to B-6, the website session prompt `strategy/website/website-enhancement-prompt-2026-11.md`, and the outreach plan `ProcurePilot/planning/outreach-plan-2026-11.md` (draft).
+- B2B focus (G-15, PPS-153): `strategy/b2b-focus-2026-11.md` with decisions B-1 to B-6, the website session prompt `_archive/strategy/website/website-enhancement-prompt-2026-11.md` (not used; archived 2026-12-14), and the outreach plan `ProcurePilot/planning/outreach-plan-2026-11.md` (draft).
 - All 10 LinkedIn posts scheduled on the Iron Systems page (1 to 22 Nov, 10:00 Cairo), each ending with its website link.
 
 ## 2.0.0 · 2026-10-29

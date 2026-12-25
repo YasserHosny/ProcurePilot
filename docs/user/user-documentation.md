@@ -822,7 +822,7 @@ Reached from **Record Purchase** on any Smart Compare offer, or **+ Record Purch
 | 2a | **Workspace language section** | English or Arabic. RFQ emails to suppliers, member invitations and scheduled reports go out in this language, and members who have not chosen their own language see the app in it. Owners change it with **Save language** (the change is audited); other roles see it read-only. |
 | 3 | **Branches section** | Define your physical locations or operational divisions. Click **+ New Branch** to add one — only a name is required; address and region are optional. |
 | 4 | **Cost Centres section** | Define cost centres for budget tracking, each with a required **Code** and an optional link to a **Branch**. |
-| 5 | **Budgets section** | Define budgets scoped to the whole organisation, a specific branch, or a specific cost centre, with an amount, currency, period (Monthly/Quarterly/Annual), and period start date. |
+| 5 | **Budgets section** | Define budgets scoped to the whole organisation, a specific branch, or a specific cost centre, with an amount, currency, period (Monthly/Quarterly/Annual), and period start date. A budget repeats every period from its start date: a monthly budget from 1 November also covers December, and each request counts against the period it is needed in. A newer budget for the same scope and period replaces the older one from its own start date. |
 | 6 | **Approval Delegations section** | Lets an approver delegate their pending decisions to a colleague for a date range (e.g. while on leave). Shows a table of the current member's own delegations: delegate, start date, end date, and a cancel action. **+ New Delegation** opens a dialog to pick the delegate (from a dropdown of workspace members), a start date, and an end date. While a delegation is active, requests that would route to the delegating approver are routed to the delegate instead, and appear in the delegate's own Approval Queue (section 20). |
 
 **Create Cost Centre form:**
@@ -1344,6 +1344,7 @@ A screen for owners to configure auto-preparation guardrails without needing API
 | Other responses are still pending review. | The RFQ has responses that haven't finished the capture/matching pipeline yet; the guardrail waits for all of them to settle before it will fire. |
 | The minimum response count is not met. | Fewer responses have arrived than the guardrail's configured minimum. |
 | The RFQ is not open. | The RFQ isn't in `Sent` or `Responded` status (e.g. it's still a draft, expired, or already converted). |
+| This quote has expired, so the guardrail can't prepare from it. | The quote's validity date has passed for at least one RFQ product, so automation won't prepare a purchase from its prices; another eligible response can still fire. Expiry alone doesn't stop you: **Prepare Request** on this card stays available while the RFQ is open and before its needed-by date. |
 | Not all RFQ lines are matched. | At least one line on this response is still a **Pending Match** — see the line table above. |
 | The response currency does not match. | This response's currency differs from the guardrail's configured currency. |
 | The supplier is not allowlisted. | The guardrail has a supplier allowlist configured, and this response's supplier isn't on it. |

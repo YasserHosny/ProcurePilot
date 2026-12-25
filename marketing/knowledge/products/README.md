@@ -36,7 +36,7 @@ Analysed in discovery on 2026-10-27: see `ProcurePilot/knowledge/discovery-repor
 | Website product copy | `<workspace>/Website/iron-system-next/lib/i18n/en.ts` → `products.items.procurepilot` (and `ar.ts`) | Capabilities, availability line, screen captions |
 | LinkedIn About copy | `LinkedIn/company-page/v1.2-ai-solutions_2026-10-22/LINKEDIN-PAGE.md` | Describes the product differently from the website, see `research/discrepancies.md` D-05 |
 | Product brand | `ProcurePilot/design-system/` (2026-10-21) and `../docs/brand/` (current) | The app UI now uses the brand (D-08); the 2026-10-21 app stills are out of date |
-| Demo videos | `ProcurePilot/demo-video/` (`VERSIONS.md`); newest cuts v2.5 per market in `../docs/gtm/video/cuts/` | v2.2 approved; v2.3 awaiting review; public use of v2.5 not decided (Q-08) |
+| Demo videos | `ProcurePilot/demo-video/` (`VERSIONS.md`); newest cuts v2.5 per market in `../docs/gtm/video/cuts/` | v2.2 approved; v2.3 never approved, archived 2026-12-14 (`_archive/ProcurePilot/demo-video/`); v2.5 cuts used in the LinkedIn posts; public use of v2.5 not decided (Q-08) |
 
 ## Rules for product knowledge
 

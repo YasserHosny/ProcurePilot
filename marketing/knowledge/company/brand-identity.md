@@ -70,7 +70,7 @@ orange** (buttons use Iron Dark text). Dark is the default theme everywhere; lig
 ## Social templates (from guidelines D6)
 
 Launch post 1080×1080 (metal render) · principle carousel · recruitment (orange field, dark type) · service card
-1080×1350 · LinkedIn banner 1584×396 (current live cover is 2256×382, see `LinkedIn/company-page/v1.3-shards_2026-10-23/`).
+1080×1350 · LinkedIn banner 1584×396 (current live cover since 2026-12-15 is 2256×382, see `LinkedIn/company-page/v1.8-cover-final_2026-12-15/`; the same design runs on Facebook).
 The guidelines note that production social templates should be Figma or Canva templates with locked logo and type
 styles. **None exist yet** (no Figma or Canva access is configured; see `integrations/mcp-registry.md`).
 

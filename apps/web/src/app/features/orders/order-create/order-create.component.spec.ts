@@ -1132,11 +1132,16 @@ describe('OrderCreateComponent', () => {
     component.products.set([
       { id: 'p-pack', tenant_name: 'Rice', base_unit: 'kilogram', pack: { pack_count: 1, unit_size: '10', base_quantity: '10' } },
       { id: 'p-none', tenant_name: 'Loose', base_unit: 'each' },
+      { id: 'p-single', tenant_name: 'Toner', base_unit: 'each', pack: { pack_count: 1, unit_size: '1', base_quantity: '1' } },
     ] as unknown as import('../../../core/api/models').Product[]);
     component.lines.at(0).patchValue({ workspace_product_id: 'p-pack' });
     expect(component.quantityLabelKey(component.lines.at(0))).toBe('orders.create.quantityPacks');
     component.lines.at(0).patchValue({ workspace_product_id: 'p-none' });
     expect(component.quantityLabelKey(component.lines.at(0))).toBe('orders.create.quantity');
+    // PPS-297: a pack of one unit is still ordered in packs; only its 'pack of N' hint is left out.
+    component.lines.at(0).patchValue({ workspace_product_id: 'p-single' });
+    expect(component.quantityLabelKey(component.lines.at(0))).toBe('orders.create.quantityPacks');
+    expect(component.packHint(component.lines.at(0))).toBeNull();
   });
 
   // PPS-207: currency was a free-text box; it is now a choice that always contains the right value.

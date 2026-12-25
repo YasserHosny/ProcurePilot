@@ -36,7 +36,10 @@ from procurepilot_api.modules.rfq.email import (
 )
 from procurepilot_api.modules.rfq.guardrail_evaluation import compute_guardrail_evaluation
 from procurepilot_api.modules.rfq.guardrails import explain_guardrail_evaluations
-from procurepilot_api.modules.rfq.landed_costs import rfq_landed_costs
+from procurepilot_api.modules.rfq.landed_costs import (
+    rfq_expired_response_ids,
+    rfq_landed_costs,
+)
 from procurepilot_api.modules.rfq.schemas import (
     AutoPreparationGuardrail,
     GuardrailCreateInput,
@@ -1062,10 +1065,9 @@ class RfqService:
                 landed_by_response, terms_by_response = rfq_landed_costs(
                     cur, tenant_id=member.tenant_id, rfq_id=rfq_id
                 )
-                cur.execute(
-                    RFQ_EXPIRED_RESPONSES_SQL, {"tenant_id": member.tenant_id, "rfq_id": rfq_id}
+                expired_response_ids = rfq_expired_response_ids(
+                    cur, tenant_id=member.tenant_id, rfq_id=rfq_id
                 )
-                expired_response_ids = {row["response_id"] for row in cur.fetchall()}
                 for resp_id, data in responses_by_id.items():
                     data["rfq_landed_costs"] = landed_by_response.get(resp_id, [])
                     data["supplier_terms_apply"] = terms_by_response.get(resp_id, False)
@@ -1663,25 +1665,6 @@ class RfqService:
 
 # Replies with an RFQ product whose landed costs have all lapsed: RFQ_LANDED_COSTS_SQL leaves
 # that product out, so the reply cannot be compared on landed cost (PPS-241).
-RFQ_EXPIRED_RESPONSES_SQL = """
-select distinct r.id as response_id
-from rfq_response r
-join rfq_recipient rec on rec.id = r.rfq_recipient_id and rec.tenant_id = r.tenant_id
-join quotation q on q.id = r.quotation_id and q.tenant_id = r.tenant_id
-join quotation_line ql on ql.quotation_id = q.id and ql.tenant_id = q.tenant_id
-join current_match_decision md on md.quotation_line_id = ql.id
-join landed_cost lc
-  on lc.match_decision_id = md.id and lc.quotation_line_id = ql.id and lc.tenant_id = q.tenant_id
-where r.tenant_id = %(tenant_id)s and rec.rfq_id = %(rfq_id)s
-  and q.status = 'reviewed'
-  and md.matched_workspace_product_id in (
-    select workspace_product_id from rfq_line
-    where rfq_id = %(rfq_id)s and tenant_id = %(tenant_id)s
-  )
-group by r.id, md.matched_workspace_product_id
-having bool_and(lc.valid_to is not null and lc.valid_to < now())
-"""
-
 def _validate_guardrail_destination(
     cur: psycopg.Cursor,
     *,

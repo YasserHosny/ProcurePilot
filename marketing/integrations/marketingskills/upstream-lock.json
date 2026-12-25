@@ -1,81 +1,81 @@
 {
   "repository": "https://github.com/coreyhaines31/marketingskills.git",
-  "ref_requested": "17772c7a80b7b8c7a47af30f648374cd8bd8adc5",
-  "commit": "17772c7a80b7b8c7a47af30f648374cd8bd8adc5",
-  "version": "2.13.5",
-  "synced_at": "2026-10-27T00:19:28.884Z",
+  "ref_requested": "64d38bd2457a813a7c8db1f2f7d0a0cd87bdecb1",
+  "commit": "64d38bd2457a813a7c8db1f2f7d0a0cd87bdecb1",
+  "version": "2.14.59",
+  "synced_at": "2026-12-14T16:30:40.715Z",
   "skills": {
     "product-marketing": {
       "files": {
         "references/brand-voice.md": "932f3453db2761f03050792e39800150495dab449750b40913a4314ea97e7672",
-        "SKILL.md": "19ece0fa75c72a5a8b6e90db80f506586f54cc93bae6bffbb1bd2ef4ae7d603c"
+        "SKILL.md": "8724160ff01c7d3738d5cd4b39ee23bddb23e040cc372d7fffb38c65cb483af0"
       }
     },
     "customer-research": {
       "files": {
         "references/interviews-and-surveys.md": "56adecdc40af1242464937100349fc1a161627394909551720494bc5ee537076",
-        "references/source-guides.md": "7490a8d04f209d4c8c987530e79d0883a6b42027b86a920fc751cf8ea9904892",
-        "SKILL.md": "905e65e67268448d88b3b96cf045c6b3615cdd87c1060e129b148a31aa627669"
+        "references/source-guides.md": "be2c9760468315851fdccba7dc9c4af5b3eb07686aa9ab2150ee322063f9dd31",
+        "SKILL.md": "b9f9c4bd9fe43e500258be5fac79e3b35a242914526e24dec812042267e40a06"
       }
     },
     "competitor-profiling": {
       "files": {
         "references/templates.md": "710d78cb519012eb7e39f63643e22d7b9026c91c569262b44c45535c10717a91",
         "references/tool-reference.md": "fda64910bc1b3a2bc7df21c15701220849b4b79a58a51f9d3ccae1b7311dbd79",
-        "SKILL.md": "dd97331ef22b65be8dc75ee36e6ccb154096e2303aac2f7d627f3d002191a8ae"
+        "SKILL.md": "ebe96d2a92094b6da24b7b1be489302dcd547f4aabf5b820778605cbb4ef741d"
       }
     },
     "competitors": {
       "files": {
         "references/content-architecture.md": "893b0bf30a630753bff02345029a96959ac359a5221467132d553d8e09a2d433",
         "references/templates.md": "138f4367a45fc9cc775f9fd67324f8a6f1e1f5c3c1a90bd952db4731f080844f",
-        "SKILL.md": "ff77b76dfe43158b2fc248bb8c41fe94745d1264abb0a0c665b2c55318287a35"
+        "SKILL.md": "36d3f23aeb8358caff28ecff0cccf436d93afc88a0e2a05aff4353a77efee11b"
       }
     },
     "marketing-plan": {
       "files": {
-        "references/aarrr-framework.md": "5c7bf583c2aa62e193789b6b1a88a978bf3ba9dc0c8c6653b53f7f62c0c1a0e3",
-        "references/budget-planning.md": "4351fa1712b66e3e527b71ec9a2e01a68edb43e77b6d310bb424756c6d1a17f7",
-        "references/client-types.md": "06e3d0a6f3e9b7195a8c0b43d5186769d1554d1dfd8b1212aca220f9ce09fc01",
-        "references/current-state-rubric.md": "8ab1d4a4d16ec01c2bf61d83807c0abd857aadd82f3eeaf4e4842b4bbeff1f03",
-        "references/example-quietude.md": "63c002257ee1f6eaeb7c99c4ab9c650ea8bd8f7586c75e4565c2322faef82a04",
-        "references/funding-stage-unlocks.md": "49f073653ac32dd42b7e5e10c3deabd7adae8120c41baf0cf813ec20164c6488",
-        "references/growth-patterns.md": "fafa84b8c3a62ed9c33c30fc25c7422e0d87b935de990d0acbf91889e1a053de",
-        "references/idea-cross-reference.md": "350fa9c6f4cb4cd8f23698adb8479ae94cd6564a06b2b7cfcdf1430448e68d2f",
-        "references/market-sizing.md": "e991bf2f38948ea4e829c74fea83f367fbcacb4d6c2ca0f4ca89fc8b9fb2bc0e",
-        "references/measurement-framework.md": "93d9bf9d9e624a6031a27ce61cf1617e3aa5a8fff57e1c6f80194f847234b745",
-        "references/methodology.md": "a5ae96ee26c800aa40eafcb525139e3dd49b2c1d24005fdcc038287ad25ede7e",
-        "references/ops-stack-mapping.md": "9a506816d87ed176c0578d13bbf25c5f8398872d9002b3589e2dfa42ad17c907",
-        "references/plan-template.md": "bce84c2c3c31c9163a0849a1371aadb13f6ab8b29402e64b7d5b95c316a79656",
-        "references/team-and-agency-model.md": "0c5e55c0992de4d5d24cd299eb46765a8986cb204ebd7c65bce32c868ae0d5f7",
-        "SKILL.md": "2b75dfae852bdb61fd96eebe3d2b373f99f67c86ff830f796310f662ba8906e8"
+        "references/aarrr-framework.md": "f90529cffbca655c3ed1f36581522d320ceb35aee00f75e1c1a38464bde3c33e",
+        "references/budget-planning.md": "1e2c0fab00de430ebeb7f30738ee36af6bd1125ff166fa42ed0cf0c020161fb2",
+        "references/client-types.md": "36f575bb199a55643a6207327d58a2e0456c59048ccbefff6400fa5d02d08d54",
+        "references/current-state-rubric.md": "c5e56fa2f53ad9e263526c8ef68197da7dbebdb12ec7c49bfc5de7bf75f89a37",
+        "references/example-quietude.md": "ea2c8b4bca4fd86235b971cd89d1969d4fc0f014e851df4c20766956b98ff4cb",
+        "references/funding-stage-unlocks.md": "3c6fb3a2894cd5b619548c32f64c163137d07bcaf045f71d4dac32b553c1293b",
+        "references/growth-patterns.md": "d8ad4b771ddd8a3a8feaa4eb8f2f8b5f1d432c9e14ec9fcb2cf4fddbb7fa27a3",
+        "references/idea-cross-reference.md": "3b50f92ed1dd52a639f7609f850530665aca43ce6470cfc2c620e9b404b48536",
+        "references/market-sizing.md": "1a9e8f351d0f8793ca5be0619fc1bebcc45b6077b3fdcabb5735913ce8efd8c8",
+        "references/measurement-framework.md": "bc4fc074896f0ff9fb486d0b92e9a6429483f9aa6b2efd7701c9da090888430e",
+        "references/methodology.md": "0192f1a4794aa830a61f58fefa312aa3bdae10adbe1f65ca4af57aef2ad46513",
+        "references/ops-stack-mapping.md": "330864d063b5fe9f681f608d29e56732e83120b90e0832c391a3b0f930bc1ee6",
+        "references/plan-template.md": "b34a4d11a324e48ddd472ed0e389e8d24d43a2fddb1cb2de3f3da8e3fc321e97",
+        "references/team-and-agency-model.md": "e02651141fccbb65644da80b1e4a5cb69d8e13122c3fe200d5d6f5bf35a48c48",
+        "SKILL.md": "36a9ecf77c664c3bcf55be48c83d453c69a99478b1c55925418606ded71cec7a"
       }
     },
     "marketing-ideas": {
       "files": {
         "references/guerrilla-marketing.md": "07b0534b579ce1916a60e79ab426cd936e78b4b261802d6486ad145f7bf552ae",
         "references/ideas-by-category.md": "8b6aa55b3255616ea80c0ea45eca8f2bb70e528510ed76f6392e71475dd0c09b",
-        "SKILL.md": "d5ea46d2d2eb2fb039494e8b545550a6bd5b5b9aedc5e65a228ac514deb018ff"
+        "SKILL.md": "b64d0d8125d272cc87ac25f5df4f0ea3c5dd5a58c3496007cb1ce3924f14cc7d"
       }
     },
     "marketing-psychology": {
       "files": {
-        "SKILL.md": "573bbe4f6e300e7fb75299e314f56e26382d284782caa2ae0e0f33eb2e646548"
+        "SKILL.md": "755efd52954ecbbddc6fd0fe07cfa4999b63544bf716f2b5587a50c6f26228c0"
       }
     },
     "content-strategy": {
       "files": {
         "references/content-distribution.md": "1861a1aab0627ab29c279000879a9889242da1ba85e677acdc759c66a6241778",
-        "references/headless-cms.md": "efc796ae9596d1efcb876683db2d9b7c10c83e76e1cb69e527097907d5b4fc3f",
-        "SKILL.md": "5097ae8c11c27e2846be307b30f09ac17333fd1ffab1bae19728c81444767001"
+        "references/headless-cms.md": "1950496e9255362904bf734eb4e9b559af913856e4f914ec7e09e1f006003c09",
+        "SKILL.md": "475d3c462eaa7475cba34da991f0ecd4596abb2502309c385cd5fd5deb3ba0c9"
       }
     },
     "copywriting": {
       "files": {
-        "references/ai-tells.md": "b98c3a19b3a75c714d69e80a0076e4c07244b0e833c2ce81ff2631224fb7f7b2",
-        "references/copy-frameworks.md": "352122944bf9e891ceb0e003adce41591d111e9d97057700626249919dfe430d",
+        "references/ai-tells.md": "42b841f27084ffcb6bcb770e4a2d5efd614fe7987842725404d10fcbbceea903",
+        "references/copy-frameworks.md": "d5c15516c71cbd0cd5e5adc0d0ebb64b78b1b425281c3c7a1f08bbb4af54a6bf",
         "references/natural-transitions.md": "9bd61b0de5be2c4de4ce130c68236b4f290b12737823827a458bb2b4c8584683",
-        "SKILL.md": "13c580c2432a4499e9dfdcf5d553df7aa6589e90cf5bd869fb4fbde5caf9f567"
+        "SKILL.md": "209ca5af0bd4ee9564167ceb2d7e30f7a04da9da5a95c6f533a664469475a3c1"
       }
     },
     "copy-editing": {
@@ -83,67 +83,74 @@
         "references/checklist.md": "4cf94c922286223681fc53721fcc65ae7299f1e36e797e7397d369d674580c60",
         "references/content-refresh.md": "ba73cdf278fe6b552eee27eb1452494f11f9d17ef67d720657e0982f76fb961b",
         "references/plain-english-alternatives.md": "df4f820d4c63ae8a517c64a243c101658352cd07d002355bf3c97de0a00f3775",
-        "SKILL.md": "2a072606d9d5662509ea6ef62c65719487dcb68876acab9286bde4d1af5c030f"
+        "SKILL.md": "ef6bf9e792edac9ff524576a7eea6980fd13e605e5561736b045136341cde63e"
       }
     },
     "social": {
       "files": {
-        "references/carousel-frameworks.md": "e703aa530ec9f68cdf5b58e8e0d4d1a5cc3f22b9e2d3e3222f16a9763d423247",
-        "references/listening-sources-template.md": "c68bc6f57b0a48c432b1ce72c9324d41a04d0e7784d0bab91afb4a6065a43e38",
-        "references/listening.md": "52cf68aaaa57a69b69b3587ffd9b848a6f1ca7e0d51378f566339ad7f2b730e0",
-        "references/platform-limits.md": "6ecc6b40ff82b95c48906341f7d3c58337671d4d94f624c858764f1ed5a77c3c",
-        "references/platforms.md": "a070eda1f54bdba103a9c89613d83331fc5c53c9e8a48543e0198f1a2995cb0c",
+        "references/carousel-frameworks.md": "a2b5d2359b5f0a2a14cccb99da7650f6770ba8f592970eac2c67babe14bb78bb",
+        "references/chinese-platforms.md": "71e814cd2af184350f626b547ee852774f74e07e91a68f019ad7b6567770865c",
+        "references/listening-sources-template.md": "12ca654a90e02e5093d419591e1d7303d4ebdc2ffdb73ae706f17b5b95c8d4e9",
+        "references/listening.md": "59db8bc4b2d8520b39698c07cf9561795fe1850fea217e3aa33d7821b56b2211",
+        "references/platform-limits.md": "6c26997252e973a56c20c72b148172f8bc625198d26416bfe2b2644a3db1105a",
+        "references/platforms.md": "bb8c2f466184518a1290edbea99eef6b7dcad8e1f8091453d4dc5a21831b66b9",
         "references/post-templates.md": "9cca4680c95801daedfd8acadf9089d0083784c2567784888807569896f71d9b",
         "references/reverse-engineering.md": "c27bef59d463b3b11331c1770f4a23e9e6bbce7d7c8db1e7f7f4f14ba206243f",
-        "references/short-form-video.md": "ed0976bd7ac1f85b7b8c162087e346118f2cf0ef46b3ccafc6a7a329118987d1",
+        "references/ship-post.md": "b9c60b300bc72d2540aef367bb1588b0e955dc1423303c5265b27a3dfb75f9b6",
+        "references/short-form-video.md": "065366f6280fa9f0102e8a4949cbfd331dce670eb461c48d11f5df4596651142",
         "references/x-algorithm.md": "943b2c5a819aad53ebf62a1652adc47956d6fdf738e18cd98eeb609819a66180",
-        "SKILL.md": "dd4c01d0925f571562d4e8dea4af6b60bd9d491149187d94927e65280fad1bee"
+        "SKILL.md": "3186ee1abb1f62016555ee04166d04065730826752418621868a7b2a44d88460"
       }
     },
     "video": {
       "files": {
-        "references/ai-video-prompting.md": "210eaecc05367aacbaf35660ed7352809e31fb326123d0cfd6ab03c09681d13e",
+        "references/ai-video-prompting.md": "46b14c35b6d3950ee6f9f6ca4e71860873559663fa08008ec0e13604ccaff2bd",
+        "references/code-rendered-product-films.md": "d16af2f7b651c38383cc6c4f869cb19dac3dcce91cddae295f72edac44d80e05",
         "references/edit-anatomy.md": "3d59e1f01d46eb04bcdbf88e2165bbf5aa80f626beb955522432ec4aede3c9fb",
-        "references/product-demo-recording.md": "4bbc44e02f963df8c36e06d96ae195d3e8af911f604cb08fd7b7ea72c974fba5",
-        "SKILL.md": "e40df76b4355ef15ea1b069662461eed3e295771be81b0a33e081da272051c67"
+        "references/product-demo-recording.md": "ea8083022cfb80f2d7167e350551f4e2a5b797b092c4fdf488bc101eac4f62a4",
+        "SKILL.md": "1627111f8143bcd915f79fb55ecea3bbe1411a636e85bdd4443b6d8588cb87ac"
       }
     },
     "image": {
       "files": {
-        "references/ai-image-prompting.md": "d69aee48af3727479c7802536a81c9bc04ac3579aa6e9c16c4154859fa7b2c65",
-        "SKILL.md": "a03da6dd4aed940f2fb8df1337a8dbe0f4108b3bef864e996f759fa4d94e2600"
+        "references/ai-image-prompting.md": "52ffe76370f4757577aa59f509707d05b911036e8bb28f4fc289054c2f5ec85b",
+        "SKILL.md": "78543fcccc274acb5046e78808895c7caf9e20a23b2ad93e9c74e2af6f558a74"
       }
     },
     "seo-audit": {
       "files": {
         "references/ai-writing-detection.md": "f1e273f56ce7e2215ff218bf903680ddcec0fd026ab90c3ebfb3439ed0edfaa4",
-        "references/international-seo.md": "0603022cca968acf7889fc224221aa0e70955ba64355bc18b06f7e86b32f45e5",
+        "references/international-seo.md": "0f5a081ecbf134030ccc0157a66f3dd0474b651c4f0a4422e5739605ddc1d432",
         "references/local-seo-pages-and-measurement.md": "20607ef91c4b8b37346f42130a6f51ed4ce64dc2731b6e1328b5b14f16917fe3",
         "references/local-seo-profile-and-citations.md": "83b1b63eb6083e7aab1f56c4928335ea2a235e837861a9e9e8043b6af162a1f3",
         "references/local-seo.md": "d2666d9c225bc36f9737ce612894abbe7e263b5974e2db7c1efc50f6010bb376",
-        "references/rankings-push.md": "c21d6d4f9faf7ce5b1dc0f8bd508e7513967492fcd8ed9510a175ce243daf8c8",
+        "references/on-page-and-content.md": "29b7b3acf21ccf5099b075755b7768dedff3a02646a155b0e128f325c442d202",
+        "references/rankings-push.md": "1b131c2f93a32d2c990aa7d4e7df8f445d292bfedba3822d6abcfcfdfe203ec8",
+        "references/technical-seo.md": "28ab288571e889a4f6de00cda6d8e70050b7ddfc27eb4400b67513229206b16b",
         "references/title-tags.md": "c40b3c6af3600ca15670db8eb81000c7ca6fa25265a6550ccc630f53db3fcf51",
-        "SKILL.md": "e0ebb5808787f2ff26b96d7b429423874d9785541cd4ab775629a5cf1137e7a9"
+        "SKILL.md": "050b9f238dc28061f76dc6645cd43b628f3adbc9de53983d6cc1d55a9692fcde"
       }
     },
     "ai-seo": {
       "files": {
         "references/agent-defaults.md": "4f009f323b381553961914bf7d67755ee3c178dd10f1570f61fe306cd0054b21",
-        "references/agent-readiness.md": "8f2584846e9d71c08e5ea5eaf21d0a3a936f9decc23bd8ea131b5694bd5b0813",
+        "references/agent-readiness.md": "3cb4469933bc760388d369f94048baf9e5b45112875274e1315d88816b188a61",
         "references/ai-attribution.md": "accaf004e50fd92d16e5e1b57ce0aa5f5c0f88d1ba7bb2ce6939de29fe3e1728",
-        "references/answer-accuracy.md": "9c9115a720c6891fc7e0122d465ed38643170b026fa461de5971feb642f0da57",
-        "references/citations-vs-recommendations.md": "90adc950592b24d8ebd46460ef7ada6a2c4df0f4e4752903c93341cbe182b919",
-        "references/content-patterns.md": "2aa584f93587c322f08697f2eedcb6b48fd79bccb75d1f0ae2072dfcc8c7c684",
+        "references/answer-accuracy.md": "4d72463ec0adbde5054350c367e8f3d22a3c941bcf5b5cd822d492813481fd0c",
+        "references/citations-vs-recommendations.md": "a349feaab6d2decb510c16d88de9268c4cb12a5010b08974cf3da3ed51065479",
+        "references/content-patterns.md": "07ac95563bf96fdefc2dc0513908c8cf0241dfbf4d90ce61f9b4fbe8ed628d65",
         "references/content-types.md": "2323104990cb3057f3ce135c2b7bac71e5369992d5aeb24cec009c8f6d841d0b",
+        "references/fact-consistency.md": "6f1b18c7e1faa5b25ba448e2d000682c85119380970b861e5c5409176f7983f4",
         "references/format-volatility.md": "235858ee4d820dd0b89d3c7ffc65f4f59c7904f63feef7d2fff78cc6818caddf",
-        "references/linkedin-ai-citations.md": "2bd191703b543fc5f3ae36f5e367ed6d5504ad38e7446797cd3c5fe23ababd4b",
+        "references/how-ai-search-works.md": "9880ba4ba9c8ab28f76f6084327d3662bf79950f11414f1e05edf72b41780138",
+        "references/linkedin-ai-citations.md": "0c507f26d2e0e5691110b95b3bd66bcff13aa629aa07f9cf985dedf265603682",
         "references/multilingual-and-commerce.md": "5d65db4b85c9c257f4d052a9b3b65bb2f72af140076e2b2dc4cf7dd34d111057",
-        "references/okf.md": "4abcab5b8ee90b63c5d09c98387a8ec3cdb8f5df33e75d3b4b91eb817283bfd8",
-        "references/platform-ranking-factors.md": "a289cacc5fe20698a3d4ad52a69e90a8bd2d67e711e1061ed342e9576a5c8ce6",
+        "references/okf.md": "ac3e7a99e2cba4a6b3cdd9d898b98dbf3fea466c8a04578486472988b3857381",
+        "references/platform-ranking-factors.md": "1dcde87bc9aa790cc91ef6f85634b94c3969d19e357e204d549a6875cb212d9e",
         "references/positioning-and-consensus.md": "b7618247e57a4560c3785155c34de77adc232784b7dd91b2c44a77a73617b9b4",
         "references/prompt-portfolio.md": "8891f4e747d4eb17a4a2f1d075a081d4261a6084eaa1e9fdb862ed09ebb505c0",
         "references/youtube-ai-citations.md": "eee24cd9f377db5f59933c775a740f5ff7ece9f238b051157ba72531d9507a99",
-        "SKILL.md": "01de1dc928391751a422ca04ac3cb8cbb6f9156e0b21a306583386d62a6bc4d7"
+        "SKILL.md": "7349f8b38c0b49b10e104b215b08c257ab225ca45c144feb8da6bb9ccb57961c"
       }
     },
     "site-architecture": {
@@ -152,50 +159,52 @@
         "references/navigation-patterns.md": "2efa772709b753e33d5018c007147ca30aaa95a04b04dc0df6227ea5a053078b",
         "references/platforms-and-migration.md": "391f12c5994e1e577db75cd6044e038a276f14eda1c2ebc7f6a92293fbc59448",
         "references/site-type-templates.md": "3c3cd7ce5e31c502dc071baf82bb58cb30f5edf4a2fd8ca052fbc8f3777db140",
-        "SKILL.md": "55c0128ac29f628944444f8850b97913517f57131673824ebcad4d5ffb26ddd2"
+        "SKILL.md": "0c71871aea12689012b4d85aaaf24a4752d3f0e985603c4992d5c0bf0fce57ea"
       }
     },
     "schema": {
       "files": {
         "references/schema-examples.md": "9b093bce816fac8494c8ccfd588eeb0c00e1308fe99bb46388ff222664ed94be",
-        "SKILL.md": "d298f5d6e1b33b6825f38ecaa05c4d33ba9e45e346b224bd86f9834e46f67a94"
+        "SKILL.md": "673fa46bad2f2d4649955c473b11778bd2d258317662df670b31414e28725a84"
       }
     },
     "link-building": {
       "files": {
-        "references/prospecting-and-outreach.md": "06891dbd25cf5b82d7e0cc8093e174d0eef32a3fdebd34f8dcf4bd3c2f366a34",
-        "references/risk-policy.md": "e4e1b74c1e7c782f0c24b4ef0c68acd5969ecb5e5fb3b66840f665d414e1d3a1",
+        "references/prospecting-and-outreach.md": "604a7863938144e496405bc5e92e1622b698a5f1b652f2f3eea816dbfce9813b",
+        "references/risk-policy.md": "1633e29dceca29669b462d0cf01952eb303d8eb70622c8f4c487c996209fc67f",
         "references/tactics.md": "a03af97971dbfcf92000fd4c9c874e9a2af6e035ef135390b0dedfbc620487fc",
-        "SKILL.md": "1ba02b7d18057351f654bdd9c4105dfbcbd94e19cf973f5ca1db6115d96ea321"
+        "SKILL.md": "8db0bc64b35611cfc5de60cdf27cc4441044dcfe4646059758c1109e664d389b"
       }
     },
     "cro": {
       "files": {
         "references/experiments.md": "bbcc356c0af36cfaa4556bf9e929deac30c65cafb37f909d7c51d4777fe254ca",
-        "references/form.md": "49b8f29b3da1ae6510572288cad3eb1f3d43a969373443be98b38639746587e6",
-        "SKILL.md": "6e172cc38178c800ff41ceb097f36c6a1db8035fb88a1fee53043f8ec38a6f35"
+        "references/form.md": "7a705eb84c4833dde288d1320e5833ba00a3062cabf5cef555663d199b007762",
+        "references/screen-simplification.md": "8eb578e3a7f00be1081ab57eefc8683c19af0f68973e538945481262da97e3f1",
+        "SKILL.md": "172309b81967043eb4d3ba8ba6142216e4e1775cee44f508e42d1363845d9115"
       }
     },
     "analytics": {
       "files": {
         "references/event-library.md": "c60e3e145e6b06258570350b614913ed9150143b4494a71396abaef479502b05",
-        "references/ga4-implementation.md": "b0232fc2ee873ffa5e6cbdf0ae712a5d74b18263372139d8ae72f9dcf48a8db4",
+        "references/ga4-implementation.md": "a5715de092984fc148b1825f1edc7730813452876f991819c219b477ef03ed6d",
         "references/gtm-implementation.md": "0b161102de710c978cc2ac52c78c79f32e184bc028aa946eba18e777d7a60d64",
-        "SKILL.md": "675e284b745837d595aa4d36903cb54b3921181fd343cc519d31f34fe8002196"
+        "SKILL.md": "4b22b0ff4faa00f61181f4fee37fe864c796187a4b9b41af4c757ec2a9e46d24"
       }
     },
     "ab-testing": {
       "files": {
-        "references/sample-size-guide.md": "8288381cc11f9e4821c0a6a5ec3eec73506832a189af45207dcc583c371f3e7b",
+        "references/sample-size-guide.md": "53525ddf0e904477262dc3dbc89d4bd4205f2e07d655616de91e22a310f768c4",
         "references/test-templates.md": "761a40b9de8d16f18fa7f60b59e77aa749607ac8014af43e0b022f47fa87c812",
-        "SKILL.md": "fba679be14a9b21a06cde009caf17a652b92040c6f78a520a5d4baec0a5bd5da"
+        "SKILL.md": "3565cf1e080c45df995d6c4dee9b6b778a682bbd4196a225652ce6c4df47019c"
       }
     },
     "launch": {
       "files": {
+        "references/launch-week.md": "b7377a7f83f01571e64538094db4e142adf9f95b650ed26294b0eb84d091d3a1",
         "references/shipped-changes.md": "873c79d17d3f428147348a9cc2a5e3d6bb8282cf13fc8a143d539840e8abaa96",
         "references/site-launch-qa.md": "aac0447d0d518468e86e971f4e781b61ee05e81dada402e2edcef709cc6418ab",
-        "SKILL.md": "30537ad3f4b0429fcc4053cf6bf04bc0dee316b9e5f7e7ec2e74a9bc44a9ead7"
+        "SKILL.md": "217d9920634cefd4c1bcec9a39ad3bf9a3940563215fed714c21a67d69f312d3"
       }
     },
     "sales-enablement": {
@@ -206,19 +215,66 @@
         "references/objection-library.md": "e0cdfeffc41afbdbe2c014bcd9b3c024318eac9bd23159e871ec796aba29e0b2",
         "references/one-pager-templates.md": "2197326faff4ede03fb40e332e9c80a4e084d8efd48c74df8720d70817ac5ded",
         "references/win-loss-analysis.md": "f6f34c503f4cc506a8f24bfea6e75b260e3eff661da206399e162960141f090a",
-        "SKILL.md": "d30008d34e6a314b422e0a35cacf38aea39d39d2c48683e1ef6edcbdfca30ebd"
+        "SKILL.md": "6869bac9c9f5e404bc01de85800f8d90ccfb2c06d25fb2bafe1d3d4f2e61fc36"
       }
     },
     "lead-magnets": {
       "files": {
         "references/benchmarks.md": "becdf4bcde17e788ead10794c797294548c712ea1074e042336da93433a61187",
-        "references/content-to-skill-corpus-design.md": "a6db00a8298b2ce52965c40b57c01120a0f9ff4caf5ca55ede81bc2f242bae56",
+        "references/content-to-skill-corpus-design.md": "63ecb58aaa18ebcacfbc4cdefdc8075a3f33793a59c79fa73b784ad0dfa93881",
         "references/content-to-skill-release.md": "87bcc9218232b73b824e8cebac1e64deacffa755779ce2cc0db799c92873c891",
         "references/content-to-skill.md": "dacbfff6d538ee37167f20034165dbf3a273d8bd1607def6450c649e40ebafa9",
         "references/format-guide.md": "401f65d709cefbd7ee2df11273e0b616ec50e37e71d914556c800067fdcdef8e",
-        "SKILL.md": "190a64c72a9a36fdde3a6b0888798e1bb9dd4e7406b00a6bbf90dba5e64c047b"
+        "SKILL.md": "858b6c0735e7c79b191416344eb3bb57cfdc2743ddc9d50b4bcbef820a9e98e1"
+      }
+    },
+    "prospecting": {
+      "files": {
+        "references/account-research.md": "cf09a7f41b4963d919dcdf96d659fe898a1ade5328ab481864419f6dd1d4bba9",
+        "references/b2b-prospecting.md": "b7a05da9d1584cc8d21432a43fe1ba802c4f9a6c601e3885d4117cc9d4d52f37",
+        "references/compliance.md": "ef2f869b4f1d43c0f1eb6cd63b069f7a975b732cfe607ad68378fb5353239556",
+        "references/data-sources.md": "95d7b160c6b300411cf9772adf7b1cdcccd1099af2d48692eb5f66970e6f465e",
+        "references/demand-signals.md": "489b8fb96a828578b6812bfabfbba8ce86d07545b21716a873501ba4d464f4ee",
+        "references/enrichment-playbook.md": "dcdb131d83e0a010fdbb572c828b621e9db10f96b6fafd891499683ed9a4a63c",
+        "references/list-sizing-and-refill.md": "474779041dfc48d26d3c982fd314395e1626d8e13fea8d50cbcd068ff55faedb",
+        "references/local-prospecting.md": "1dd71471a3413d5b0a9d230b1e42ca95469c617285bf7e2abdfa463428367fc3",
+        "references/saas-prospecting.md": "18be53f055f3f8a2ca647dccc8d8d8d177a0df5820193463542f87fa4eeafcf8",
+        "references/signal-plays.md": "e7b3e2f03d644e845f45e2f54349829a2650fae1206eae51ecaefbd85027ed9b",
+        "references/signal-testing.md": "a3b06c88295652b6cbfbc714c7c306c993b365cc742e1b8c52445f9286a4aa89",
+        "references/sourcing-and-enrichment.md": "99ed92ef050f1fb1713e2fb1c61b59c668cbca044f514143c0b490de1562a8e2",
+        "SKILL.md": "d8e9880a180c261ba570d0c3a3361e7c6495fd3dd219f551dab847e1e2951c4a"
+      }
+    },
+    "cold-email": {
+      "files": {
+        "references/benchmarks.md": "97591ba8256dd0486f494ef22c580f08445dda3d9deb58395d89c1b6435ae95d",
+        "references/deliverability.md": "3df8eee2d72a7ed205faf4290c808f63a4a89cf77bca56d1e899ac9f058df226",
+        "references/experiment-design.md": "059e1dd5d173a0729724d6e2621327a4228ff4da7393514f3f84db5e57bba81a",
+        "references/follow-up-sequences.md": "e6ab7c9441c20326a8313e12c077261bb2d045747562a2e3f63c66816760bbd2",
+        "references/frameworks.md": "15f24de52a2be96fc051fa867ce2a626e79a4433a111a894e68e9f4cf1e9fb3b",
+        "references/linkedin-outreach.md": "c95ba4c785bafccfffd98c6d850c20ea674cac1b18fa817d3f4dce23ed159ba5",
+        "references/multichannel-cadence.md": "3189071b3afb7dfbd480d2e5c9835867e757fa1cad783b2e7c3f63da3ffe1e76",
+        "references/outbound-plays.md": "d48f43c90b811b1124f2cd23447854a62196c9fce45248662eaede722542f44f",
+        "references/personalization.md": "6ef20395b04ab385d4e01a1243172a1f60f815b191832ee6a0b6ce5ea34bbfc4",
+        "references/readout-and-sample-size.md": "370f9cc4712ce8e9eb30a06933297b62c4acdbad554d73bf51023ada81e60c47",
+        "references/reply-handling.md": "d2c3f63986541abe7b281b1042336d554d2d955b2233099bb4f0c6b70bab4285",
+        "references/sending-ops.md": "9b840aeed9f8e7cf54d8f60fb80a01ccbd73d6935723e125ff7230334b80ad50",
+        "references/subject-lines.md": "f71f31b1151d972bb19ff03791ffb9d24941a8ccea8b913e5a5c7aca439b45ce",
+        "SKILL.md": "813e883177135dc14b6418183355ab3b22bda105dd2bb8b91e7e1f2b0c7fed45"
+      }
+    },
+    "offers": {
+      "files": {
+        "references/bonus-stacking.md": "872abbfd14501fd0b097f5ae62b9931571152d43b6690b57df5e65ab48aedfbd",
+        "references/examples.md": "f1033e181845effe8c659800aaf68523686be6bdcb1c5e256c87008e8ea638af",
+        "references/guarantee-design.md": "daa421558b664fe5a335c6cb764d47755799662c79606551a848bba864255c29",
+        "references/offer-anatomy.md": "0810080788bedc9b40dc0aba53109991aa816397f4b45e813289985eb8a64cad",
+        "references/offer-formats.md": "32988e0b187e5ef6cf6a8fa86105612852cbc8edc91eebab098d4da50464aadf",
+        "references/saas-offers.md": "1b21638f0fd2e623f638c13f4b82e2d8c8ecb79d1324f0183f8322db5f5ceea3",
+        "references/scarcity-urgency.md": "4abe51a54188e6c93feb6cface92abc5c8e03212b8ade5bd9366ed159ad3f8f8",
+        "references/value-equation.md": "4610ff358be2be643e7783884e628f01e1e0c56915a7924e5ccb92c096121eff",
+        "SKILL.md": "d5de835c90e65c9fc117508760ca6df5d8d0ab546ffe6933beab089c944ba71c"
       }
     }
-  },
-  "note": "evals/ folders excluded from the install (2026-10-29, PR #326 secret scan); hashes are line-ending neutral (CRLF normalised to LF) since 2026-10-29"
+  }
 }

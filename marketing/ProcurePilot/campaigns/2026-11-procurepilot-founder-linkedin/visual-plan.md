@@ -15,7 +15,7 @@ maker line ("by Iron Systems"), never mixed into the palette.
 | Screens | Real screens with synthetic data, framed (browser or phone frame), cropped to the one area the post talks about; **"Demo data" / «بيانات تجريبية» chip on every screen** |
 | Never | Old pre-Ledger screens (before 2026-10-24); "-SAR 0.00"-type display bugs; the owner's email |
 | Versions | Egypt (Egyptian Arabic, EGP screens), Saudi (Gulf Arabic, SAR screens), English (SAR English screens until Egypt EN exists) |
-| Files | `ProcurePilot/campaigns/2026-11-procurepilot-founder-linkedin/assets/drafts/images/A-0N-{eg,sa,en}-….png`, HTML source in `source/` |
+| Files | `ProcurePilot/campaigns/2026-11-procurepilot-founder-linkedin/assets/drafts/images/A-0N-{eg,sa,en}-….png`, HTML source in `source/`. These v1 renders were moved to `_archive/ProcurePilot/campaigns/2026-11-procurepilot-founder-linkedin/assets/drafts/images/` on 2026-12-14; approved images are in `assets/approved/images/v2/` and `v3/` |
 
 ## Per post
 

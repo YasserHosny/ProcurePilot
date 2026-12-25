@@ -11,7 +11,7 @@
 # (marketing-orchestrator, product-discovery, campaign-operations, campaign-review), which take precedence.
 
 repository: https://github.com/coreyhaines31/marketingskills.git
-ref: 17772c7a80b7b8c7a47af30f648374cd8bd8adc5   # main on 2026-10-27, plugin version 2.13.5
+ref: 64d38bd2457a813a7c8db1f2f7d0a0cd87bdecb1   # main on 2026-12-11, plugin version 2.14.59 (was 17772c7, v2.13.5, 2026-10-27)
 install_dir: .claude/skills
 license_copy: integrations/marketingskills/LICENSE
 lock_file: integrations/marketingskills/upstream-lock.json
@@ -47,13 +47,18 @@ skills:
   - launch                   # product and feature announcements
   - sales-enablement         # one-pagers, objection handling, battlecards
   - lead-magnets             # organic demand generation assets
+  # Founder-led outreach and the pilot offer (added 2026-12-14 for the Gulf foundation, MD-24 to MD-26).
+  # These skills draft and plan only: Yasser sends every message himself, and contacting anyone needs his approval.
+  - prospecting              # find and qualify Gulf procurement managers for Yasser's own outreach; no LinkedIn scraping
+  - cold-email               # first messages and follow-ups for LinkedIn DMs and email, drafted for Yasser to send
+  - offers                   # shape the free ProcurePilot pilot offer for Gulf buyers (value, risk, terms)
 
 # Deliberately not installed (out of the initial organic scope, or not relevant yet). Add one by moving it into
 # `skills` above and running npm run skills:sync. Paid media stays out until it is explicitly requested.
 not_installed:
   paid_media: [ads, ad-creative, attribution]
-  outbound_contact: [cold-email, prospecting, sms]          # contacting people needs explicit authorization first
+  outbound_contact: [sms]                                   # contacting people needs explicit authorization first (cold-email and prospecting installed 2026-12-14 for drafting only)
   product_led_growth: [signup, onboarding, paywalls, popups, churn-prevention, referrals]
-  later_if_needed: [emails, pricing, offers, public-relations, events, community-marketing, co-marketing,
+  later_if_needed: [emails, pricing, public-relations, reverse-engineer-marketing, events, community-marketing, co-marketing,
                     influencer-marketing, directory-submissions, free-tools, programmatic-seo, conversion-tracking, revops, aso]
   autonomous_or_simulated: [marketing-loops, marketing-council]  # recurring self-running loops conflict with our approval gates

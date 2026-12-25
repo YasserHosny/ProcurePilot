@@ -52,7 +52,7 @@ channels:
   facebook:
     type: owned-social
     paid: false
-    account: unknown           # no page found in the workspace
+    account: https://www.facebook.com/profile.php?id=61597638089712   # "Iron Systems" page, created 2026-12-15 from Omar Medhat Sabaa's Facebook login at Yasser's choice; admin invite to Yasser sent 2026-12-15; Instagram @iron.sys connected
     formats: [image-post, carousel, short-video, reel]
     content_types: [educational, brand-awareness, product-use-case, repurposed-campaign-message]
     upstream_skills: [social, copywriting]
@@ -77,7 +77,7 @@ channels:
   instagram:
     type: owned-social
     paid: false
-    account: unknown           # no account found in the workspace
+    account: https://www.instagram.com/iron.sys/   # created by Yasser 2026-12-15 (was iron.systems.8); business account, set up by Claude the same day; connected to the Iron Systems Facebook page 2026-12-15 (Instagram messages in the page inbox)
     formats: [carousel, reel, single-image, story]
     specs: { feed: "1080x1350", reel: "1080x1920, safe zones respected", carousel: "up to 10 slides 1080x1350" }
     content_types: [educational, brand-awareness, product-use-case, reels-script]
