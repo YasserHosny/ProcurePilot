@@ -146,7 +146,7 @@
 
 ## ADR-011 — Separate bunny.net App for Background Workers
 
-- **Status:** To be superseded by ADR-030 (proposed)
+- **Status:** Accepted
 - **Context:** The extraction worker and Redis need to run alongside the API but should not
   share compute resources or restart cycles with the production app.
 - **Options considered:** (a) Add worker + Redis containers to the production app — simplest
@@ -155,7 +155,7 @@
   more ops overhead.
 - **Decision:** Separate bunny.net app (`procurepilot-workers`) with the extraction worker and
   Redis in a shared network namespace. The production app's backend connects to Redis via the
-  workers app's Anycast IP.
+  workers app's Anycast IP. *ADR-030 adds how Redis is protected there.*
 - **Consequences:**
   - Worker deployments do not restart the API or frontend.
   - Cross-app communication uses bunny.net Anycast IPs, not DNS names.
@@ -903,18 +903,24 @@
   disputed once if its outcome, or one recorded on any of its order's lines, is `disputed`, so the
   dispute rate can't pass 100%. Scorecard rule `supplier-scorecard-v1.1`.
 
-## ADR-030 — Redis Has No Public Endpoint; Workers Run in the Production App
+## ADR-030 — Shared Redis Accepts Only Known Clients over TLS
 
 - **Status:** Proposed
-- **Context:** ADR-011 put Redis in a separate app, so the backend could reach it only through a
-  public Anycast endpoint, with no password. RQ runs the function name it reads from Redis, so a
-  public Redis lets anyone run code beside the workers' credentials.
-- **Options considered:** (a) Move Redis and the workers into the production app and talk over
-  `localhost`. (b) Keep two apps and add a password; the port stays open and the password crosses
-  the internet unencrypted. (c) A managed Redis with TLS, at extra cost and with a new vendor.
-- **Decision:** (a), with a Redis password as a second layer. Supersedes ADR-011.
+- **Context:** Several apps need one Redis, and bunny.net offers only public endpoints between apps
+  (ADR-011), so Redis is reachable from the internet. RQ runs the function name it reads from Redis,
+  so whoever can write there can also run code in the workers.
+- **Options considered:** (a) Redis private inside one app: safest, but no other app can use it.
+  (b) A managed Redis: least upkeep, but a new vendor holds the data. (c) Our own Redis on
+  bunny.net that only known clients can reach.
+- **Decision:** (c). An image of our own (`infra/docker/redis.Dockerfile`) that
+  - speaks TLS only and asks every client for a certificate signed by our own CA;
+  - gives each app its own ACL user and password, limited to its own key prefix, without admin or
+    dangerous commands and without `EVAL` or `SCRIPT DEBUG`;
+  - refuses to start if a certificate or the ACL is missing, or if a user has no password.
 - **Consequences:**
-  - Port 6379 is not reachable from outside.
-  - The backend and the workers use the same `REDIS_URL`.
-  - A worker deploy can restart the API; acceptable while hosted is a demo environment.
-  - The app must stay at one instance in one region, since each instance would have its own Redis.
+  - The port stays visible on the internet, but a client without our certificate gets no answer.
+  - The owner looks after the certificates (two years) and Redis updates.
+  - RQ always uses the prefix `rq:`, so two apps that both use RQ cannot be kept apart in one Redis.
+    A second RQ app needs a second Redis container.
+  - CI starts the image and checks these rules, and fails a change that exposes Redis
+    (`scripts/ci/check_redis_exposure.py`).

@@ -27,6 +27,10 @@ COPY --chown=appuser:appgroup packages/py-logging/ /workspace/packages/py-loggin
 COPY --chown=appuser:appgroup packages/i18n/ /workspace/packages/i18n/
 COPY --chown=appuser:appgroup apps/api/ /workspace/apps/api/
 
+# Loads the client certificate for the shared Redis, when one is set (runbook §7.2).
+COPY --chmod=755 infra/redis/client-entrypoint.sh /usr/local/bin/redis-client-entrypoint.sh
+ENTRYPOINT ["/usr/local/bin/redis-client-entrypoint.sh"]
+
 USER appuser
 
 RUN uv pip install --no-cache -e .

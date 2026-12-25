@@ -170,29 +170,22 @@ computable line totals; CSV/XLSX uploads are exempt). A reviewer's save clears a
 
 ### 7.1 bunny.net App Layout
 
-One bunny.net Magic Containers app, `procurepilot-production`, runs everything (ADR-030). Hosted has
-not moved to this layout yet: `procurepilot-workers` is stopped with no endpoint, and stays stopped
-until its containers are recreated here.
+Production uses **two separate bunny.net Magic Container apps**, not one:
 
-| Container | Public endpoint | Purpose |
+| App | Containers | Purpose |
 |---|---|---|
-| `procurepilot-api` | CDN, port 8000 | API |
-| `procurepilot-web` | CDN, port 80 | SPA |
-| `procurepilot-extraction-worker`, `procurepilot-email-ingestion-worker`, `procurepilot-optimiser-worker`, `procurepilot-feedback-worker` | none | Background jobs |
-| `shared-redis` | **none** | RQ queues (§7.2) |
+| `procurepilot-production` | `procurepilot-backend` (port 8000), `procurepilot-frontend` (port 80) | API + SPA; shared network namespace |
+| `procurepilot-workers` | `procurepilot-extraction-worker`, `procurepilot-email-ingestion-worker`, `procurepilot-optimiser-worker`, `procurepilot-feedback-worker` (§7.9, created 2026-11-19), `shared-redis` (port 6379) | Background extraction, inbound-email ingestion, basket-split and feedback (digest, retention) jobs |
 
-Where the sections below say "workers app", read this app. The GitHub secret
-`BUNNY_WORKERS_APP_ID` holds the same app ID as the backend's.
-
-**Scaling:** pin the app to a single instance in a single region (min 1 / max 1), so there is one
-Redis and the feedback digest cannot be sent twice (§7.9). The
+**Scaling of the workers app (2026-11-19):** `procurepilot-workers` is pinned to a single instance
+in a single region (min 1 / max 1, Paris), so the feedback digest cannot be sent twice (§7.9). The
 cap is app-wide: it applies to every container in the app, so scaling the extraction worker
 horizontally (§3.2, §4) now means raising the cap for the whole app, or first moving the feedback
 worker to an app of its own.
 
 Each worker container runs one image with its own `CMD`; there is no process manager running
 several workers in one container. Terraform (`infra/terraform/main.tf`) manages only the
-production app's backend and frontend containers; the worker and Redis containers are created
+production app's backend and frontend containers; the workers app and its containers were created
 by hand in the bunny.net dashboard. A deploy workflow only swaps the image tag of a container that
 already exists.
 
@@ -203,35 +196,52 @@ Other API-package workers run only in `docker-compose.yml` (`export_worker`, `we
 workflow or bunny.net container yet.
 
 Containers within the same app share a network namespace (communicate via `localhost`).
-Containers in **different** apps do not, and bunny.net offers only public endpoints between them.
-That is why Redis, its producers and its consumers all live in one app (§7.2, ADR-030).
+Containers in **different** apps do not share a namespace — the backend API connects to the
+workers app's Redis via its **bunny.net Anycast endpoint**, not `localhost`. Never write that address
+in this public repository.
 
-### 7.2 Redis Networking
+### 7.2 Shared Redis
 
-Redis holds the RQ queues. RQ runs whatever function name it reads from Redis, so anyone who can
-write to Redis can run code in the workers. Two rules follow:
+Redis holds the RQ queues. RQ runs whatever function name it reads there, so anyone who can write to
+Redis can run code in the workers. `shared-redis` therefore lets in only clients that hold one of our
+certificates **and** an app password (ADR-030). Do not deploy the workers app or give Redis an endpoint
+before the steps below are done.
 
-1. **`shared-redis` has no public endpoint.** Containers of one app share a network namespace, so
-   the backend and the workers reach it at `localhost`. Never add an Anycast or CDN endpoint for
-   port 6379 (ADR-030).
-2. **Redis has a password anyway.** Every `REDIS_URL` is
-   `redis://:<redis-password>@localhost:6379/0`.
-
-Set the password in the `shared-redis` start command. In bunny.net each argument is its own
-entry; saved as one string, Redis fails to start:
+**Set up (owner, once).** On your own computer, in Git Bash or any shell with `openssl`, choose a
+directory outside every git checkout:
 
 ```
-redis-server
---requirepass
-<redis-password>
+infra/redis/make-credentials.sh ~/shared-redis init
+infra/redis/make-credentials.sh ~/shared-redis add-app procurepilot rq:
 ```
 
-Do not set `SKIP_DROP_PRIVS` on `shared-redis`: with it, Redis runs as root in the container.
+1. Run the **Publish Shared Redis Image** workflow by hand, then set the `shared-redis` container to
+   `ghcr.io/<owner>/procurepilot-shared-redis:<commit-sha>`, with no start command.
+2. Replace all of that container's variables with the four in `~/shared-redis/redis.env`. This also
+   drops `SKIP_DROP_PRIVS`: the image does not run as root.
+3. Give the container one Anycast endpoint: port 6379, **TCP only**.
+4. Put the four variables of `~/shared-redis/procurepilot.env` on the backend and on the extraction,
+   optimiser and email-ingestion workers. In `REDIS_URL`, replace `<redis-host>` with `localhost` for
+   the workers (same app) and with the endpoint's address for the backend.
+5. Run the checks in §9.1.
 
-If Redis is unreachable:
-1. Confirm the `shared-redis` container is running and its log says `Ready to accept connections`.
-2. `NOAUTH` or `WRONGPASS` in a client's log means its `REDIS_URL` has no password or an old one.
-3. Do not work around it by opening the port.
+Keep `~/shared-redis` private and backed up. `ca.key` never goes to bunny.net.
+
+**Another app.** Run `add-app <name> <prefix>:`, update `shared-redis` from the new `redis.env`, and
+give the app its own `.env` file; it needs `infra/redis/client-entrypoint.sh` or its own way to load
+the certificate files. It can only use keys that start with its prefix. RQ's prefix is always `rq:`, so
+a second app that uses RQ needs a Redis container of its own.
+
+**If a password or certificate leaks:** start over with a new directory and replace the variables
+everywhere; the old certificates stop working because the CA is new. Do the same before the
+certificates expire, two years after `init`.
+
+**If Redis is unreachable:**
+1. A `shared-redis: ... refusing to start` line in its log names the missing variable.
+2. `certificate` errors in a client's log: its three `REDIS_TLS_*_B64` variables are missing or come
+   from another `init`.
+3. `WRONGPASS` or `NOPERM`: the client has an old password, or uses a key or command it may not.
+4. Do not work around it by opening an unprotected port.
 
 ### 7.3 Extraction Worker Environment Variables
 
@@ -243,7 +253,8 @@ must be configured on the `procurepilot-extraction-worker` container in the work
 | `SUPABASE_URL` | Supabase project URL |
 | `SUPABASE_SERVICE_ROLE_KEY` | Service-role key for storage and DB writes |
 | `DATABASE_URL` | Direct Postgres connection string |
-| `REDIS_URL` | `redis://:<redis-password>@localhost:6379/0` (same app as Redis) |
+| `REDIS_URL` | `rediss://procurepilot:<password>@localhost:6379/0` (same app as Redis, §7.2) |
+| `REDIS_TLS_CA_B64`, `REDIS_TLS_CERT_B64`, `REDIS_TLS_KEY_B64` | Client certificate for Redis (§7.2) |
 | `EXTRACTION_PROVIDER_MODE` | `stub`, `bedrock`, or `azure_di` |
 | `EXTRACTION_CONFIDENCE_THRESHOLD` | Default `0.85` |
 | `AWS_ACCESS_KEY_ID` | For Bedrock provider |
@@ -253,13 +264,14 @@ must be configured on the `procurepilot-extraction-worker` container in the work
 | `AZURE_DI_KEY` | For Azure Document Intelligence |
 | `LOG_LEVEL` | `debug`, `info` (default), `warning`, `error`, `critical` |
 
-The backend uses the same `REDIS_URL`, because Redis is in the same app (§7.2).
+The worker's `REDIS_URL` uses `localhost` because Redis is in the same workers app. The
+backend's uses the Anycast address because Redis is in a different app.
 
 ### 7.4 Extraction Provider Mode Switching
 
 To switch the extraction provider (e.g. from `stub` to `bedrock`):
 
-1. Go to bunny.net dashboard → `procurepilot-production` app → Container settings.
+1. Go to bunny.net dashboard → `procurepilot-workers` app → Container settings.
 2. Edit `procurepilot-extraction-worker` → Environment variables tab.
 3. Change `EXTRACTION_PROVIDER_MODE` to the desired value.
 4. Click **Update Container**, then **Save Changes** (this triggers a redeployment).
@@ -321,13 +333,13 @@ RQ consumer on the `basket-split` queue. If it is not running, `basket_split_job
 (built from `infra/docker/optimiser.Dockerfile`, rolled by
 `.github/workflows/deploy-optimiser-worker.yml`, which only **updates** an existing container).
 
-**One-time owner step:** in the `procurepilot-production` app, create a container named exactly
+**One-time owner step:** in the `procurepilot-workers` app, create a container named exactly
 `procurepilot-optimiser-worker` from that image (no public port, no endpoint needed) with:
 
 | Variable | Required | Value |
 |---|---|---|
 | `DATABASE_URL` | yes | Supabase pooler connection string (the worker disables prepared statements itself) |
-| `REDIS_URL` | yes | `redis://:<redis-password>@localhost:6379/0` (same app as `shared-redis`); must be the **same** Redis the backend's `REDIS_URL` points at |
+| `REDIS_URL` and the three `REDIS_TLS_*_B64` | yes | From §7.2, with `localhost` (same workers app as `shared-redis`); must be the **same** Redis the backend's `REDIS_URL` points at |
 | `BASKET_SPLIT_QUEUE_NAME` | yes | `basket-split` (must equal the backend's value) |
 
 No other variables are read (`services/optimiser/.../settings.py`). Then **Save Changes** at the
@@ -356,7 +368,7 @@ quotes pile up as `pending` jobs and never reach the Quotation Inbox. Image:
 `infra/docker/email-ingestion-worker.Dockerfile` and rolled by
 `.github/workflows/deploy-email-ingestion-worker.yml`, which only **updates** an existing container.
 
-**One-time owner step:** in the `procurepilot-production` app, create a container named exactly
+**One-time owner step:** in the `procurepilot-workers` app, create a container named exactly
 `procurepilot-email-ingestion-worker` from that image (no public port, no endpoint). It runs the
 API package and loads the API's full `Settings`, so it exits at start-up unless every required
 API setting is present. Copy them from the backend container:
@@ -369,7 +381,7 @@ API setting is present. Copy them from the backend container:
 | `API_HOST`, `API_PORT`, `API_ENV`, `API_LOG_LEVEL`, `API_CORS_ORIGINS` | yes | Same values as the backend; required by `Settings` |
 | `WEB_API_BASE_URL`, `WEB_DEFAULT_LOCALE` | yes | Same as the backend |
 | `PLATFORM_INVITATION_TTL_DAYS`, `MEMBER_INVITATION_TTL_DAYS`, `RATE_LIMIT_AUTH` | yes | Same as the backend; required by `Settings` |
-| `REDIS_URL` | yes in practice | `redis://:<redis-password>@localhost:6379/0` (same app as `shared-redis`). The default has no password, so set it; extraction is enqueued here, so it must be the Redis the extraction worker consumes |
+| `REDIS_URL` and the three `REDIS_TLS_*_B64` | yes in practice | From §7.2, with `localhost` (same workers app as `shared-redis`). The default has no TLS and is refused; extraction is enqueued here, so it must be the Redis the extraction worker consumes |
 | `EXTRACTION_QUEUE_NAME` | if changed | Must equal the extraction worker's queue name |
 | `INGESTION_RAW_BUCKET` | if changed | Storage bucket for raw emails (default in `config.py`) |
 
@@ -444,7 +456,7 @@ set up; repeat them only for a new environment (such as the production pilot app
 
 **One-time owner steps:**
 
-1. In the `procurepilot-production` app (the one `BUNNY_WORKERS_APP_ID` points at), create a container
+1. In the `procurepilot-workers` app (the one `BUNNY_WORKERS_APP_ID` points at), create a container
    named exactly `procurepilot-feedback-worker` from
    `ghcr.io/<owner>/procurepilot-feedback-worker:latest`. No public port, no endpoint. Keep it at
    **one instance**: the digest has no cross-process lock, so two instances can send an operator
@@ -610,7 +622,7 @@ token is never in the audit trail. Run outside the API's venv, put `packages/py-
 
 bunny.net exposes container stdout/stderr in the dashboard:
 
-1. Go to bunny.net → select the app (`procurepilot-production`).
+1. Go to bunny.net → select the app (`procurepilot-production` or `procurepilot-workers`).
 2. Select the container → **Logs** tab.
 3. API logs are structured JSON; search for `"trace_id":"<value>"` to follow a single request.
 
@@ -655,12 +667,42 @@ Log level is controlled by the `LOG_LEVEL` env var on the worker container (defa
 - [ ] `docker compose up --build` succeeds locally.
 - [ ] GHCR images pushed with `latest` tag.
 - [ ] Bunny production app containers updated and healthy.
-- [ ] Worker and `shared-redis` containers updated and healthy.
-- [ ] Redis reachable from the backend at `localhost`, with the password, and not from the internet.
+- [ ] Bunny workers app containers updated and healthy.
+- [ ] Backend and workers reach Redis over TLS (§7.2).
+- [ ] Security checklist passed (§9.1).
 - [ ] Extraction worker `EXTRACTION_PROVIDER_MODE` set correctly (not `stub` in production).
 - [ ] RLS enabled on all tables.
 - [ ] Smoke test: onboard → upload → extract → compare → record saving.
 - [ ] Verify extraction provenance shows the expected AI provider (not `stub-provider-v1`).
+
+### 9.1 Security Checklist
+
+Go through it before every deploy that adds or changes a container, endpoint or key, and once a month.
+CI covers what is in the repository; the dashboard settings can only be checked by hand.
+
+**Endpoints (bunny.net, every app)**
+- [ ] Only web containers have an endpoint. The one exception is `shared-redis`, set up as in §7.2.
+- [ ] No database, cache, queue or admin port is open. If one must be, it needs TLS and a login first.
+- [ ] No endpoint has UDP on unless the service needs it.
+
+**Redis**
+- [ ] From a computer without the certificate, `redis-cli -h <address> ping` and
+      `redis-cli --tls --insecure -h <address> ping` both fail.
+- [ ] `shared-redis` runs our image, not the stock `redis` one.
+- [ ] Each app has its own user, and apps no longer in use are removed.
+
+**Keys**
+- [ ] Each container holds only the keys it uses.
+- [ ] No password, key or server address is in the repository, a ticket or a chat.
+- [ ] Keys that were ever exposed have been changed at the provider, not only in bunny.net.
+
+**Watching**
+- [ ] CPU and cost of every app look normal. A jump nobody caused is a reason to stop the app and read
+      its logs the same day.
+- [ ] Images and packages have no known serious hole (CI "Dependency audit").
+
+**If you suspect a break-in:** stop the app, remove the endpoint, save the logs (bunny.net keeps only a
+few days), change every key the app held, and only then deploy again.
 
 ## 10. GHCR Package Visibility
 
