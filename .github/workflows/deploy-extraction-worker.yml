@@ -7,7 +7,6 @@ on:
     paths:
       - 'services/extraction-worker/**'
       - 'infra/docker/extraction-worker.Dockerfile'
-      - 'infra/redis/client-entrypoint.sh'
       - '.github/workflows/deploy-extraction-worker.yml'
   workflow_dispatch:
 

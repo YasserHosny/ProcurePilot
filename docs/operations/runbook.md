@@ -215,14 +215,17 @@ infra/redis/make-credentials.sh ~/shared-redis init
 infra/redis/make-credentials.sh ~/shared-redis add-app procurepilot rq:
 ```
 
-1. Run the **Publish Shared Redis Image** workflow by hand, then set the `shared-redis` container to
+1. Run the **Publish Shared Redis Image** workflow by hand (GitHub offers the button once the workflow
+   is on `main`), then set the `shared-redis` container to
    `ghcr.io/<owner>/procurepilot-shared-redis:<commit-sha>`, with no start command.
 2. Replace all of that container's variables with the four in `~/shared-redis/redis.env`. This also
    drops `SKIP_DROP_PRIVS`: the image does not run as root.
 3. Give the container one Anycast endpoint: port 6379, **TCP only**.
-4. Put the four variables of `~/shared-redis/procurepilot.env` on the backend and on the extraction,
-   optimiser and email-ingestion workers. In `REDIS_URL`, replace `<redis-host>` with `localhost` for
-   the workers (same app) and with the endpoint's address for the backend.
+4. The backend and the three workers need images that start through
+   `infra/redis/client-entrypoint.sh`. Merge that change only after steps 1 to 3, because it deploys
+   all four. Then put the four variables of `~/shared-redis/procurepilot.env` on the backend and on
+   the extraction, optimiser and email-ingestion workers. In `REDIS_URL`, replace `<redis-host>` with
+   `localhost` for the workers (same app) and with the endpoint's address for the backend.
 5. Run the checks in §9.1.
 
 Keep `~/shared-redis` private and backed up. `ca.key` never goes to bunny.net.
