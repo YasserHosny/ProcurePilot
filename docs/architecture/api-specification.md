@@ -355,10 +355,17 @@ viewer are read-only.
 ### `POST /imports/{import_id}/commit`
 
 - Requires bearer auth and owner or buyer role.
-- Commits a previously validated import all-or-nothing.
+- Commits a previously validated import in one transaction.
 - Request field: optional `on_duplicate` (`skip` or `update`), default `skip`.
-- Returns `200` with `ImportResult` fields `import_id`, `created`, `skipped`, and `updated`.
-- Returns `409` when the import had errors or was already committed.
+- New products are added only up to the plan's remaining `active_catalogue_products` capacity
+  (PPS-299); the rest are not added and their source lines come back in `refused_plan_limit`.
+  Updates and skipped duplicates use no capacity, and a workspace with no billing account has no
+  cap.
+- Returns `200` with `ImportResult` fields `import_id`, `created`, `skipped`, `updated`, and
+  `refused_plan_limit` (list of file line numbers; empty when nothing was refused).
+- Returns `409` when the import had errors or was already committed (`details.reason`
+  `import_has_errors`, `import_already_committed`, `import_not_committable`, or
+  `import_payload_unavailable`).
 
 ### `GET /reference/base-units`
 
@@ -467,6 +474,14 @@ Every monetary value is a `Money` object with `amount` as a decimal string and e
   from the link, or the caller may not act on the RFQ.
 - Corrections are recorded as human decisions on field provenance records; original extracted
   values are retained.
+- Setting `currency` goes through the database function `set_quotation_currency` (PPS-298). On a
+  quote the extraction worker found printed with no currency anywhere (internal column
+  `quotation.printed_without_currency`, not returned by the API), it also restores each line's
+  uncorrected extracted `unit_price`, `delivery_fee`, and `discount`, and the quotation's
+  `stated_total`, in that currency; clearing the
+  currency clears them. A correction is never overwritten. On such a quote, a save that would
+  leave a line amount or the stated total in another currency returns `409` (`currency_mismatch`).
+  An unsupported currency returns `409` (`invalid_currency`).
 - Returns `200` with the updated `QuotationDetail`.
 - Returns `403` when the caller's role may not correct quotations.
 - Returns `404` when the quotation is not in the caller's workspace.
@@ -2496,6 +2511,25 @@ Role-based access control is evaluated individually per endpoint:
     and a repeat delivery of a `Message-ID` already logged for the workspace leaves that row as it is (only
     an `email_duplicate` audit event is written; a `failed` row is retried in place).
 
+### `POST /webhooks/mailgun/events`
+
+- PPS-242. Public endpoint called by a domain-level Mailgun webhook for RFQ emails; **no Bearer auth**.
+- Rate limited (`RATE_LIMIT_MAIL_EVENTS_WEBHOOK`, default 300/minute).
+- Request: Mailgun's JSON event body, `signature` (`timestamp`, `token`, `signature`) and `event-data`.
+  The signature is verified with HMAC-SHA256 against `MAILGUN_SIGNING_KEY`, and the timestamp must be within
+  `MAILGUN_MAX_TIMESTAMP_SKEW_SECONDS` (default 900) of now.
+- Records two events against an RFQ recipient: `delivered`, and a permanent `failed` (recorded as `bounced`,
+  with the provider's description as the reason, at most 500 characters). Each RFQ email carries its recipient's id
+  as the Mailgun variable `rfq_recipient_id`; the event is stored with the email's `Message-ID` and counts only
+  while it is the recipient's current email. Opens, temporary failures and every other event, and mail that is
+  not an RFQ email, are acknowledged and dropped. A repeated event (same Mailgun event id) is stored once.
+- A recorded bounce on a `responded` RFQ in a workspace with an enabled guardrail queues a `guardrail_eval`
+  job, since the bounce may be what the guardrail was waiting for (PPS-244).
+- Returns `200` with `{"status": "recorded"}`, or `{"status": "ignored"}` for an event it does not record or
+  one naming no RFQ recipient. Mailgun retries until it gets a `200`, so a valid event that is not ours is acknowledged.
+- Returns `401` (`AuthenticationError`) for a missing or invalid signature, a stale timestamp, or no
+  `MAILGUN_SIGNING_KEY` configured, and `422` (`invalid_json`) for a body that is not a JSON object.
+
 ### `POST /capture`
 
 - Owner or buyer role (`require_role(owner, buyer)`). Rate limited (`rate_limit_capture_upload`, default 30/minute).
@@ -2871,7 +2905,12 @@ Role-based access control is evaluated individually per endpoint:
        subsequent syncs are unbounded (`date(1970, 1, 1)`).
     5. Fetches external bills (`connector.list_bills(since)`), copies denormalized `matched_supplier_id` from the matched vendor,
        and upserts `synced_bill`.
-    6. Executes `MatchingService.match_bills()` to automatically link qualifying bills to `purchase_record` rows.
+    6. Executes `MatchingService.match_bills()` to automatically link qualifying bills. Since PPS-253 a bill
+       matches a whole `purchase_order` (submitted, confirmed, partially received, received, or closed; compared
+       on its gross `total_amount`, tax included), or a `purchase_record` recorded without an order. A candidate
+       qualifies on the same supplier and currency, an amount within 0.01, and a date within 14 days; a bill
+       with no or several qualifying candidates stays unmatched. An order or purchase already matched is not
+       matched again.
     7. Updates `last_synced_at = now()` on `accounting_connection`.
     8. Executes `ReconciliationService.recompute_discrepancies()` to derive and persist reconciliation exceptions.
 - Auditing: Records `accounting.sync_started` and `accounting.sync_completed` (with payload target containing `vendors_synced`,
@@ -2893,7 +2932,10 @@ Role-based access control is evaluated individually per endpoint:
   - `limit`: optional integer, capped between 1 and 100 (default 50).
   - `match_status`: optional filter enum (`matched` or `unmatched`).
 - Query mechanics: Joins `synced_bill` with `synced_vendor` (to provide `vendor_name`) and `LEFT JOIN` against
-  `purchase_bill_match` (to compute `matched: boolean` and populate `purchase_record_id`).
+  `purchase_bill_match` (to compute `matched: boolean`) and `purchase_order`. A bill matched to an order
+  carries `purchase_order_id` and `order_number` with `purchase_record_id` null; one matched to a purchase
+  recorded without an order carries `purchase_record_id` (PPS-253).
+- Also returns nullable `due_date` and `remaining_balance` (`Money`), and `total` (the filtered count) on the list.
 - Decimal precision: `amount` is serialized strictly as a string (never float) to maintain exact monetary precision.
 - Returns `200 OK` with `SyncedBillList`:
 
@@ -2909,10 +2951,15 @@ Role-based access control is evaluated individually per endpoint:
       "bill_date": "2026-09-15",
       "provider_status": "open",
       "matched": true,
-      "purchase_record_id": "00000000-0000-4000-8000-000000000701"
+      "purchase_record_id": null,
+      "purchase_order_id": "00000000-0000-4000-8000-000000000711",
+      "order_number": "PO-000042",
+      "due_date": "2026-10-15",
+      "remaining_balance": { "amount": "1250.5000", "currency": "EUR" }
     }
   ],
-  "next_cursor": null
+  "next_cursor": null,
+  "total": 1
 }
 ```
 
@@ -2930,6 +2977,12 @@ Role-based access control is evaluated individually per endpoint:
   - `synced_bill_detail` (`SyncedBillDetail | null`): `vendor_name`, `amount` (string), `currency`, `bill_date`.
   - `purchase_record_detail` (`PurchaseRecordDetail | null`): `supplier_name`, `amount` (string), `currency`, `date`
     (derived from `coalesce(ordered_at, recorded_at)`).
+  - `purchase_order_detail` (`PurchaseOrderDetail | null`): `order_number`, `status`, `order_date`, and nullable
+    `total_amount`/`total_currency` (the order's gross total, which a matched bill is compared with).
+- Since PPS-253 a discrepancy about an order carries `purchase_order_id` (with `purchase_record_id` null):
+  `unmatched_purchase` for a sent order with no bill after 30 days, and `amount_mismatch` when a bill matched to
+  an order differs from the order's `total_amount` by more than 0.01 or is in another currency. Purchases
+  recorded without an order keep `purchase_record_id`.
 - Returns `200 OK` with `ReconciliationDiscrepancyList`:
 
 ```json
@@ -2940,6 +2993,7 @@ Role-based access control is evaluated individually per endpoint:
       "discrepancy_type": "amount_mismatch",
       "synced_bill_id": "00000000-0000-4000-8000-000000000601",
       "purchase_record_id": "00000000-0000-4000-8000-000000000701",
+      "purchase_order_id": null,
       "status": "open",
       "detected_at": "2026-09-18T10:30:00Z",
       "resolved_by": null,
@@ -3520,7 +3574,10 @@ Constitution Principle III (see `test_rfq_guardrail_boundary.py`'s executable pr
   `sent`, `failed`, or `manual` (spec 026: added by linking the supplier's quote; never emailed or
   reminded). Recipient send record fields
   track delivery state: `failure_reason` (`delivery_error`, `missing_contact_email`, or `null`),
-  `send_attempts` (integer >= 0), and `last_attempt_at` (nullable timestamptz). Reminder fields:
+  `send_attempts` (integer >= 0), and `last_attempt_at` (nullable timestamptz). Delivery fields
+  (PPS-242, from `POST /webhooks/mailgun/events`): nullable `delivery_status` (`delivered` or
+  `bounced`; a bounce outranks a delivery) and nullable `delivery_status_at`, for the email last
+  sent; null until an event arrives and for a recipient never emailed. Reminder fields:
   `reminder_count`, nullable `last_reminder_at`, `can_remind`, and nullable `remind_blocked_reason`
   (see the reminder endpoints below).
 - Also carries `converted_purchase_request_ids` (every purchase request prepared from this RFQ —
@@ -3577,8 +3634,9 @@ Constitution Principle III (see `test_rfq_guardrail_boundary.py`'s executable pr
 - Returns `200` with the reminder email as it would be sent (`subject`, `body_text`, `locale`),
   `allowed`, and nullable `blocked_reason`.
 - `blocked_reason` is one of `not_permitted` (a buyer who did not create the RFQ), `rfq_not_open`
-  (not `sent`/`responded`, or past `needed_by_date`), `not_delivered`, `replied`, `too_early`
-  (within 24 hours of the send), `cooldown` (within 24 hours of the last reminder), or
+  (not `sent`/`responded`, or past `needed_by_date`), `not_delivered`, `replied`, `bounced`
+  (the provider reported a permanent failure for the email; PPS-285), `too_early` (within 24 hours
+  of the send), `cooldown` (within 24 hours of the last reminder), or
   `limit_reached` (two reminders already sent).
 
 ### `POST /rfq/{rfq_id}/recipients/{recipient_id}/reminder`
@@ -3628,8 +3686,18 @@ Constitution Principle III (see `test_rfq_guardrail_boundary.py`'s executable pr
   `linked_by_name` (who linked a member link), nullable `quote_expiry_date`, `quote_expired` (a
   landed cost on this reply has lapsed, so the comparison and the split leave it out),
   `supplier_terms_apply` (the supplier has a delivery fee, minimum order, or quantity tiers that
-  only the split prices), `guardrail_evaluations` (`guardrail_id`, `fired`, `reason`, nullable
-  `purchase_request_id`), and `rfq_landed_costs`.
+  only the split prices), `guardrail_evaluations`, and `rfq_landed_costs`.
+- Each `guardrail_evaluations` item has `guardrail_id`, `fired`, `reason`, nullable
+  `purchase_request_id`, and nullable fields set only with two reasons: `awaiting_reply_count` and
+  `recipient_count` with `awaiting_replies` (PPS-244), and `split_saving_amount`,
+  `split_saving_currency`, and `split_saving_pct` (a fraction, 4 decimal places) with
+  `split_cheaper` (PPS-148). `reason` is `fired` or one of: `rfq_converted`, `rfq_not_open`,
+  `min_response_count_not_met`, `responses_pending`, `awaiting_replies`, `no_eligible_response`,
+  `response_archived`, `response_refused`, `captured_before_guardrail`, `partial_line_response`,
+  `currency_mismatch`, `supplier_not_allowed`, `category_allowlist_unsupported`,
+  `exceeds_max_order_value`, `no_price_history_baseline`, `price_variance_exceeded`,
+  `tied_responses`, `not_lowest_price`, `would_fire`, `ambiguous_guardrails`, or
+  `split_cheaper`.
   Refused responses remain visible for the audit trail, including replies with no readable lines;
   the compare view labels them refused and offers no Prepare Request action.
 - Scoped per FR-016: the RFQ's creator, or any owner/buyer, may read it.
@@ -3693,7 +3761,9 @@ Constitution Principle III (see `test_rfq_guardrail_boundary.py`'s executable pr
   `supplier_allowlist`/`category_allowlist`, `min_response_count` (default `1`),
   `max_price_variance_pct` (required; a fraction from 0 to 1, so `0.1` is 10%), `default_branch_id`
   (required — an automatic firing has no human to pick a branch, so the owner must configure one
-  explicitly), optional `default_cost_centre_id`, optional `enabled` (default `true`).
+  explicitly), optional `default_cost_centre_id`, optional `enabled` (default `true`), optional
+  `split_hold_threshold_pct` (PPS-148; a fraction from 0 to 1, default `0.0100` = 1%; `null` turns
+  the split hold off).
 - Refuses (`422`, FR-013) a `max_order_value_amount` of zero or negative.
 - Records an `rfq.guardrail_changed` audit event.
 - Returns `201` with the created `AutoPreparationGuardrail`.
@@ -3705,13 +3775,14 @@ Constitution Principle III (see `test_rfq_guardrail_boundary.py`'s executable pr
 
 ### `PATCH /rfq/guardrails/{guardrail_id}`
 
-- Owner-only. Partial update — only the supplied fields change.
+- Owner-only. Partial update — only the supplied fields change. An explicit `null`
+  `split_hold_threshold_pct` turns the split hold off; an omitted one leaves it unchanged.
 - Same FR-013 rejection as creation applies to a supplied `max_order_value_amount`.
 - Records an `rfq.guardrail_changed` audit event naming which fields changed.
 - Returns `200` with the updated `AutoPreparationGuardrail`, or `404` if the guardrail doesn't
   exist in this tenant.
 
-### Guarded auto-preparation (no endpoint — a background effect of email capture)
+### Guarded auto-preparation (no endpoint — run by the email-ingestion worker when match decisions settle, ADR-019)
 
 When a captured RFQ response makes every condition of an enabled guardrail true — the RFQ still
 open, the tenant's configured minimum number of responses received, the response's every line
@@ -3728,6 +3799,26 @@ plus a dedicated `rfq.auto_prepared` audit event distinct from the manual path's
 response that fails even one condition is left for the manual `POST /rfq/{rfq_id}/prepare-request`
 path with no special treatment. Disabling or tightening a guardrail only affects responses
 evaluated after the change (FR-014) — an already-fired event is never retroactively altered.
+
+Evaluation runs as a `guardrail_eval` job on the email-ingestion worker, queued when a reply's
+match decisions settle (ADR-019), not at capture. It does not fire while any reply is still in
+review (`responses_pending`), and since PPS-244 it waits while any supplier the RFQ was emailed to
+(recipient `sent`, email not bounced) has not replied and the needed-by date has not passed
+(`awaiting_replies`); a failed send or bounced email is not awaited, and a `manual` recipient has
+replied by definition. Nothing else re-evaluates on the needed-by date, so the worker sweeps every
+`GUARDRAIL_DUE_SWEEP_INTERVAL_SECONDS` (default 3600) and queues one `guardrail_eval` for each
+`responded` RFQ past its date, in a workspace with an enabled guardrail, with a supplier still
+unheard from. A recorded bounce also queues one (see `POST /webhooks/mailgun/events`).
+
+Since PPS-148, when exactly one guardrail would fire, it holds instead (reason `split_cheaper`,
+nothing prepared) if splitting the RFQ saves more than its `split_hold_threshold_pct` of the
+winning reply's landed total. The split is priced from the replies «Split between suppliers» would
+use (the latest reviewed, fully matched reply per supplier), each RFQ product at its lowest landed
+cost across them (`current_landed_cost`, as the Responses grid shows). There is no hold, and the
+guardrail fires as before, when the split would be refused (one supplier, mixed currencies),
+supplier terms apply to any of those replies, the winner lacks a landed cost for an RFQ product,
+the landed costs are in more than one currency, or the threshold is `null`. A held RFQ stays open
+until a person splits or prepares it; nothing re-fires it on its own.
 
 ## RFQ split and request groups (spec 024)
 

@@ -96,6 +96,10 @@ a production deploy needed your approval in GitHub.
 1. **User:** add a Mailgun inbound domain for production (e.g. `in.<E1-a domain>`, MX records),
    separate from staging's, so a pilot's forwarded quotes can never land in the demo DB.
 2. **Orch:** add a Mailgun route to the production webhook; set the webhook signing key.
+   Register the domain-level event webhook too (Delivered and Permanent failure →
+   `https://<E1-a API host>/api/v1/webhooks/mailgun/events`, runbook §7.8). Without it a bounced
+   supplier never shows as bounced, and the guardrail waits for that supplier until the needed-by
+   date. Test it a few minutes after creating it: Mailgun never retries «delivered».
 3. **Orch:** send a test quote email to a test tenant's ingestion address and confirm it arrives
    and is extracted.
 

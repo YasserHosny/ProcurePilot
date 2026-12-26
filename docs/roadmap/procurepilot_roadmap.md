@@ -34,6 +34,7 @@
 | 1.1 | 2026-10-18 | Added Delivery Status (release ledger, gates, partial and deferred scope); first pilot market (Egypt); new risks 16–21 from the hosted demo build; walkthrough rule in the Definitions of Done; decision status in §20.2; current next actions in §21 |
 | 1.2 | 2026-10-18 | Delivery Status: demo findings count, security review (R3.2–R4.3), background workers not deployed on hosted; §10.8 internal review row; risk 19 widened; §21.1 refreshed |
 | 1.3 | 2026-11-19 | Delivery Status: spec 025 (in-app feedback) in the release ledger; feedback worker on hosted; VAT-inclusive quotes (ADR-021) no longer open; hosted demo and pilot domains |
+| 1.4 | 2026-12-09 | Delivery Status: spec 026 (link uploaded quote to RFQ) in the release ledger; the W2 split gap closed by the guardrail's split hold (PPS-148) |
 
 ---
 
@@ -69,8 +70,9 @@ release's spec was built and merged; it does not mean the phase's business gate 
 | 4 | R4.3 RFQ sourcing + guardrails | `021-rfq-sourcing-autonomy` | Shipped | Evidence: `docs/quality/r4.3-release-evidence.md` |
 | Pilot | Home currency (Egypt) | `022-home-currency-readiness` | Merged, 3 tasks open | Real-quote extraction run, mobile screenshots, full test pass |
 | Pilot | RFQ-aware matching | `023-rfq-aware-matching` | Shipped | Replies to an RFQ match the RFQ's own lines; match decisions are correctable by supersession (ADR-022). Open: T027 (recorded Azure DI fixtures), T030, T033, T034 |
-| Pilot | RFQ basket split | `024-rfq-basket-split` | Shipped | A split becomes one request group approved as one (ADR-023). Open: T002. Split is unreachable on a workspace with an enabled guardrail (W2, PPS-148) |
+| Pilot | RFQ basket split | `024-rfq-basket-split` | Shipped | A split becomes one request group approved as one (ADR-023). Open: T002. A guardrail holds instead of firing when a split saves more than its threshold (W2, PPS-148, built 2026-12-07) |
 | Pilot | In-app feedback | `025-user-feedback` | Shipped 2026-11-19 | PRs #590, #593, #596. Any member sends text, up to 5 screenshots and one voice message from the app shell and sees their own list (`/feedback`); the owner has a read-only workspace inbox (`/feedback/workspace`); platform operators triage across workspaces (`/platform/feedback`, ADR-027) with an optional daily digest. Kept 12 months |
+| Pilot | Link uploaded quote to RFQ | `026-link-uploaded-quote-to-rfq` | Shipped 2026-12-03 | PRs #635–#646. A quote that arrived outside the email thread (a WhatsApp photo, a forwarded PDF) is uploaded and linked to its RFQ, and then counts as a reply everywhere: Responses, RFQ-aware matching, the guardrail and the split. A supplier the RFQ wasn't sent to is added as «Added manually» (ADR-028) |
 
 Since 2026-10-15 the hosted demo tenant build has produced 50 findings in `docs/gtm/demo-tenant/README.md`:
 47 are marked fixed, 20 is partly fixed, 43 is a recorded decision and 50 is not yet explained. The round-1

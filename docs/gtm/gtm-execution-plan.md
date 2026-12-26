@@ -187,7 +187,7 @@ since the 2026-10-24 move; the old `PP` key is in brackets.
 | P-274 | PPS-303 | P-275 | PPS-304 | P-276 | PPS-305 |
 | P-277 | PPS-306 | P-278 | PPS-307 | P-268 | PPS-295 |
 | P-269 | PPS-296 | P-270 | PPS-297 | P-279 | PPS-293 |
-| P-280 | PPS-294 | P-281 | PPS-310 | | |
+| P-280 | PPS-294 | P-281 | PPS-310 | P-282 | PPS-308 |
 | P-160 | PPS-184 | P-161 | PPS-185 | P-162 | PPS-186 |
 | P-163 | PPS-187 | P-164 | PPS-188 | P-165 | PPS-189 |
 | P-166 | PPS-190 | P-167 | PPS-191 | P-168 | PPS-192 |
@@ -502,6 +502,7 @@ PR → CI → merge → link PR on the PPS task. Refs are in the GTM plan's curr
 | [x] P-279 | — | Monthly budgets don't roll over: a request needed next month shows «No budget configured» although the cost centre has a budget (G9). Owner decision 2026-12-13: a budget applies to every period (recurs until changed) and a request counts against the period it is needed in. Medium | Orch | — | Done (PPS-293): #745; budgets repeat every period, no migration |
 | [x] P-280 | — | Split approval shows a different «Remaining» on each request of one split; show one group figure before and after approval (G10). Owner 2026-12-13: fix. Medium | Orch | — | Done (PPS-294): #746; a separate «remaining after approval» figure is not shown |
 | [x] P-281 | — | No operator path to invite a new customer on hosted: `pnpm db:seed` is local-only and Nuvara's platform invitation was a hand-written insert. Operator CLI (create / list / revoke, audited) that prints the sign-up link, sign-up reads `?token=`, runbook. Medium | Orch | — | Done (PPS-310): #747; runbook §7.11; first run on hosted is the owner's |
+| [ ] P-282 | — | Bring `docs/` up to date with `main` (owner, 2026-12-09): ADR notes for drifted decisions (extraction on Azure DI, analyst stub, Mailgun live, eval gate as built), and other stale docs. Low | Orch | — | In Review (PPS-308) |
 
 ### E — Pilot environment
 

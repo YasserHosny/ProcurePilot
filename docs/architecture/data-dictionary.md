@@ -371,6 +371,7 @@ Constraints:
 | `status` | enum | `pending`, `extracting`, `extracted`, `in_review`, `reviewed`, or `refused` |
 | `prices_include_vat` | boolean | Required; default `false`. True when the document states its printed prices include VAT (ADR-021). Extraction sets it from that statement; the reviewer confirms or changes it. Existing rows are `false`; nothing is reinterpreted retroactively. Landed-cost rule v2 reads it |
 | `previous_quotation_id` | uuid | Optional FK -> Quotation; links a supplier re-quote without replacing history |
+| `printed_without_currency` | boolean | Required; default `false`. Set by the extraction worker only when the document shows no currency anywhere (no marker, no «Currency:» label, no code from Azure) (PPS-298). Only such a quote has its extracted amounts restored when a reviewer sets its currency through `set_quotation_currency()` (security invoker; refuses `currency_mismatch` and `quotation_not_editable`) |
 | `stated_total_amount` | numeric(18,4) | Optional stated quotation total amount |
 | `stated_total_currency` | text | Optional FK -> `supported_currency.code`; required exactly when amount is present |
 | `arithmetic_status` | enum | Optional `not_applicable`, `reconciled`, or `mismatch` |

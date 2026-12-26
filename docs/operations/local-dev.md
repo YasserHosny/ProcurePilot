@@ -67,7 +67,7 @@ pnpm db:migrate
 direct connection or the session pooler (port 5432), never the transaction pooler on port 6543.
 Agents running the Supabase CLI against hosted must add `--yes`, since there is no one to answer
 its prompt. Deploys never run migrations, so apply new ones before deploying code that needs them;
-`supabase migration list` shows what hosted has (197 files, all applied, as of 2026-11-19).
+`supabase migration list` shows what hosted has (220 files, all applied, as of 2026-12-09).
 
 `db:migrate` then runs `pnpm db:check-privileges`, a read-only check that every migration file is
 recorded as applied and that `anon`/`authenticated` hold no table rights the migrations do not
@@ -93,7 +93,13 @@ pnpm db:invite-member --owner-email owner@example.com --email new.person@example
 Add `--tenant-id` if the owner owns several workspaces, and `--replace` to revoke and re-issue a
 still-pending invitation. Set `WEB_ORIGIN` to the hosted web app so the link points there.
 
-All three commands require `DATABASE_URL` from `.env` to point at the hosted Supabase Postgres database.
+Move a workspace to another plan (audited; the operator email goes on the audit event):
+
+```bash
+pnpm db:set-workspace-plan --tenant-id <workspace uuid> --plan growth --operator-email you@example.com
+```
+
+All four commands require `DATABASE_URL` from `.env` to point at the hosted Supabase Postgres database.
 
 ## Stop
 

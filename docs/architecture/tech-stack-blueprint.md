@@ -3,7 +3,7 @@
 > Reference for the technologies, versions, and structure that make up ProcurePilot, and how to
 > replicate this architecture in a new project. Business logic is out of scope — this is the stack.
 >
-> Last reviewed against the codebase: 3 Dec 2026 (`main` after spec 026). If a version here
+> Last reviewed against the codebase: 9 Dec 2026 (`main` at `73e89e0d`). If a version here
 > disagrees with a `pyproject.toml` / `package.json` / `pubspec.yaml`, the manifest wins — update
 > this file.
 
@@ -27,7 +27,7 @@ ProcurePilot/
 │   ├── ui/             Shared design tokens (`src/tokens.scss`)
 │   └── py-logging/     `procurepilot-logging` — structured JSON logging (editable install)
 ├── services/
-│   ├── extraction-worker/   RQ worker — quotation extraction (AWS Bedrock + Azure DI + structured parse)
+│   ├── extraction-worker/   RQ worker — quotation extraction (Azure DI on hosted; Bedrock + structured parse)
 │   ├── optimiser/           RQ worker — basket split (OR-Tools CP-SAT)
 │   └── matching-worker/     README only — matching runs synchronously inside apps/api
 ├── ml/
@@ -35,7 +35,7 @@ ProcurePilot/
 │   ├── benchmarks/     benchmark formats for both; no labelled held-out set yet
 │   └── notebooks/      exploratory notebooks
 ├── supabase/
-│   ├── migrations/     forward-only versioned SQL files (203 on 3 Dec 2026)
+│   ├── migrations/     forward-only versioned SQL files (220 on 9 Dec 2026)
 │   └── config.toml     local dev stack (Supabase CLI) configuration
 ├── infra/
 │   ├── docker/         api / web / extraction-worker / email-ingestion-worker / optimiser /
@@ -167,7 +167,7 @@ pnpm workspace package `web`.
 | **Schema validation** | Zod (declared in `package.json`; no source imports it today — forms use Reactive Forms validators) | ^4.6 |
 | **Supabase client** | @supabase/supabase-js | ^2.105 |
 | **Error tracking** | @sentry/angular | ^11 |
-| **Build** | `@angular/build` (application builder) | 22.2 |
+| **Build** | `@angular/build` (application builder); production builds don't inline critical CSS (the CSP blocks its loader, PPS-307) | 22.2 |
 
 ### Layout & config
 
@@ -192,6 +192,8 @@ apps/web/
   language — it never reaches a user as a raw key.
 - RTL: CSS logical properties only (`margin-inline-start`, not `margin-left`); both directions tested.
 - After changing web dependencies, regenerate **both** the root and `apps/web` lockfiles or CI fails.
+- A lazy chunk that fails to load during a rolling deploy is retried (0, 5, 15, 30, 60 s), then the
+  shell offers Reload (`core/routing/chunk-load-recovery.ts`, PPS-301).
 
 ---
 
@@ -216,7 +218,7 @@ There is no APScheduler or cron library; scheduled work is an interval loop.
 
 | Worker | Code | Shape | Image / where it runs |
 |---|---|---|---|
-| Quotation extraction (`quotation-extraction` queue) | `services/extraction-worker` — Bedrock (default), Azure DI (OCR fallback), structured CSV/XLSX parse | RQ | own image · bunny.net workers app |
+| Quotation extraction (`quotation-extraction` queue) | `services/extraction-worker` — Bedrock (code default) with Azure DI fallback, or Azure DI only (hosted since 2026-12-07); structured CSV/XLSX parse | RQ | own image · bunny.net workers app |
 | Basket split (`basket-split` queue) | `services/optimiser` — OR-Tools CP-SAT | RQ | own image · bunny.net workers app |
 | Email ingestion | `procurepilot_api.workers.email_ingestion_worker` | loop | own image · bunny.net workers app |
 | In-app feedback (digest, 12-month retention, orphan-file sweep) | `procurepilot_api.workers.feedback_worker` | loop (900 s) | own image · bunny.net workers app |
@@ -255,17 +257,19 @@ digest) cannot run twice. The cap is app-wide.
 
 ### Migrations
 
-- **Forward-only** versioned SQL files in `supabase/migrations/` (203 on 3 Dec 2026), `YYYYMMDDHHMMSS_name.sql`.
+- **Forward-only** versioned SQL files in `supabase/migrations/` (220 on 9 Dec 2026), `YYYYMMDDHHMMSS_name.sql`.
   Concurrent branches can pick the same version: a duplicate is silently skipped by `migration up`, so
   check `origin/main` and `supabase migration list` before pushing.
   Never edited after merge. Every new tenant-scoped table ships its RLS policy in the same file.
 - Applied with the Supabase CLI: `pnpm db:migrate` → `supabase migration up --db-url "$DATABASE_URL"`,
   then `pnpm db:check-privileges` (read-only grant/RLS check). Against hosted, use the session
   pooler (port 5432). **Deploys never run migrations**; check with `supabase migration list`.
-- **Local development uses the Supabase CLI stack** (`supabase start`), configured by
-  `supabase/config.toml` — **not** a hand-assembled docker-compose Supabase. (Reason recorded in
-  `specs/001-platform-foundation/research.md` R5: GoTrue versions would not migrate against a
-  hand-assembled stack; the CLI ships a set that works together and honours the access-token hook.)
+- **Local development points at the hosted Supabase project** (`docs/operations/local-dev.md`); an
+  unmerged migration is tried on a throwaway Postgres first. The Supabase CLI stack (`supabase start`,
+  configured by `supabase/config.toml`) runs in CI's E2E job, **not** a hand-assembled docker-compose
+  Supabase. (Reason recorded in `specs/001-platform-foundation/research.md` R5: GoTrue versions would
+  not migrate against a hand-assembled stack; the CLI ships a set that works together and honours the
+  access-token hook.)
 
 ---
 
@@ -310,6 +314,8 @@ In compose, Nginx's `BACKEND_HOST` defaults to `api` (the service name). In prod
 - **Security headers** (global and repeated on the no-store locations): `X-Content-Type-Options
   nosniff`, `X-Frame-Options DENY`, `Strict-Transport-Security`, `Referrer-Policy`, and a strict
   **Content-Security-Policy** (`default-src 'self'; script-src 'self'`, Supabase in `connect-src`).
+  No inline script runs, so the build must not emit one: CI checks the built `index.html`
+  (`scripts/ci/check_built_index.py`, PPS-307).
 
 ---
 
@@ -326,13 +332,14 @@ In compose, Nginx's `BACKEND_HOST` defaults to `api` (the service name). In prod
 | **backend-tests** | `pgvector/pgvector:pg17` service; applies **all migrations** to a bare Postgres with hand-built Supabase stand-ins (`auth.users`, the client roles, a `storage` schema with forced RLS). `pytest apps/api` with `TEST_DATABASE_URL` set, so DB-backed tests **fail** rather than skip. Then the product-matching eval smoke gate (must report `not_validated_no_held_out_benchmark`). |
 | **dependency-audit** | `pip-audit` over `apps/api` and the worker packages (allowlist: `docs/operations/dependency-audit-allowlist.txt`) and `pnpm audit --prod`. |
 | **tenant-isolation** | Its own job — migrations + `test_tenant_isolation.py` alone, so a cross-tenant leak is unambiguous. |
-| **web-unit-tests** | `pnpm install` (own lockfile) → Karma/Jasmine in ChromeHeadless → production `ng build`. |
+| **web-unit-tests** | `pnpm install` (own lockfile) → Karma/Jasmine in ChromeHeadless → production `ng build` → the built-index CSP check (`check_built_index.py`: no inline scripts or handlers, global stylesheet present and not print-only). |
 | **e2e** (6 shards + aggregate) | `supabase start` → seed → Redis + API + extraction and optimiser workers + web → Playwright, including the `@a11y` axe-core specs (WCAG 2.1 AA, zero violations). |
 
 `main` also requires **"Regenerate and diff"** from `docs-screenshots.yml`: it recaptures the user-doc
 screenshots and fails if any image drifts past 1 % of pixels (`scripts/docs_screenshots_diff.py`);
 commit the `regenerated-doc-screenshots` artifact to fix it. `mobile-build-size-check.yml` guards
-the Flutter build size.
+the Flutter build size. `e2e-durations-refresh.yml` refits the E2E shard manifest weekly and opens a PR
+when it would shorten the slowest shard (PPS-229).
 
 ### Deploy workflows — one per deployable
 
@@ -398,12 +405,16 @@ Root scripts: `pnpm test` (turbo), `pnpm test:api`, `pnpm test:web`, `pnpm test:
 
 | Purpose | Service | SDK |
 |---|---|---|
-| Quotation line-item extraction (default) | **AWS Bedrock** — Claude Haiku 4.5 via a `us-east-1` inference profile, overridable with `BEDROCK_MODEL_ID` | `boto3` `>=1.35,<2` |
-| OCR / form-field extraction (fallback, cost control) | **Azure Document Intelligence** | `azure-ai-documentintelligence` `>=1.0,<2` |
+| Quotation line-item extraction (code default) | **AWS Bedrock** — Claude Haiku 4.5 via a `us-east-1` inference profile, overridable with `BEDROCK_MODEL_ID` | `boto3` `>=1.35,<2` |
+| OCR / form-field extraction (Bedrock fallback; **what hosted runs**, `EXTRACTION_PROVIDER_MODE=azure_di` since 2026-12-07) | **Azure Document Intelligence** | `azure-ai-documentintelligence` `>=1.0,<2` |
 | CSV / XLSX fast path (no model call) | structured parser | `openpyxl` |
-| Grounded procurement analyst — intent parsing | Bedrock when `ANALYST_INTENT_PROVIDER_MODE=bedrock`, else a stub | `boto3` |
+| Grounded procurement analyst — intent parsing | Bedrock when `ANALYST_INTENT_PROVIDER_MODE=bedrock`, else a keyword stub (hosted runs the stub, PPS-275) | `boto3` |
 | Product matching — semantic candidates | pgvector; embeddings from Bedrock when `MATCHING_EMBEDDING_PROVIDER_MODE=bedrock`, else a stub | (in-DB) |
 | Product matching — lexical candidates | pg_trgm `similarity()` + GIN trigram indexes | (in-DB) |
+
+Hosted has no working AWS key (rejected since 2026-09-08), so nothing on hosted calls Bedrock today
+(ADR-004 note). A Bedrock → Azure DI fallback stores its reason in `extraction_job.fallback_reason`
+(PPS-284, runbook §7.5).
 
 `ml/evals/product_matching/run_eval.py` runs in `ci.yml` and must report
 `not_validated_no_held_out_benchmark`: calibration needs a labelled held-out benchmark of 500+
@@ -422,7 +433,9 @@ has only a handful. `quotation_extraction/run_eval.py` is the extraction harness
 
 Emails (RFQs, digests, feedback digest) are rendered from `packages/i18n` through
 `shared/i18n.py`'s `t()` and sent by `shared/mailer.py` (Mailgun when `RFQ_MAILER_MODE=mailgun`, an
-in-memory stub otherwise). Charts are rendered client-side in Angular.
+in-memory stub otherwise). Mailgun's Delivered and Permanent-fail events come back through
+`/api/v1/webhooks/mailgun/events` and mark RFQ recipients delivered or bounced (PPS-242). Charts are
+rendered client-side in Angular.
 
 ---
 
@@ -458,8 +471,8 @@ The distinctive choices, in the order they matter:
    `turbo.json` fans out `build` / `test` / `lint`. Root `package.json` hosts the `db:*` / `test:*`
    / `lint` scripts.
 2. **Hosted Supabase as the only database — in every environment.** No Postgres in
-   `docker-compose.yml`. Local dev uses the Supabase **CLI** stack (`supabase start`,
-   `supabase/config.toml`), which honours the access-token hook. Migrations are forward-only SQL
+   `docker-compose.yml`. Local dev points at the hosted project; CI's E2E runs the Supabase **CLI**
+   stack (`supabase start`, `supabase/config.toml`), which honours the access-token hook. Migrations are forward-only SQL
    applied by the CLI, never by a deploy.
 3. **Tenancy through a JWT claim + forced RLS.** The access-token hook stamps `tenant_id`; every
    tenant table forces RLS with `USING` + `WITH CHECK`; any application `tenant_id` filter is

@@ -97,7 +97,7 @@ Use the session pooler (port 5432) or direct connection, not the 6543 transactio
 running the Supabase CLI against hosted must pass `--yes`. Deploys never run migrations, so this is
 an explicit step before any deploy that needs a new one.
 
-This applies every migration in `supabase/migrations/` in order (197 on 2026-11-19, all applied
+This applies every migration in `supabase/migrations/` in order (220 on 2026-12-09, all applied
 on hosted). Migrations are forward-only; never edit or delete a merged migration file.
 
 **Verify:** Run a spot check in the Supabase SQL Editor:

@@ -28,7 +28,7 @@ procurepilot/
 ├── supabase/                 # migrations/ (forward-only SQL) + config.toml (local CLI stack)
 ├── specs/                    # Speckit feature specs 001–026
 ├── scripts/                  # repo scripts (docs screenshots, factory dispatch, …)
-├── .github/workflows/        # ci, deploy-* (backend, frontend, workers), docs-screenshots, mobile-build-size-check
+├── .github/workflows/        # ci, deploy-* (backend, frontend, workers), docs-screenshots, e2e-durations-refresh, mobile-build-size-check
 ├── docker-compose.yml        # local orchestration
 ├── infra/                    # Terraform, Dockerfiles, Nginx templates, scripts
 └── docs/                     # this document and other specs
@@ -78,7 +78,8 @@ separate modules: Smart Compare lives in `offers` and approvals in `requests`.
 - Primary: call AWS Bedrock with strict JSON schema (default model Claude Haiku 4.5 via
   `BEDROCK_MODEL_ID`; ADR-004 chose Claude 3 Haiku).
 - Fallback: Azure Document Intelligence (`prebuilt-invoice`, then `prebuilt-layout` tables) when
-  Bedrock fails or is selected directly (ADR-014).
+  Bedrock fails or is selected directly (ADR-014). Hosted runs `azure_di` directly while there is no
+  working AWS key (ADR-004 note, runbook §7.5).
 - Validation layer: arithmetic checks and locale handling.
 - Returns extracted header + lines with confidence and page/region refs.
 
@@ -194,16 +195,18 @@ instead of physical properties. All UI is tested in both English (LTR) and Arabi
 The application uses **hosted Supabase** exclusively. There is no local database to build or
 maintain.
 
-- **Local development** uses `supabase start` (Supabase CLI) for a local Postgres + Auth +
-  Storage stack, or connects directly to the hosted project.
+- **Local development** points at the hosted Supabase project (`docs/operations/local-dev.md`); a
+  migration that is not merged yet is tried on a throwaway Postgres first. CI's E2E job is the one place
+  that runs `supabase start`.
 - **Docker Compose** does not include a Postgres service. It orchestrates the API, web, Redis,
   extraction worker, optimiser and the export, webhook, feedback, offer-refresh and
   catalogue-refresh workers; database services are external.
-- **Migrations** are versioned SQL files in `supabase/migrations/` (203 as of 2026-12-03),
+- **Migrations** are versioned SQL files in `supabase/migrations/` (220 as of 2026-12-09),
   applied with `pnpm db:migrate`, which ends with `pnpm db:check-privileges`. Deploys never run
   them. Forward-only; never edit after merge.
 - **RLS** on every tenant-scoped table with `USING` and `WITH CHECK` clauses from JWT claims.
-- **API-only roles:** `feedback_app` and `ingestion_app` hold writes PostgREST must not have; they are
+- **API-only roles:** `feedback_app`, `ingestion_app` and `ledger_app` (order, evidence and savings
+  writes, PPS-252/265, ADR-029) hold writes PostgREST must not have; they are
   members of `authenticated`, never granted to `authenticator`, and the API switches to them with
   `set local role`. Linking a quotation to an RFQ runs through definer functions (ADR-028).
 - **Connection pooling** via Supabase's transaction-mode pooler for production. Open every
@@ -273,8 +276,9 @@ Key log events:
 - **Job start** — `info` with `job_id`, `document_id`.
 - **Provider selection** — `info` naming the provider (`stub`, `bedrock`, `azure_di`,
   or `structured`).
-- **Bedrock fallback** — `warning` with full exception traceback when Bedrock fails and
-  Azure DI takes over. This makes the previously silent fallback visible in container logs.
+- **Bedrock fallback** — `warning` with a fixed `fallback_reason` code (the AWS error code, else the
+  exception class) when Bedrock fails and Azure DI takes over, with no traceback or message (either
+  could quote the document). The same code is stored on `extraction_job.fallback_reason` (PPS-284).
 - **Job success** — `info` with `method`, line count, arithmetic status, quotation status.
 - **Job failure** — `error` with full traceback.
 
